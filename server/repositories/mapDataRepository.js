@@ -1,6 +1,13 @@
 import { pool } from '../db/sqlServer.js';
-import { applyAccessScope, accessScopeExistsForEntity } from '../auth/scopeSql.js';
 import {
+  applyAccessScope,
+  applyProductionAccessScope,
+  accessScopeExistsForEntity,
+  productionAccessScopeExistsForEntity,
+} from '../auth/scopeSql.js';
+import {
+  productionCacheMetricSql,
+  productionHeatmapPeriodWindow,
   productionMetricSql,
   storeBusinessQuantitySql,
   storeCreditQuantitySql,
@@ -701,7 +708,7 @@ export async function fetchCommercialSeatDetail({ commercialLevel, chaveEntidade
 export async function hasStoreAccess(chaveLoja, user) {
   const request = pool.request();
   request.input('accessChaveLoja', String(chaveLoja ?? '').trim());
-  const authSql = accessScopeExistsForEntity(
+  const authSql = productionAccessScopeExistsForEntity(
     request,
     user,
     `TRY_CAST(auth_ent.COD_AG AS NVARCHAR(50)) =
@@ -717,7 +724,39 @@ export async function hasStoreAccess(chaveLoja, user) {
   return result.recordset.length > 0;
 }
 
-export async function fetchProductionHeatmapPeriods() {
+async function productionHeatmapCacheReady() {
+  try {
+    const result = await pool.request().query(`
+      SELECT CAST(CASE WHEN EXISTS (
+        SELECT 1
+        FROM TESTE.sys.tables AS t
+        INNER JOIN TESTE.sys.schemas AS s ON s.schema_id = t.schema_id
+        INNER JOIN TESTE.sys.partitions AS p
+          ON p.object_id = t.object_id
+         AND p.index_id IN (0, 1)
+        WHERE s.name = 'dbo'
+          AND t.name = 'TB_MAPA_PRODUCAO_LOJA'
+          AND p.rows > 0
+      ) THEN 1 ELSE 0 END AS bit) AS ready;
+    `);
+    return Boolean(result.recordset?.[0]?.ready);
+  } catch (error) {
+    console.warn('[mapa-producao] Falha ao verificar cache materializado:', error?.message ?? error);
+    return false;
+  }
+}
+
+async function fetchProductionHeatmapPeriodsFromCache() {
+  const result = await pool.request().query(`
+    SELECT DISTINCT TOP (12) PERIODO AS periodo
+    FROM TESTE..TB_MAPA_PRODUCAO_LOJA
+    WHERE PERIODO <= YEAR(GETDATE()) * 100 + MONTH(GETDATE())
+    ORDER BY periodo DESC;
+  `);
+  return result.recordset ?? [];
+}
+
+async function fetchProductionHeatmapPeriodsFromSource() {
   const result = await pool.request().query(`
     SELECT DISTINCT TOP (12)
       TRY_CONVERT(int, PERIODO) AS periodo
@@ -729,13 +768,129 @@ export async function fetchProductionHeatmapPeriods() {
   return result.recordset;
 }
 
-export async function fetchProductionHeatmapRows({ metricId, period, user }) {
+export async function fetchProductionHeatmapPeriods() {
+  if (await productionHeatmapCacheReady()) {
+    try {
+      return await fetchProductionHeatmapPeriodsFromCache();
+    } catch (error) {
+      console.warn('[mapa-producao] Cache de períodos indisponível; usando fonte:', error?.message ?? error);
+    }
+  }
+  return fetchProductionHeatmapPeriodsFromSource();
+}
+
+async function fetchProductionHeatmapRowsFromCache({ metricId, period, user }) {
+  const cacheMetric = productionCacheMetricSql(metricId, 'cache');
+  if (!cacheMetric) throw new Error('Indicador de mapa de produção inválido.');
+
+  const request = pool.request();
+  request.input('period', period);
+  const accessSql = applyProductionAccessScope(
+    request,
+    user,
+    'esc',
+    'heatmapCacheAuthCodFunc'
+  );
+
+  const result = await request.query(`
+    SELECT
+      cache.CHAVE_LOJA,
+      cache.COD_MUNICIPIO AS municipalityCode,
+      cache.NOME_MUNICIPIO AS municipalityName,
+      cache.UF AS uf,
+      CAST(${cacheMetric.value} AS float) AS metricValue
+    INTO #ProductionHeatmapCacheBase
+    FROM TESTE..TB_MAPA_PRODUCAO_LOJA AS cache
+    WHERE cache.PERIODO = @period
+      AND EXISTS (
+        SELECT 1
+        FROM MESU..CONS_DISTRIBUICAO_ENTIDADES AS esc
+        WHERE TRY_CONVERT(bigint, esc.COD_AG) = cache.COD_AG
+          ${accessSql}
+      );
+
+    SELECT
+      municipalityCode,
+      MAX(municipalityName) AS municipalityName,
+      MAX(uf) AS uf,
+      SUM(metricValue) AS value,
+      COUNT(CASE WHEN metricValue <> 0 THEN 1 END) AS producingStores,
+      COUNT(*) AS storeCount
+    FROM #ProductionHeatmapCacheBase
+    WHERE LEN(municipalityCode) = 7
+      AND municipalityCode NOT LIKE '%[^0-9]%'
+    GROUP BY municipalityCode
+    HAVING COUNT(CASE WHEN metricValue <> 0 THEN 1 END) > 0
+    ORDER BY municipalityCode;
+
+    SELECT
+      ISNULL(SUM(CASE
+        WHEN LEN(municipalityCode) = 7 AND municipalityCode NOT LIKE '%[^0-9]%'
+          THEN metricValue ELSE 0 END), 0) AS value,
+      COUNT(CASE
+        WHEN LEN(municipalityCode) = 7
+          AND municipalityCode NOT LIKE '%[^0-9]%'
+          AND metricValue <> 0
+          THEN 1 END) AS producingStores,
+      COUNT(DISTINCT CASE
+        WHEN LEN(municipalityCode) = 7
+          AND municipalityCode NOT LIKE '%[^0-9]%'
+          AND metricValue <> 0
+          THEN municipalityCode END) AS municipalitiesWithData,
+      COUNT(CASE
+        WHEN municipalityCode IS NULL
+          OR LEN(municipalityCode) <> 7
+          OR municipalityCode LIKE '%[^0-9]%'
+          THEN 1 END) AS excludedStoresWithoutMunicipality,
+      COUNT(CASE
+        WHEN LEN(municipalityCode) = 7 AND municipalityCode NOT LIKE '%[^0-9]%'
+          THEN 1 END) AS storeCount,
+      (
+        SELECT COUNT(*)
+        FROM ibge..IBGE_POP AS ibge
+        WHERE ibge.UF IS NOT NULL
+          AND LTRIM(RTRIM(CONVERT(varchar(2), ibge.UF))) <> ''
+      ) AS municipalityCount
+    FROM #ProductionHeatmapCacheBase;
+
+    SELECT
+      COALESCE(stores.uf, ibge.uf) AS uf,
+      ISNULL(stores.storeCount, 0) AS storeCount,
+      ISNULL(ibge.municipalityCount, 0) AS municipalityCount
+    FROM (
+      SELECT uf, COUNT(*) AS storeCount
+      FROM #ProductionHeatmapCacheBase
+      WHERE LEN(municipalityCode) = 7
+        AND municipalityCode NOT LIKE '%[^0-9]%'
+      GROUP BY uf
+    ) AS stores
+    FULL OUTER JOIN (
+      SELECT
+        UPPER(LTRIM(RTRIM(CONVERT(varchar(2), UF)))) AS uf,
+        COUNT(*) AS municipalityCount
+      FROM ibge..IBGE_POP
+      WHERE UF IS NOT NULL
+        AND LTRIM(RTRIM(CONVERT(varchar(2), UF))) <> ''
+      GROUP BY UPPER(LTRIM(RTRIM(CONVERT(varchar(2), UF))))
+    ) AS ibge
+      ON ibge.uf = stores.uf
+    ORDER BY COALESCE(stores.uf, ibge.uf);
+  `);
+
+  return {
+    rows: result.recordsets?.[0] ?? [],
+    summary: result.recordsets?.[1]?.[0] ?? null,
+    universeByUf: result.recordsets?.[2] ?? [],
+  };
+}
+
+async function fetchProductionHeatmapRowsFromSource({ metricId, period, user }) {
   const metricExpression = productionMetricSql(metricId, 'A', 'E');
   if (!metricExpression) throw new Error('Indicador de mapa de produção inválido.');
 
   const request = pool.request();
   request.input('period', period);
-  const accessSql = applyAccessScope(request, user, 'esc', 'heatmapAuthCodFunc');
+  const accessSql = applyProductionAccessScope(request, user, 'esc', 'heatmapAuthCodFunc');
 
   const result = await request.query(`
     -- Define o território autorizado uma única vez e o reutiliza nos totais
@@ -879,11 +1034,22 @@ export async function fetchProductionHeatmapRows({ metricId, period, user }) {
   };
 }
 
+export async function fetchProductionHeatmapRows(args) {
+  if (await productionHeatmapCacheReady()) {
+    try {
+      return await fetchProductionHeatmapRowsFromCache(args);
+    } catch (error) {
+      console.warn('[mapa-producao] Cache do mapa indisponível; usando fonte:', error?.message ?? error);
+    }
+  }
+  return fetchProductionHeatmapRowsFromSource(args);
+}
+
 /**
  * Lojas do mapa de produção por município ou UF.
  * Base = todas as lojas do escopo (não só as com produção no período).
  */
-export async function fetchProductionHeatmapStores({
+async function fetchProductionHeatmapStoresFromSource({
   metricId,
   period,
   municipalityCode = null,
@@ -891,6 +1057,7 @@ export async function fetchProductionHeatmapStores({
   user,
 }) {
   const metricExpression = productionMetricSql(metricId, 'A', 'E');
+  const historyMetricExpression = productionMetricSql(metricId, 'AH', 'EH');
   if (!metricExpression) throw new Error('Indicador de mapa de produção inválido.');
 
   const code = String(municipalityCode ?? '').trim();
@@ -903,7 +1070,12 @@ export async function fetchProductionHeatmapStores({
   request.input('period', period);
   if (code) request.input('municipalityCode', code);
   if (ufCode) request.input('uf', ufCode);
-  const accessSql = applyAccessScope(request, user, 'esc', 'heatmapStoresAuthCodFunc');
+  const accessSql = applyProductionAccessScope(
+    request,
+    user,
+    'esc',
+    'heatmapStoresAuthCodFunc'
+  );
 
   const scopeFilter = code
     ? `AND RIGHT(
@@ -913,6 +1085,15 @@ export async function fetchProductionHeatmapStores({
     : `AND UPPER(LTRIM(RTRIM(CONVERT(varchar(2), store.UF)))) = @uf`;
 
   const result = await request.query(`
+    ;WITH ConsortiumProduction AS (
+      SELECT
+        ANO_MES,
+        CHAVE_LOJA,
+        SUM(REALIZADO) AS REALIZADO
+      FROM PADE..REALIZADO_CREDITO_CONCEDIDO
+      WHERE INDICADOR = 'CONSORCIO'
+      GROUP BY ANO_MES, CHAVE_LOJA
+    )
     SELECT DISTINCT
       LTRIM(RTRIM(CONVERT(nvarchar(100), store.CHAVE_LOJA))) AS chaveLoja,
       LTRIM(RTRIM(CONVERT(nvarchar(255), store.NOME_LOJA))) AS nome,
@@ -928,6 +1109,7 @@ export async function fetchProductionHeatmapStores({
       LTRIM(RTRIM(CONVERT(nvarchar(200), store.MUNICIPIO))) AS municipalityName,
       UPPER(LTRIM(RTRIM(CONVERT(varchar(2), store.UF)))) AS uf,
       CAST(ISNULL(${metricExpression}, 0) AS float) AS value,
+      CAST(ISNULL(history.hasProductionLast4Months, 0) AS bit) AS hasProductionLast4Months,
       CAST(
         ISNULL(A.QTD_CONTAS_TABLET_POS, 0) + ISNULL(A.QTD_CONTA_SALARIO, 0)
         AS float
@@ -940,17 +1122,23 @@ export async function fetchProductionHeatmapStores({
       AND TRY_CONVERT(int, A.PERIODO) = @period
     LEFT JOIN TESTE..TB_COORD_BE_IGOR AS coord
       ON coord.CHAVE_LOJA = store.CHAVE_LOJA
-    LEFT JOIN (
-      SELECT
-        ANO_MES,
-        CHAVE_LOJA,
-        SUM(REALIZADO) AS REALIZADO
-      FROM PADE..REALIZADO_CREDITO_CONCEDIDO
-      WHERE INDICADOR = 'CONSORCIO'
-      GROUP BY ANO_MES, CHAVE_LOJA
-    ) AS E
+    LEFT JOIN ConsortiumProduction AS E
       ON TRY_CONVERT(int, E.ANO_MES) = @period
       AND E.CHAVE_LOJA = store.CHAVE_LOJA
+    OUTER APPLY (
+      SELECT MAX(
+        CASE WHEN ISNULL(${historyMetricExpression}, 0) <> 0 THEN 1 ELSE 0 END
+      ) AS hasProductionLast4Months
+      FROM DATAWAREHOUSE..TB_INDICADORES_BE AS AH
+      LEFT JOIN ConsortiumProduction AS EH
+        ON TRY_CONVERT(int, EH.ANO_MES) = TRY_CONVERT(int, AH.PERIODO)
+        AND EH.CHAVE_LOJA = AH.CHAVE_LOJA
+      WHERE AH.CHAVE_LOJA = store.CHAVE_LOJA
+        AND TRY_CONVERT(int, AH.PERIODO) BETWEEN
+          YEAR(DATEADD(month, -3, DATEFROMPARTS(@period / 100, @period % 100, 1))) * 100
+            + MONTH(DATEADD(month, -3, DATEFROMPARTS(@period / 100, @period % 100, 1)))
+          AND @period
+    ) AS history
     WHERE store.CD_MUNIC IS NOT NULL
       ${scopeFilter}
       AND EXISTS (
@@ -963,6 +1151,322 @@ export async function fetchProductionHeatmapStores({
   `);
 
   return result.recordset ?? [];
+}
+
+async function fetchProductionHeatmapStoresFromCache({
+  metricId,
+  period,
+  municipalityCode = null,
+  uf = null,
+  user,
+}) {
+  const cacheMetric = productionCacheMetricSql(metricId, 'cache');
+  if (!cacheMetric) throw new Error('Indicador de mapa de produção inválido.');
+
+  const code = String(municipalityCode ?? '').trim();
+  const ufCode = String(uf ?? '').trim().toUpperCase();
+  if (!code && !ufCode) {
+    throw new Error('Informe municipalityCode ou uf para lojas do mapa de produção.');
+  }
+
+  const request = pool.request();
+  request.input('period', period);
+  if (code) request.input('municipalityCode', code);
+  if (ufCode) request.input('uf', ufCode);
+  const accessSql = applyProductionAccessScope(
+    request,
+    user,
+    'esc',
+    'heatmapStoresCacheAuthCodFunc'
+  );
+  const scopeFilter = code
+    ? 'AND cache.COD_MUNICIPIO = @municipalityCode'
+    : 'AND cache.UF = @uf';
+
+  const result = await request.query(`
+    SELECT
+      CONVERT(nvarchar(100), cache.CHAVE_LOJA) AS chaveLoja,
+      cache.NOME_LOJA AS nome,
+      CONVERT(nvarchar(50), cache.COD_AG) AS codAg,
+      cache.NOME_AG AS nomeAg,
+      cache.COD_MUNICIPIO AS municipalityCode,
+      cache.NOME_MUNICIPIO AS municipalityName,
+      cache.UF AS uf,
+      CAST(${cacheMetric.value} AS float) AS value,
+      CAST(${cacheMetric.producedLast4Months} AS bit) AS hasProductionLast4Months,
+      CAST(cache.QTD_CONTAS AS float) AS qtdContas,
+      CAST(cache.LONGITUDE AS float) AS lon,
+      CAST(cache.LATITUDE AS float) AS lat
+    FROM TESTE..TB_MAPA_PRODUCAO_LOJA AS cache
+    WHERE cache.PERIODO = @period
+      AND cache.MUNICIPIO_INFORMADO = 1
+      ${scopeFilter}
+      AND EXISTS (
+        SELECT 1
+        FROM MESU..CONS_DISTRIBUICAO_ENTIDADES AS esc
+        WHERE TRY_CONVERT(bigint, esc.COD_AG) = cache.COD_AG
+          ${accessSql}
+      )
+    ORDER BY value DESC, nome ASC;
+  `);
+
+  return result.recordset ?? [];
+}
+
+export async function fetchProductionHeatmapStores(args) {
+  if (await productionHeatmapCacheReady()) {
+    try {
+      return await fetchProductionHeatmapStoresFromCache(args);
+    } catch (error) {
+      console.warn('[mapa-producao] Cache do ranking indisponível; usando fonte:', error?.message ?? error);
+    }
+  }
+  return fetchProductionHeatmapStoresFromSource(args);
+}
+
+function bindProductionExportPeriods(request, period) {
+  const periods = productionHeatmapPeriodWindow(period, 4);
+  periods.forEach((value, index) => request.input(`exportPeriodM${index}`, value));
+  return periods;
+}
+
+function productionExportScope({ municipalityCode, uf }) {
+  const code = String(municipalityCode ?? '').trim();
+  const ufCode = String(uf ?? '').trim().toUpperCase();
+  if (!code && !ufCode) {
+    throw new Error('Informe municipalityCode ou uf para exportar as lojas.');
+  }
+  return { code, ufCode };
+}
+
+async function fetchProductionHeatmapStoresExportFromCache({
+  metricId,
+  period,
+  municipalityCode = null,
+  uf = null,
+  user,
+}) {
+  const currentMetric = productionCacheMetricSql(metricId, 'cache');
+  const historyMetric = productionCacheMetricSql(metricId, 'historyCache');
+  if (!currentMetric || !historyMetric) {
+    throw new Error('Indicador de mapa de produção inválido.');
+  }
+  const { code, ufCode } = productionExportScope({ municipalityCode, uf });
+  const request = pool.request();
+  bindProductionExportPeriods(request, period);
+  if (code) request.input('exportMunicipalityCode', code);
+  if (ufCode) request.input('exportUf', ufCode);
+  const accessSql = applyProductionAccessScope(
+    request,
+    user,
+    'esc',
+    'heatmapExportCacheAuthCodFunc'
+  );
+  const scopeFilter = code
+    ? 'AND cache.COD_MUNICIPIO = @exportMunicipalityCode'
+    : 'AND cache.UF = @exportUf';
+
+  const result = await request.query(`
+    SELECT
+      cache.CHAVE_LOJA AS chaveLoja,
+      cache.NOME_LOJA AS nome,
+      cache.COD_AG AS codAg,
+      cache.NOME_AG AS nomeAg,
+      cache.COD_MUNICIPIO AS municipalityCode,
+      cache.NOME_MUNICIPIO AS municipalityName,
+      cache.UF AS uf,
+      cache.LONGITUDE AS longitude,
+      cache.LATITUDE AS latitude,
+      CASE
+        WHEN LTRIM(RTRIM(details.TIPO_POSTO)) IN (N'Tradicional', N'Ilha') THEN N'Varejo'
+        WHEN LTRIM(RTRIM(details.TIPO_POSTO)) = N'Gerenciada' THEN N'Grandes Redes'
+        WHEN LTRIM(RTRIM(details.TIPO_POSTO)) = N'Exclusivo' THEN N'Exclusivo'
+        WHEN LTRIM(RTRIM(details.TIPO_POSTO)) = N'Mesa de Negócios' THEN N'Casas Bahia'
+        ELSE LTRIM(RTRIM(details.TIPO_POSTO))
+      END AS tipoPosto,
+      LTRIM(RTRIM(details.DESC_SEGTO)) AS segmento,
+      CAST(CASE WHEN UPPER(LTRIM(RTRIM(details.BE_ORG_PAGADOR))) = 'S' THEN 1 ELSE 0 END AS bit) AS orgaoPagador,
+      LTRIM(RTRIM(details.STATUS_TABLET)) AS statusTablet,
+      LTRIM(RTRIM(details.DATA_BLOQUEIO)) AS dataBloqueio,
+      LTRIM(RTRIM(details.MOTIVO_BLOQUEIO)) AS motivoBloqueio,
+      details.DATA_ULT_TRANSACAO AS dataUltimaTransacao,
+      hierarchy.CHAVE_GERENCIA_AREA AS chaveGerenciaArea,
+      hierarchy.DESC_GERENCIA_AREA AS descGerenciaArea,
+      areaManager.NOME_FUNC AS gerenteArea,
+      areaManager.GUERRA_FUNC AS gerenteAreaGuerra,
+      hierarchy.CHAVE_COORDENACAO AS chaveCoordenacao,
+      hierarchy.DESC_COORDENACAO AS descCoordenacao,
+      coordinator.NOME_FUNC AS coordenador,
+      coordinator.GUERRA_FUNC AS coordenadorGuerra,
+      hierarchy.CHAVE_SUPERVISAO AS chaveSupervisao,
+      hierarchy.DESC_SUPERVISAO AS descSupervisao,
+      supervisor.NOME_FUNC AS supervisor,
+      supervisor.GUERRA_FUNC AS supervisorGuerra,
+      CAST(${currentMetric.value} AS float) AS valueM0,
+      CAST(ISNULL(history.valueM1, 0) AS float) AS valueM1,
+      CAST(ISNULL(history.valueM2, 0) AS float) AS valueM2,
+      CAST(ISNULL(history.valueM3, 0) AS float) AS valueM3
+    FROM TESTE..TB_MAPA_PRODUCAO_LOJA AS cache
+    INNER JOIN DATALAKE..DL_BRADESCO_EXPRESSO AS details
+      ON TRY_CONVERT(bigint, details.CHAVE_LOJA) = cache.CHAVE_LOJA
+    OUTER APPLY (
+      SELECT
+        MAX(CASE WHEN historyCache.PERIODO = @exportPeriodM1 THEN ${historyMetric.value} END) AS valueM1,
+        MAX(CASE WHEN historyCache.PERIODO = @exportPeriodM2 THEN ${historyMetric.value} END) AS valueM2,
+        MAX(CASE WHEN historyCache.PERIODO = @exportPeriodM3 THEN ${historyMetric.value} END) AS valueM3
+      FROM TESTE..TB_MAPA_PRODUCAO_LOJA AS historyCache
+      WHERE historyCache.CHAVE_LOJA = cache.CHAVE_LOJA
+        AND historyCache.PERIODO IN (@exportPeriodM1, @exportPeriodM2, @exportPeriodM3)
+    ) AS history
+    OUTER APPLY (
+      SELECT TOP (1)
+        ent.CHAVE_GERENCIA_AREA,
+        ent.DESC_GERENCIA_AREA,
+        ent.CHAVE_COORDENACAO,
+        ent.DESC_COORDENACAO,
+        ent.CHAVE_SUPERVISAO,
+        ent.DESC_SUPERVISAO
+      FROM MESU..CONS_DISTRIBUICAO_ENTIDADES AS ent
+      WHERE TRY_CONVERT(bigint, ent.COD_AG) = cache.COD_AG
+      ORDER BY ent.CHAVE_SUPERVISAO, ent.CHAVE_COORDENACAO, ent.CHAVE_GERENCIA_AREA
+    ) AS hierarchy
+    LEFT JOIN TESTE..TB_COORD_GA AS areaManager
+      ON areaManager.CHAVE_GERENCIA_AREA = hierarchy.CHAVE_GERENCIA_AREA
+    LEFT JOIN TESTE..TB_COORD_COORDENADOR AS coordinator
+      ON coordinator.CHAVE_COORDENACAO = hierarchy.CHAVE_COORDENACAO
+    LEFT JOIN TESTE..TB_COORD_SUP AS supervisor
+      ON supervisor.CHAVE_SUPERVISAO = hierarchy.CHAVE_SUPERVISAO
+    WHERE cache.PERIODO = @exportPeriodM0
+      AND cache.MUNICIPIO_INFORMADO = 1
+      ${scopeFilter}
+      AND EXISTS (
+        SELECT 1
+        FROM MESU..CONS_DISTRIBUICAO_ENTIDADES AS esc
+        WHERE TRY_CONVERT(bigint, esc.COD_AG) = cache.COD_AG
+          ${accessSql}
+      )
+    ORDER BY valueM0 DESC, nome ASC;
+  `);
+  return result.recordset ?? [];
+}
+
+async function fetchProductionHeatmapStoresExportFromSource({
+  metricId,
+  period,
+  municipalityCode = null,
+  uf = null,
+  user,
+}) {
+  const metricExpressions = ['A0', 'A1', 'A2', 'A3'].map((alias, index) =>
+    productionMetricSql(metricId, alias, `E${index}`)
+  );
+  if (metricExpressions.some((expression) => !expression)) {
+    throw new Error('Indicador de mapa de produção inválido.');
+  }
+  const { code, ufCode } = productionExportScope({ municipalityCode, uf });
+  const request = pool.request();
+  bindProductionExportPeriods(request, period);
+  if (code) request.input('exportMunicipalityCode', code);
+  if (ufCode) request.input('exportUf', ufCode);
+  const accessSql = applyProductionAccessScope(
+    request,
+    user,
+    'esc',
+    'heatmapExportSourceAuthCodFunc'
+  );
+  const scopeFilter = code
+    ? `AND RIGHT(REPLICATE('0', 7) + LTRIM(RTRIM(STR(ROUND(CONVERT(float, details.CD_MUNIC), 0), 20, 0))), 7) = @exportMunicipalityCode`
+    : `AND UPPER(LTRIM(RTRIM(CONVERT(varchar(2), details.UF)))) = @exportUf`;
+
+  const result = await request.query(`
+    ;WITH ConsortiumProduction AS (
+      SELECT TRY_CONVERT(int, ANO_MES) AS PERIODO, CHAVE_LOJA, SUM(REALIZADO) AS REALIZADO
+      FROM PADE..REALIZADO_CREDITO_CONCEDIDO
+      WHERE INDICADOR = 'CONSORCIO'
+      GROUP BY TRY_CONVERT(int, ANO_MES), CHAVE_LOJA
+    )
+    SELECT DISTINCT
+      details.CHAVE_LOJA AS chaveLoja,
+      LTRIM(RTRIM(details.NOME_LOJA)) AS nome,
+      details.COD_AG_LOJA AS codAg,
+      LTRIM(RTRIM(details.NOME_AG)) AS nomeAg,
+      RIGHT(REPLICATE('0', 7) + LTRIM(RTRIM(STR(ROUND(CONVERT(float, details.CD_MUNIC), 0), 20, 0))), 7) AS municipalityCode,
+      LTRIM(RTRIM(details.MUNICIPIO)) AS municipalityName,
+      UPPER(LTRIM(RTRIM(CONVERT(varchar(2), details.UF)))) AS uf,
+      coord.LONGITUDE AS longitude,
+      coord.LATITUDE AS latitude,
+      CASE
+        WHEN LTRIM(RTRIM(details.TIPO_POSTO)) IN (N'Tradicional', N'Ilha') THEN N'Varejo'
+        WHEN LTRIM(RTRIM(details.TIPO_POSTO)) = N'Gerenciada' THEN N'Grandes Redes'
+        WHEN LTRIM(RTRIM(details.TIPO_POSTO)) = N'Exclusivo' THEN N'Exclusivo'
+        WHEN LTRIM(RTRIM(details.TIPO_POSTO)) = N'Mesa de Negócios' THEN N'Casas Bahia'
+        ELSE LTRIM(RTRIM(details.TIPO_POSTO))
+      END AS tipoPosto,
+      LTRIM(RTRIM(details.DESC_SEGTO)) AS segmento,
+      CAST(CASE WHEN UPPER(LTRIM(RTRIM(details.BE_ORG_PAGADOR))) = 'S' THEN 1 ELSE 0 END AS bit) AS orgaoPagador,
+      LTRIM(RTRIM(details.STATUS_TABLET)) AS statusTablet,
+      LTRIM(RTRIM(details.DATA_BLOQUEIO)) AS dataBloqueio,
+      LTRIM(RTRIM(details.MOTIVO_BLOQUEIO)) AS motivoBloqueio,
+      details.DATA_ULT_TRANSACAO AS dataUltimaTransacao,
+      hierarchy.CHAVE_GERENCIA_AREA AS chaveGerenciaArea,
+      hierarchy.DESC_GERENCIA_AREA AS descGerenciaArea,
+      areaManager.NOME_FUNC AS gerenteArea,
+      areaManager.GUERRA_FUNC AS gerenteAreaGuerra,
+      hierarchy.CHAVE_COORDENACAO AS chaveCoordenacao,
+      hierarchy.DESC_COORDENACAO AS descCoordenacao,
+      coordinator.NOME_FUNC AS coordenador,
+      coordinator.GUERRA_FUNC AS coordenadorGuerra,
+      hierarchy.CHAVE_SUPERVISAO AS chaveSupervisao,
+      hierarchy.DESC_SUPERVISAO AS descSupervisao,
+      supervisor.NOME_FUNC AS supervisor,
+      supervisor.GUERRA_FUNC AS supervisorGuerra,
+      CAST(ISNULL(${metricExpressions[0]}, 0) AS float) AS valueM0,
+      CAST(ISNULL(${metricExpressions[1]}, 0) AS float) AS valueM1,
+      CAST(ISNULL(${metricExpressions[2]}, 0) AS float) AS valueM2,
+      CAST(ISNULL(${metricExpressions[3]}, 0) AS float) AS valueM3
+    FROM DATALAKE..DL_BRADESCO_EXPRESSO AS details
+    LEFT JOIN TESTE..TB_COORD_BE_IGOR AS coord ON coord.CHAVE_LOJA = details.CHAVE_LOJA
+    LEFT JOIN DATAWAREHOUSE..TB_INDICADORES_BE AS A0 ON A0.CHAVE_LOJA = details.CHAVE_LOJA AND TRY_CONVERT(int, A0.PERIODO) = @exportPeriodM0
+    LEFT JOIN DATAWAREHOUSE..TB_INDICADORES_BE AS A1 ON A1.CHAVE_LOJA = details.CHAVE_LOJA AND TRY_CONVERT(int, A1.PERIODO) = @exportPeriodM1
+    LEFT JOIN DATAWAREHOUSE..TB_INDICADORES_BE AS A2 ON A2.CHAVE_LOJA = details.CHAVE_LOJA AND TRY_CONVERT(int, A2.PERIODO) = @exportPeriodM2
+    LEFT JOIN DATAWAREHOUSE..TB_INDICADORES_BE AS A3 ON A3.CHAVE_LOJA = details.CHAVE_LOJA AND TRY_CONVERT(int, A3.PERIODO) = @exportPeriodM3
+    LEFT JOIN ConsortiumProduction AS E0 ON E0.CHAVE_LOJA = details.CHAVE_LOJA AND E0.PERIODO = @exportPeriodM0
+    LEFT JOIN ConsortiumProduction AS E1 ON E1.CHAVE_LOJA = details.CHAVE_LOJA AND E1.PERIODO = @exportPeriodM1
+    LEFT JOIN ConsortiumProduction AS E2 ON E2.CHAVE_LOJA = details.CHAVE_LOJA AND E2.PERIODO = @exportPeriodM2
+    LEFT JOIN ConsortiumProduction AS E3 ON E3.CHAVE_LOJA = details.CHAVE_LOJA AND E3.PERIODO = @exportPeriodM3
+    OUTER APPLY (
+      SELECT TOP (1)
+        ent.CHAVE_GERENCIA_AREA, ent.DESC_GERENCIA_AREA,
+        ent.CHAVE_COORDENACAO, ent.DESC_COORDENACAO,
+        ent.CHAVE_SUPERVISAO, ent.DESC_SUPERVISAO
+      FROM MESU..CONS_DISTRIBUICAO_ENTIDADES AS ent
+      WHERE TRY_CONVERT(bigint, ent.COD_AG) = TRY_CONVERT(bigint, details.COD_AG_LOJA)
+      ORDER BY ent.CHAVE_SUPERVISAO, ent.CHAVE_COORDENACAO, ent.CHAVE_GERENCIA_AREA
+    ) AS hierarchy
+    LEFT JOIN TESTE..TB_COORD_GA AS areaManager ON areaManager.CHAVE_GERENCIA_AREA = hierarchy.CHAVE_GERENCIA_AREA
+    LEFT JOIN TESTE..TB_COORD_COORDENADOR AS coordinator ON coordinator.CHAVE_COORDENACAO = hierarchy.CHAVE_COORDENACAO
+    LEFT JOIN TESTE..TB_COORD_SUP AS supervisor ON supervisor.CHAVE_SUPERVISAO = hierarchy.CHAVE_SUPERVISAO
+    WHERE details.CD_MUNIC IS NOT NULL
+      ${scopeFilter}
+      AND EXISTS (
+        SELECT 1 FROM MESU..CONS_DISTRIBUICAO_ENTIDADES AS esc
+        WHERE TRY_CONVERT(bigint, esc.COD_AG) = TRY_CONVERT(bigint, details.COD_AG_LOJA)
+          ${accessSql}
+      )
+    ORDER BY valueM0 DESC, nome ASC;
+  `);
+  return result.recordset ?? [];
+}
+
+export async function fetchProductionHeatmapStoresExport(args) {
+  if (await productionHeatmapCacheReady()) {
+    try {
+      return await fetchProductionHeatmapStoresExportFromCache(args);
+    } catch (error) {
+      console.warn('[mapa-producao] Cache da exportação indisponível; usando fonte:', error?.message ?? error);
+    }
+  }
+  return fetchProductionHeatmapStoresExportFromSource(args);
 }
 
 export async function fetchStoreProductionHistory(chaveLoja) {

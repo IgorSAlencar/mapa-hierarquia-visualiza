@@ -7,6 +7,7 @@ import {
   getProductionHeatmap,
   getProductionHeatmapOptions,
   getProductionHeatmapStores,
+  getProductionHeatmapStoresExport,
   ProductionHeatmapError,
   getStoreMapPoints,
   getStoreProductionHistory,
@@ -17,8 +18,6 @@ import { getAuthorizedSupervisionAreas } from '../services/supervisionAreasServi
 const router = Router();
 const STORE_POINTS_CACHE_MAX_ENTRIES = 120;
 const storePointsCache = new Map();
-const PRODUCTION_HEATMAP_CACHE_MAX_ENTRIES = 120;
-const productionHeatmapCache = new Map();
 
 router.get('/areas-supervisao', async (req, res) => {
   try {
@@ -71,34 +70,6 @@ function trimStorePointsCache() {
     if (!oldestKey) break;
     storePointsCache.delete(oldestKey);
   }
-}
-
-function trimProductionHeatmapCache() {
-  while (productionHeatmapCache.size > PRODUCTION_HEATMAP_CACHE_MAX_ENTRIES) {
-    const oldestKey = productionHeatmapCache.keys().next().value;
-    if (!oldestKey) break;
-    productionHeatmapCache.delete(oldestKey);
-  }
-}
-
-async function loadCachedProductionHeatmap(key, loader) {
-  const now = Date.now();
-  const cached = productionHeatmapCache.get(key);
-  if (cached?.expiresAt > now) return cached.value ?? cached.promise;
-  if (cached) productionHeatmapCache.delete(key);
-  const promise = Promise.resolve(loader())
-    .then((value) => {
-      productionHeatmapCache.set(key, { expiresAt: Date.now() + 5 * 60_000, value });
-      trimProductionHeatmapCache();
-      return value;
-    })
-    .catch((error) => {
-      productionHeatmapCache.delete(key);
-      throw error;
-    });
-  productionHeatmapCache.set(key, { expiresAt: now + 5 * 60_000, promise });
-  trimProductionHeatmapCache();
-  return promise;
 }
 
 async function loadCachedStorePoints(key, ttlMs, loader) {
@@ -277,15 +248,8 @@ router.get('/production-heatmap', async (req, res) => {
   try {
     const metricId = String(req.query.metricId ?? '').trim();
     const period = Number(req.query.period);
-    const cacheKey = JSON.stringify({
-      access: authCacheKey(req.user),
-      metricId,
-      period,
-    });
-    const data = await loadCachedProductionHeatmap(cacheKey, () =>
-      getProductionHeatmap({ metricId, period, user: req.user })
-    );
-    res.set('Cache-Control', 'private, max-age=300');
+    const data = await getProductionHeatmap({ metricId, period, user: req.user });
+    res.set('Cache-Control', 'private, no-store');
     res.json(data);
   } catch (error) {
     if (error instanceof ProductionHeatmapError) {
@@ -310,7 +274,7 @@ router.get('/production-heatmap/stores', async (req, res) => {
       uf: uf || null,
       user: req.user,
     });
-    res.set('Cache-Control', 'private, max-age=120');
+    res.set('Cache-Control', 'private, no-store');
     res.json(data);
   } catch (error) {
     if (error instanceof ProductionHeatmapError) {
@@ -319,6 +283,31 @@ router.get('/production-heatmap/stores', async (req, res) => {
     }
     console.error('Erro ao carregar lojas do mapa de produção:', error);
     res.status(500).json({ message: 'Erro ao carregar lojas do mapa de produção.' });
+  }
+});
+
+router.get('/production-heatmap/stores/export', async (req, res) => {
+  try {
+    const metricId = String(req.query.metricId ?? '').trim();
+    const period = Number(req.query.period);
+    const municipalityCode = String(req.query.municipalityCode ?? '').trim();
+    const uf = String(req.query.uf ?? '').trim();
+    const data = await getProductionHeatmapStoresExport({
+      metricId,
+      period,
+      municipalityCode: municipalityCode || null,
+      uf: uf || null,
+      user: req.user,
+    });
+    res.set('Cache-Control', 'no-store');
+    res.json(data);
+  } catch (error) {
+    if (error instanceof ProductionHeatmapError) {
+      res.status(error.status).json({ message: error.message });
+      return;
+    }
+    console.error('Erro ao exportar lojas do mapa de produção:', error);
+    res.status(500).json({ message: 'Erro ao preparar a exportação das lojas.' });
   }
 });
 

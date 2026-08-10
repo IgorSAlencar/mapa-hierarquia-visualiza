@@ -177,7 +177,6 @@ const Index = () => {
   const [heatmapRetryTick, setHeatmapRetryTick] = useState(0);
   /** No escopo Brasil o calor é por estado; o usuário pode optar por ver por município. */
   const [heatmapViewByMunicipality, setHeatmapViewByMunicipality] = useState(false);
-  const heatmapCacheRef = useRef(new Map<string, ProductionHeatmapData>());
 
   const navigatorDrag = usePanelDrag(NAVIGATOR_PANEL_DOCK);
   const plannerDrag = usePanelDrag(NAVIGATOR_PANEL_DOCK);
@@ -245,32 +244,12 @@ const Index = () => {
       setHeatmapDataError(null);
       return;
     }
-    const key = `${heatmapMetricId}:${heatmapPeriod}`;
-    const cached = heatmapCacheRef.current.get(key);
-    if (cached) {
-      setHeatmapData(cached);
-      setHeatmapDataLoading(false);
-      setHeatmapDataError(null);
-      return;
-    }
     const controller = new AbortController();
     setHeatmapData(null);
     setHeatmapDataLoading(true);
     setHeatmapDataError(null);
     void fetchProductionHeatmap(heatmapMetricId, heatmapPeriod, controller.signal)
-      .then((data) => {
-        heatmapCacheRef.current.set(key, data);
-        setHeatmapData(data);
-        const index = heatmapPeriods.indexOf(heatmapPeriod);
-        for (const adjacent of [heatmapPeriods[index - 1], heatmapPeriods[index + 1]]) {
-          if (!adjacent) continue;
-          const adjacentKey = `${heatmapMetricId}:${adjacent}`;
-          if (heatmapCacheRef.current.has(adjacentKey)) continue;
-          void fetchProductionHeatmap(heatmapMetricId, adjacent)
-            .then((next) => heatmapCacheRef.current.set(adjacentKey, next))
-            .catch(() => undefined);
-        }
-      })
+      .then((data) => setHeatmapData(data))
       .catch((error) => {
         if (error instanceof DOMException && error.name === 'AbortError') return;
         setHeatmapDataError(error instanceof Error ? error.message : 'Falha ao carregar a produção.');
@@ -279,7 +258,7 @@ const Index = () => {
         if (!controller.signal.aborted) setHeatmapDataLoading(false);
       });
     return () => controller.abort();
-  }, [activeSection, heatmapMetricId, heatmapPeriod, heatmapPeriods, heatmapRetryTick]);
+  }, [activeSection, heatmapMetricId, heatmapPeriod, heatmapRetryTick]);
 
   // Município quando um estado está selecionado OU quando o usuário pede a visão detalhada.
   const heatmapByMunicipality = Boolean(heatmapUf) || heatmapViewByMunicipality;
@@ -1043,9 +1022,6 @@ const Index = () => {
             setHeatmapViewByMunicipality(false);
           }}
           onRetry={() => {
-            if (heatmapMetricId && heatmapPeriod) {
-              heatmapCacheRef.current.delete(`${heatmapMetricId}:${heatmapPeriod}`);
-            }
             setHeatmapRetryTick((tick) => tick + 1);
           }}
           onBack={() => handleSelectSection(null)}

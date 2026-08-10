@@ -4760,12 +4760,17 @@ const MapComponent: React.FC<MapComponentProps> = ({
       const store = productionMunicipalityDetail?.stores.find(
         (item) => `sql-loja-${item.chaveLoja}` === point.id
       );
-      // Badge pelo produto/métrica selecionada: produziu = Ótimo; senão Atenção.
+      // M0 = verde; sem M0 mas com produção entre M-1 e M-3 = amarelo;
+      // sem produção em toda a janela M0..M-3 = vermelho.
       const produced =
         typeof store?.hasProduction === 'boolean'
           ? store.hasProduction
           : (Number(store?.value) || 0) !== 0;
-      out[point.id] = produced ? 'baixa' : 'media';
+      const producedInLast4Months =
+        typeof store?.hasProductionLast4Months === 'boolean'
+          ? store.hasProductionLast4Months
+          : produced;
+      out[point.id] = produced ? 'baixa' : producedInLast4Months ? 'media' : 'alta';
     }
     return out;
   }, [productionFocusStorePoints, productionMunicipalityDetail]);

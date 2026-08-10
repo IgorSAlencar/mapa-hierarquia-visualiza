@@ -4,6 +4,7 @@ import {
   BarChart3,
   ChevronLeft,
   ChevronRight,
+  FileSpreadsheet,
   Loader2,
   MapPin,
   Minus,
@@ -17,14 +18,27 @@ import type {
   ProductionHeatmapStoreRow,
   ProductionHeatmapStoresData,
 } from '@/lib/mapDataApi';
-import { fetchProductionHeatmapStores } from '@/lib/mapDataApi';
+import {
+  fetchProductionHeatmapStores,
+  fetchProductionHeatmapStoresExport,
+} from '@/lib/mapDataApi';
 import {
   formatHeatmapPeriod,
   formatHeatmapValue,
   type ProductionHeatmapPanelSummary,
 } from '@/components/navigator/ProductionHeatmapPanel';
+import { toast } from 'sonner';
 
 const STATE_STORES_PAGE_SIZE = 100;
+
+function shiftHeatmapPeriod(period: number | null, monthOffset: number): number | null {
+  if (!period) return null;
+  const year = Math.trunc(period / 100);
+  const month = period % 100;
+  if (month < 1 || month > 12) return null;
+  const shifted = new Date(year, month - 1 + monthOffset, 1);
+  return shifted.getFullYear() * 100 + shifted.getMonth() + 1;
+}
 
 /**
  * Lojas no mapa enquanto o painel está aberto.
@@ -127,12 +141,16 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
   const [storesError, setStoresError] = useState<string | null>(null);
   const [stateStoresOpen, setStateStoresOpen] = useState(false);
   const [stateStoresPage, setStateStoresPage] = useState(1);
+  const [exportingExcel, setExportingExcel] = useState(false);
   const onMunicipalityDetailChangeRef = useRef(onMunicipalityDetailChange);
   onMunicipalityDetailChangeRef.current = onMunicipalityDetailChange;
   const onSelectMunicipalityRef = useRef(onSelectMunicipality);
   onSelectMunicipalityRef.current = onSelectMunicipality;
   const lastSelectRequestTickRef = useRef(0);
   const normalizedScopeUf = String(scopeUf ?? '').trim().toUpperCase() || null;
+  const currentPeriodLabel = formatHeatmapPeriod(period);
+  const previousPeriodLabel = formatHeatmapPeriod(shiftHeatmapPeriod(period, -1));
+  const oldestPeriodLabel = formatHeatmapPeriod(shiftHeatmapPeriod(period, -3));
 
   useEffect(() => {
     setAnimateIn(false);
@@ -190,12 +208,9 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
     )
       .then((data) => {
         setStoresData(data);
-        const visibleStores = selectedMunicipality
-          ? data.stores
-          : data.stores.filter((store) => store.hasProduction);
         onMunicipalityDetailChangeRef.current?.({
           municipality: selectedMunicipality ?? null,
-          stores: visibleStores,
+          stores: data.stores,
         });
       })
       .catch((error) => {
@@ -229,13 +244,8 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
   const inStateStoresView = stateStoresOpen && !selectedMunicipality;
   const inStoresView = Boolean(selectedMunicipality || inStateStoresView);
   const storeRows = useMemo(
-    () =>
-      inStoresView
-        ? (storesData?.stores ?? []).filter(
-            (store) => !inStateStoresView || store.hasProduction
-          )
-        : [],
-    [inStoresView, inStateStoresView, storesData]
+    () => (inStoresView ? storesData?.stores ?? [] : []),
+    [inStoresView, storesData]
   );
 
   const maxStoreValue = useMemo(
@@ -320,6 +330,36 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
     setStoresData(null);
     setStoresError(null);
     onMunicipalityDetailChangeRef.current?.(null);
+  };
+
+  const exportStoresToExcel = async () => {
+    if (!period || exportingExcel) return;
+    const scope = selectedMunicipality?.municipalityCode
+      ? { municipalityCode: selectedMunicipality.municipalityCode } as const
+      : normalizedScopeUf
+        ? { uf: normalizedScopeUf } as const
+        : null;
+    if (!scope) {
+      toast.error('Selecione um município ou estado para exportar.');
+      return;
+    }
+
+    setExportingExcel(true);
+    try {
+      const exportData = await fetchProductionHeatmapStoresExport(metric.id, period, scope);
+      const { exportProductionHeatmapStoresToExcel } = await import(
+        '@/lib/productionHeatmapExcelExport'
+      );
+      const filename = await exportProductionHeatmapStoresToExcel(exportData);
+      toast.success(`Excel gerado: ${filename}`);
+    } catch (cause) {
+      const message = cause instanceof Error
+        ? cause.message
+        : 'Não foi possível gerar o Excel das lojas.';
+      toast.error(message);
+    } finally {
+      setExportingExcel(false);
+    }
   };
 
   if (minimized) {
@@ -571,11 +611,11 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-[12px] font-semibold text-slate-900">
-                      Ver lojas produtoras do estado
+                      Ver lojas do estado
                     </span>
                     <span className="mt-0.5 block text-[10px] text-slate-600">
-                      Ranking e localização de{' '}
-                      {summary.producingStores.toLocaleString('pt-BR')} lojas com produção
+                      Ranking, status e localização de{' '}
+                      {summary.storeCount.toLocaleString('pt-BR')} lojas
                     </span>
                   </span>
                   <ChevronRight
@@ -668,10 +708,27 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
                     </p>
                   </div>
                 </div>
-                <span className="shrink-0 rounded-md border border-slate-200 bg-slate-100 px-2 py-1 text-[10px] font-semibold tabular-nums text-slate-700">
-                  {storeRows.length.toLocaleString('pt-BR')}{' '}
-                  {storeRows.length === 1 ? 'loja' : 'lojas'}
-                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span className="rounded-md border border-slate-200 bg-slate-100 px-2 py-1 text-[10px] font-semibold tabular-nums text-slate-700">
+                    {storeRows.length.toLocaleString('pt-BR')}{' '}
+                    {storeRows.length === 1 ? 'loja' : 'lojas'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={exportStoresToExcel}
+                    disabled={exportingExcel}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:cursor-wait disabled:opacity-60"
+                    aria-label={`Exportar ${metric.label} das lojas para Excel`}
+                    title={`Exportar ${metric.label} e os três meses anteriores`}
+                  >
+                    {exportingExcel ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                    ) : (
+                      <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden />
+                    )}
+                    {exportingExcel ? 'Gerando…' : 'Excel'}
+                  </button>
+                </div>
               </div>
               <div
                 className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 shadow-sm"
@@ -696,7 +753,17 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
                   >
                     !
                   </span>
-                  Atenção: sem produção
+                  Sem produção em {currentPeriodLabel}; produziu entre {previousPeriodLabel} e{' '}
+                  {oldestPeriodLabel}
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-slate-600">
+                  <span
+                    className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-red-600 text-[10px] font-bold leading-none text-white"
+                    aria-hidden
+                  >
+                    !
+                  </span>
+                  Sem produção de {currentPeriodLabel} a {oldestPeriodLabel}
                 </span>
               </div>
               <ul className="space-y-2">

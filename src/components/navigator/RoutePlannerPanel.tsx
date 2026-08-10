@@ -80,6 +80,7 @@ interface Props {
 const priorityBandLabel = { alta: 'Alerta', media: 'Atenção', baixa: 'Ótimo' };
 const priorityLabel: Record<PlanningPriority, string> = {
   inteligente: 'Sugestão inteligente',
+  converter_cielo: 'Converter Cielo',
   potencial: 'Maior potencial',
   sem_visita: 'Lojas sem visita',
   deslocamento: 'Menor deslocamento',
@@ -218,6 +219,12 @@ function priorityScore(store: PlannerOpportunity, priority: PlanningPriority): n
   const alertScore = Math.min(100, store.alerts * 30 + 10);
   const distanceScore = Math.max(0, 100 - store.deviationMinutes * 3);
   if (priority === 'inteligente') return store.suggestionScore;
+  if (priority === 'converter_cielo') {
+    if (store.oportunidadeCielo) return Math.max(0, 20 - store.detourKm);
+    const reactivationBonus = store.cieloHadPreviousProduction ? 30 : 0;
+    const proximityBonus = Math.max(0, 20 - store.detourKm * 2);
+    return Math.min(100, 50 + reactivationBonus + proximityBonus);
+  }
   if (priority === 'potencial') return store.potential;
   if (priority === 'sem_visita') return visitScore;
   if (priority === 'alertas') return alertScore;

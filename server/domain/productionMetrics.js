@@ -88,6 +88,35 @@ const sqlBuilders = {
   qtdSegDebito: (a) => `ISNULL(${a}.QTD_SEG_CARTAO_DEB_CTA, 0) + ISNULL(${a}.QTD_SEG_CARTAO_DEB_DESBL, 0)`,
 };
 
+const cacheColumns = {
+  qtdTrxContabil: ['QTD_TRX_CONTABIL', 'PRODUZIU_4M_QTD_TRX_CONTABIL'],
+  qtdTrxNegocio: ['QTD_TRX_NEGOCIO', 'PRODUZIU_4M_QTD_TRX_NEGOCIO'],
+  qtdContas: ['QTD_CONTAS', 'PRODUZIU_4M_QTD_CONTAS'],
+  qtdCartao: ['QTD_CARTAO', 'PRODUZIU_4M_QTD_CARTAO'],
+  qtdCred: ['QTD_CRED', 'PRODUZIU_4M_QTD_CRED'],
+  vlrCred: ['VLR_CRED', 'PRODUZIU_4M_VLR_CRED'],
+  qtdConsig: ['QTD_CONSIG', 'PRODUZIU_4M_QTD_CONSIG'],
+  vlrConsig: ['VLR_CONSIG', 'PRODUZIU_4M_VLR_CONSIG'],
+  qtdLime: ['QTD_LIME', 'PRODUZIU_4M_QTD_LIME'],
+  vlrLime: ['VLR_LIME', 'PRODUZIU_4M_VLR_LIME'],
+  qtdCreditoParcelado: [
+    'QTD_CREDITO_PARCELADO',
+    'PRODUZIU_4M_QTD_CREDITO_PARCELADO',
+  ],
+  vlrCreditoParcelado: [
+    'VLR_CREDITO_PARCELADO',
+    'PRODUZIU_4M_VLR_CREDITO_PARCELADO',
+  ],
+  qtdFgts: ['QTD_FGTS', 'PRODUZIU_4M_QTD_FGTS'],
+  segTotal: ['SEG_TOTAL', 'PRODUZIU_4M_SEG_TOTAL'],
+  qtdVida: ['QTD_VIDA', 'PRODUZIU_4M_QTD_VIDA'],
+  qtdMicro: ['QTD_MICRO', 'PRODUZIU_4M_QTD_MICRO'],
+  qtdResidencial: ['QTD_RESIDENCIAL', 'PRODUZIU_4M_QTD_RESIDENCIAL'],
+  qtdDental: ['QTD_DENTAL', 'PRODUZIU_4M_QTD_DENTAL'],
+  qtdSuper: ['QTD_SUPER', 'PRODUZIU_4M_QTD_SUPER'],
+  qtdSegDebito: ['QTD_SEG_DEBITO', 'PRODUZIU_4M_QTD_SEG_DEBITO'],
+};
+
 export const PRODUCTION_HEATMAP_METRICS = [
   { id: 'qtdTrxContabil', label: 'Transações contábeis', shortLabel: 'Transações', group: 'Relacionamento', unit: quantity },
   { id: 'qtdTrxNegocio', label: 'Transações de negócio', shortLabel: 'Negócios', group: 'Relacionamento', unit: quantity },
@@ -121,6 +150,31 @@ export function productionMetricSql(metricId, indicatorAlias = 'A', consortiumAl
   const builder = sqlBuilders[metricId];
   if (!builder) return null;
   return builder(indicatorAlias, consortiumAlias);
+}
+
+/** Colunas materializadas escolhidas exclusivamente pela whitelist de indicadores. */
+export function productionCacheMetricSql(metricId, cacheAlias = 'cache') {
+  const columns = cacheColumns[metricId];
+  if (!columns) return null;
+  const [valueColumn, historyColumn] = columns;
+  return {
+    value: `${cacheAlias}.[${valueColumn}]`,
+    producedLast4Months: `${cacheAlias}.[${historyColumn}]`,
+  };
+}
+
+/** Competências mensais de M0 para trás, incluindo virada de ano. */
+export function productionHeatmapPeriodWindow(period, size = 4) {
+  const numericPeriod = Number(period);
+  const year = Math.trunc(numericPeriod / 100);
+  const month = numericPeriod % 100;
+  const windowSize = Math.max(1, Math.trunc(Number(size) || 0));
+  if (!Number.isInteger(numericPeriod) || month < 1 || month > 12) return [];
+
+  return Array.from({ length: windowSize }, (_, index) => {
+    const shifted = new Date(Date.UTC(year, month - 1 - index, 1));
+    return shifted.getUTCFullYear() * 100 + shifted.getUTCMonth() + 1;
+  });
 }
 
 export function normalizeProductionHeatmapPeriods(rows = [], now = new Date()) {

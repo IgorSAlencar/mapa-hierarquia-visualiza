@@ -7,6 +7,7 @@ import {
   fetchProductionHeatmapPeriods,
   fetchProductionHeatmapRows,
   fetchProductionHeatmapStores,
+  fetchProductionHeatmapStoresExport,
   fetchStoreCertifications,
   fetchStoreCoordinates,
   fetchStoreProductionHistory,
@@ -17,6 +18,7 @@ import { normalizeStoreProductionRows } from './storeProductionNormalizer.js';
 import {
   getProductionHeatmapMetric,
   normalizeProductionHeatmapPeriods,
+  productionHeatmapPeriodWindow,
   PRODUCTION_HEATMAP_METRICS,
 } from '../domain/productionMetrics.js';
 
@@ -397,6 +399,8 @@ export async function getProductionHeatmapStores({
       const lngLat = validCoordinate(row);
       const qtdContas = Number(row.qtdContas) || 0;
       const value = Number(row.value) || 0;
+      const hasProduction = value !== 0;
+      const hasProductionLast4Months = Boolean(row.hasProductionLast4Months) || hasProduction;
       return {
         chaveLoja: String(row.chaveLoja ?? '').trim(),
         nome: normalizeText(row.nome) ?? 'Loja',
@@ -408,8 +412,10 @@ export async function getProductionHeatmapStores({
         value,
         qtdContas,
         hasContas: qtdContas > 0,
-        /** Produziu o indicador selecionado no período. */
-        hasProduction: value !== 0,
+        /** Produziu o indicador selecionado em M0. */
+        hasProduction,
+        /** Produziu o indicador em pelo menos um mês de M0 a M-3. */
+        hasProductionLast4Months,
         lng: lngLat ? lngLat[0] : null,
         lat: lngLat ? lngLat[1] : null,
       };
@@ -436,6 +442,112 @@ export async function getProductionHeatmapStores({
       storesWithProduction: producingStores,
       storesWithoutProduction: stores.length - producingStores,
     },
+    stores,
+  };
+}
+
+function nullableNumber(value) {
+  if (value == null || value === '') return null;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
+/** Dados completos e não paginados usados exclusivamente pela exportação Excel. */
+export async function getProductionHeatmapStoresExport({
+  metricId,
+  period,
+  municipalityCode = null,
+  uf = null,
+  user,
+  now = new Date(),
+}) {
+  const metric = getProductionHeatmapMetric(metricId);
+  if (!metric) throw new ProductionHeatmapError('Indicador inválido para a exportação.');
+
+  const numericPeriod = Number(period);
+  const availablePeriods = normalizeProductionHeatmapPeriods(
+    await fetchProductionHeatmapPeriods(),
+    now
+  );
+  if (!availablePeriods.includes(numericPeriod)) {
+    throw new ProductionHeatmapError('Período inválido ou indisponível para a exportação.');
+  }
+
+  const code = normalizeMunicipalityCode(municipalityCode);
+  const ufCode = String(uf ?? '').trim().toUpperCase();
+  if (!code && !/^[A-Z]{2}$/.test(ufCode)) {
+    throw new ProductionHeatmapError('Informe um município ou UF válidos.');
+  }
+
+  const periods = productionHeatmapPeriodWindow(numericPeriod, 4);
+  const rows = await fetchProductionHeatmapStoresExport({
+    metricId: metric.id,
+    period: numericPeriod,
+    municipalityCode: code || null,
+    uf: code ? null : ufCode,
+    user,
+  });
+
+  const stores = rows
+    .map((row) => {
+      const values = [row.valueM0, row.valueM1, row.valueM2, row.valueM3]
+        .map((value) => Number(value) || 0);
+      const status = values[0] !== 0
+        ? 'produziu'
+        : values.slice(1).some((value) => value !== 0)
+          ? 'producao_anterior'
+          : 'sem_producao_4_meses';
+      return {
+        chaveLoja: String(row.chaveLoja ?? '').trim(),
+        nome: normalizeText(row.nome) ?? 'Loja',
+        codAg: normalizeText(row.codAg),
+        nomeAg: normalizeText(row.nomeAg),
+        municipalityCode: normalizeMunicipalityCode(row.municipalityCode) ?? '',
+        municipalityName: normalizeText(row.municipalityName) ?? '',
+        uf: String(row.uf ?? '').trim().toUpperCase(),
+        longitude: nullableNumber(row.longitude),
+        latitude: nullableNumber(row.latitude),
+        tipoPosto: normalizeText(row.tipoPosto),
+        segmento: normalizeText(row.segmento),
+        orgaoPagador: Boolean(row.orgaoPagador),
+        statusTablet: normalizeText(row.statusTablet),
+        dataBloqueio: normalizeText(row.dataBloqueio),
+        motivoBloqueio: normalizeText(row.motivoBloqueio),
+        dataUltimaTransacao: row.dataUltimaTransacao ?? null,
+        chaveGerenciaArea: nullableNumber(row.chaveGerenciaArea),
+        descGerenciaArea: normalizeText(row.descGerenciaArea),
+        gerenteArea: normalizeText(row.gerenteArea),
+        gerenteAreaGuerra: normalizeText(row.gerenteAreaGuerra),
+        chaveCoordenacao: nullableNumber(row.chaveCoordenacao),
+        descCoordenacao: normalizeText(row.descCoordenacao),
+        coordenador: normalizeText(row.coordenador),
+        coordenadorGuerra: normalizeText(row.coordenadorGuerra),
+        chaveSupervisao: nullableNumber(row.chaveSupervisao),
+        descSupervisao: normalizeText(row.descSupervisao),
+        supervisor: normalizeText(row.supervisor),
+        supervisorGuerra: normalizeText(row.supervisorGuerra),
+        valueM0: values[0],
+        valueM1: values[1],
+        valueM2: values[2],
+        valueM3: values[3],
+        status,
+      };
+    })
+    .filter((row) => row.chaveLoja)
+    .sort((left, right) =>
+      right.valueM0 - left.valueM0 || left.nome.localeCompare(right.nome, 'pt-BR')
+    )
+    .map((row, index) => ({ ...row, rank: index + 1 }));
+
+  return {
+    metric: { ...metric },
+    period: numericPeriod,
+    periods,
+    municipalityCode: code || null,
+    municipalityName: code ? stores[0]?.municipalityName ?? '' : '',
+    uf: code ? stores[0]?.uf ?? '' : ufCode,
+    scope: code ? 'municipality' : 'uf',
+    generatedAt: now.toISOString(),
     stores,
   };
 }

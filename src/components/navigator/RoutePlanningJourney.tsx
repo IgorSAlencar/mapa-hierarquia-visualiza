@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  Bell,
   Building2,
   Check,
   CheckCircle2,
@@ -16,7 +15,6 @@ import {
   Sparkles,
   Store,
   Target,
-  UsersRound,
   X,
   Zap,
 } from 'lucide-react';
@@ -30,6 +28,7 @@ import {
   fetchMunicipalitySuggestions,
   type AddressSuggestion,
 } from '@/lib/mapboxGeocoding';
+import CieloIcon from '@/components/CieloIcon';
 import { mergeHeaderDrag } from './mergeHeaderDrag';
 import {
   TUTORIAL_SECTION_EVENT,
@@ -40,7 +39,7 @@ import {
   type TutorialSessionEventDetail,
 } from '@/tutorials/tutorialEvents';
 
-export type PlanningPriority = 'inteligente' | 'potencial' | 'sem_visita' | 'deslocamento' | 'alertas' | 'equilibrado';
+export type PlanningPriority = 'inteligente' | 'converter_cielo' | 'potencial' | 'sem_visita' | 'deslocamento' | 'alertas' | 'equilibrado';
 export type RoutePlanningScreen = 0 | 1 | 2 | 3 | 4;
 
 interface JourneyResult {
@@ -87,11 +86,11 @@ const INTENTIONS = [
   { id: 'cidade', title: 'Visitar cidade específica', description: 'Quero visitar uma cidade ou região', icon: MapPin },
 ];
 
-const PRIORITIES: Array<{ id: PlanningPriority; title: string; description: string; icon: React.ElementType }> = [
+const PRIORITIES: Array<{ id: PlanningPriority; title: string; description: string; icon: React.ElementType; iconClassName?: string }> = [
   { id: 'inteligente', title: 'Sugestão inteligente', description: 'Alerta/Atenção perto da rota, com reativação e foco em crédito', icon: Zap },
+  { id: 'converter_cielo', title: 'Converter Cielo', description: 'Priorizar lojas sem Cielo, com foco em conversão e reativação', icon: CieloIcon, iconClassName: 'h-5 w-5' },
   { id: 'sem_visita', title: 'Lojas sem visita', description: 'Priorizar lojas sem visita há mais tempo', icon: Clock3 },
   { id: 'deslocamento', title: 'Menor deslocamento', description: 'Priorizar menor distância e tempo', icon: Route },
-  { id: 'alertas', title: 'Alertas e pendências', description: 'Priorizar lojas com alertas e pendências', icon: Bell },
 ];
 
 const ROUTE_PLANNER_HERO_IMG_CLASS =
@@ -415,7 +414,7 @@ const RoutePlanningJourney: React.FC<Props> = ({ agencies, originId, destination
         {screen === 2 && <>
           <JourneyTitle title="De onde você vai sair?" subtitle="Selecione sua origem." />
           <div className="route-planning-choice-list mt-4 space-y-2 sm:mt-5" data-tutorial="routes-origin-selector">
-            <ChoiceRow icon={UsersRound} title="Agência" description="Sair de uma agência" selected={originType === 'agencia'} onClick={() => handleOriginTypeSelect('agencia')}>
+            <ChoiceRow icon={Building2} title="Agência" description="Sair de uma agência" selected={originType === 'agencia'} onClick={() => handleOriginTypeSelect('agencia')}>
               {originType === 'agencia' && <AgencySearchSelect agencies={agencies} value={selectedOriginId} onChange={handleOriginAgencySelect} placeholder="Buscar agência por código ou nome..." />}
             </ChoiceRow>
             <ChoiceRow icon={MapPin} title="Endereço" description="Digitar um endereço específico" selected={originType === 'endereco'} onClick={() => handleOriginTypeSelect('endereco')}>
@@ -458,7 +457,7 @@ const RoutePlanningJourney: React.FC<Props> = ({ agencies, originId, destination
         </>}
         {screen === 4 && <>
           <JourneyTitle title="Qual é a prioridade do roteiro?" subtitle="Como devemos priorizar as oportunidades?" />
-          <div className="route-planning-choice-list route-planning-priority-list mt-4 space-y-2 sm:mt-5" data-tutorial="routes-priority-selector">{PRIORITIES.map((option) => <ChoiceRow key={option.id} icon={option.icon} title={option.title} description={option.description} selected={priority === option.id} onClick={() => { setPriority(option.id); reportTutorialAction('route-priority-selected'); }} />)}</div>
+          <div className="route-planning-choice-list route-planning-priority-list mt-4 space-y-2 sm:mt-5" data-tutorial="routes-priority-selector">{PRIORITIES.map((option) => <ChoiceRow key={option.id} icon={option.icon} iconClassName={option.iconClassName} title={option.title} description={option.description} selected={priority === option.id} onClick={() => { setPriority(option.id); reportTutorialAction('route-priority-selected'); }} />)}</div>
         </>}
         </div>
         <div className="route-planning-footer grid shrink-0 grid-cols-2 gap-2 border-t border-slate-100 bg-white pt-3 sm:gap-3">
@@ -483,8 +482,8 @@ function ChoiceCard({ icon: Icon, title, description, selected, onClick }: { ico
   return <button type="button" onClick={onClick} className={cn('route-planning-choice-card flex min-h-[68px] items-start gap-2 rounded-xl border p-2 text-left transition-colors sm:min-h-[76px] sm:p-2.5', selected ? 'border-blue-500 bg-blue-50 shadow-sm' : 'border-slate-200 bg-white hover:border-blue-200')}><span className="route-planning-choice-icon flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-50 text-slate-600"><Icon className="h-3.5 w-3.5" /></span><span className="min-w-0"><span className="route-planning-choice-title block text-sm font-medium leading-tight text-slate-700">{title}</span><span className="route-planning-choice-description mt-1 block text-[10px] leading-snug text-slate-500">{description}</span></span></button>;
 }
 
-function ChoiceRow({ icon: Icon, title, description, selected, onClick, children }: { icon: React.ElementType; title: string; description: string; selected: boolean; onClick: () => void; children?: React.ReactNode }) {
-  return <div role="button" aria-pressed={selected} data-selected={selected ? 'true' : 'false'} tabIndex={0} onClick={onClick} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') onClick(); }} className={cn('route-planning-choice-row relative w-full rounded-xl border px-3 py-2 text-left transition-colors', selected ? 'z-20 border-blue-600 bg-blue-50/70 shadow-sm' : 'border-slate-200 bg-white hover:border-blue-200')}><span className="flex items-center gap-2.5"><span className={cn('route-planning-choice-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', selected ? 'bg-blue-100 text-blue-700' : 'bg-slate-50 text-slate-600')}><Icon className="h-3.5 w-3.5" /></span><span className="min-w-0 flex-1"><span className="route-planning-choice-title block text-sm font-medium text-slate-700">{title}</span><span className="route-planning-choice-description mt-0.5 block text-[10px] leading-tight text-slate-500">{description}</span></span>{selected ? <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-700 text-white"><Check className="h-3 w-3" /></span> : null}</span>{children}</div>;
+function ChoiceRow({ icon: Icon, iconClassName, title, description, selected, onClick, children }: { icon: React.ElementType; iconClassName?: string; title: string; description: string; selected: boolean; onClick: () => void; children?: React.ReactNode }) {
+  return <div role="button" aria-pressed={selected} data-selected={selected ? 'true' : 'false'} tabIndex={0} onClick={onClick} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') onClick(); }} className={cn('route-planning-choice-row relative w-full rounded-xl border px-3 py-2 text-left transition-colors', selected ? 'z-20 border-blue-600 bg-blue-50/70 shadow-sm' : 'border-slate-200 bg-white hover:border-blue-200')}><span className="flex items-center gap-2.5"><span className={cn('route-planning-choice-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', selected ? 'bg-blue-100 text-blue-700' : 'bg-slate-50 text-slate-600')}><Icon className={cn('h-3.5 w-3.5', iconClassName)} /></span><span className="min-w-0 flex-1"><span className="route-planning-choice-title block text-sm font-medium text-slate-700">{title}</span><span className="route-planning-choice-description mt-0.5 block text-[10px] leading-tight text-slate-500">{description}</span></span>{selected ? <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-700 text-white"><Check className="h-3 w-3" /></span> : null}</span>{children}</div>;
 }
 
 function normalizeAgencySearch(value: string): string {

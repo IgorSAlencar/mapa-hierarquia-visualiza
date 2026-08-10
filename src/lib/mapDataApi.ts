@@ -172,6 +172,8 @@ export interface ProductionHeatmapStoreRow {
   hasContas: boolean;
   /** True quando a loja produziu o indicador selecionado no período. */
   hasProduction: boolean;
+  /** True quando produziu o indicador em pelo menos um mês entre M0 e M-3. */
+  hasProductionLast4Months: boolean;
   lng: number | null;
   lat: number | null;
 }
@@ -198,6 +200,60 @@ export interface ProductionHeatmapStoresData {
 export type ProductionHeatmapStoresScope =
   | { municipalityCode: string; uf?: never }
   | { uf: string; municipalityCode?: never };
+
+export type ProductionHeatmapExportStatus =
+  | 'produziu'
+  | 'producao_anterior'
+  | 'sem_producao_4_meses';
+
+export interface ProductionHeatmapExportRow {
+  rank: number;
+  chaveLoja: string;
+  nome: string;
+  codAg: string | null;
+  nomeAg: string | null;
+  municipalityCode: string;
+  municipalityName: string;
+  uf: string;
+  longitude: number | null;
+  latitude: number | null;
+  tipoPosto: string | null;
+  segmento: string | null;
+  orgaoPagador: boolean;
+  statusTablet: string | null;
+  dataBloqueio: string | null;
+  motivoBloqueio: string | null;
+  dataUltimaTransacao: string | null;
+  chaveGerenciaArea: number | null;
+  descGerenciaArea: string | null;
+  gerenteArea: string | null;
+  gerenteAreaGuerra: string | null;
+  chaveCoordenacao: number | null;
+  descCoordenacao: string | null;
+  coordenador: string | null;
+  coordenadorGuerra: string | null;
+  chaveSupervisao: number | null;
+  descSupervisao: string | null;
+  supervisor: string | null;
+  supervisorGuerra: string | null;
+  valueM0: number;
+  valueM1: number;
+  valueM2: number;
+  valueM3: number;
+  status: ProductionHeatmapExportStatus;
+}
+
+export interface ProductionHeatmapStoresExportData {
+  metric: ProductionHeatmapMetric;
+  period: number;
+  periods: [number, number, number, number];
+  municipalityCode: string | null;
+  municipalityName: string;
+  uf: string;
+  scope: 'municipality' | 'uf';
+  generatedAt: string;
+  stores: ProductionHeatmapExportRow[];
+}
 
 export interface CommercialSeatDetail {
   commercialLevel: CommercialSeatLevel;
@@ -623,6 +679,12 @@ export async function fetchProductionHeatmapStores(
     const value = Number(store?.value) || 0;
     const hasProduction =
       typeof store?.hasProduction === 'boolean' ? store.hasProduction : value !== 0;
+    // Em uma implantação gradual, preserve o amarelo antigo até o backend novo
+    // informar explicitamente a janela móvel.
+    const hasProductionLast4Months =
+      typeof store?.hasProductionLast4Months === 'boolean'
+        ? store.hasProductionLast4Months || hasProduction
+        : true;
     return {
       ...store,
       chaveLoja: String(store?.chaveLoja ?? '').trim(),
@@ -634,6 +696,7 @@ export async function fetchProductionHeatmapStores(
       qtdContas: Number(store?.qtdContas) || 0,
       hasContas: Boolean(store?.hasContas),
       hasProduction,
+      hasProductionLast4Months,
       lng: coords.lng,
       lat: coords.lat,
     };
@@ -651,5 +714,70 @@ export async function fetchProductionHeatmapStores(
       storesWithProduction: Number(data.summary?.storesWithProduction) || undefined,
       storesWithoutProduction: Number(data.summary?.storesWithoutProduction) || undefined,
     },
+  };
+}
+
+function nullableFiniteNumber(value: unknown): number | null {
+  if (value == null || value === '') return null;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
+export async function fetchProductionHeatmapStoresExport(
+  metricId: string,
+  period: number,
+  scope: ProductionHeatmapStoresScope,
+  signal?: AbortSignal
+): Promise<ProductionHeatmapStoresExportData> {
+  const query = new URLSearchParams({ metricId, period: String(period) });
+  if ('municipalityCode' in scope && scope.municipalityCode) {
+    query.set('municipalityCode', scope.municipalityCode);
+  } else if ('uf' in scope && scope.uf) {
+    query.set('uf', scope.uf.toUpperCase());
+  } else {
+    throw new Error('Informe municipalityCode ou uf para exportar as lojas.');
+  }
+
+  const data = await fetchProductionHeatmapJson<ProductionHeatmapStoresExportData>(
+    `/api/map/production-heatmap/stores/export?${query.toString()}`,
+    signal
+  );
+  const periods = Array.isArray(data.periods)
+    ? data.periods.slice(0, 4).map((value) => Number(value))
+    : [];
+  if (periods.length !== 4 || periods.some((value) => !Number.isInteger(value))) {
+    throw new Error('A exportação retornou uma janela de períodos inválida.');
+  }
+
+  const stores = (Array.isArray(data.stores) ? data.stores : [])
+    .map((store, index) => ({
+      ...store,
+      rank: Math.max(1, Number(store?.rank) || index + 1),
+      chaveLoja: String(store?.chaveLoja ?? '').trim(),
+      nome: String(store?.nome ?? 'Loja').trim() || 'Loja',
+      codAg: store?.codAg == null ? null : String(store.codAg).trim() || null,
+      nomeAg: store?.nomeAg == null ? null : String(store.nomeAg).trim() || null,
+      municipalityCode: String(store?.municipalityCode ?? '').trim(),
+      municipalityName: String(store?.municipalityName ?? '').trim(),
+      uf: String(store?.uf ?? '').trim().toUpperCase(),
+      longitude: nullableFiniteNumber(store?.longitude),
+      latitude: nullableFiniteNumber(store?.latitude),
+      chaveGerenciaArea: nullableFiniteNumber(store?.chaveGerenciaArea),
+      chaveCoordenacao: nullableFiniteNumber(store?.chaveCoordenacao),
+      chaveSupervisao: nullableFiniteNumber(store?.chaveSupervisao),
+      orgaoPagador: Boolean(store?.orgaoPagador),
+      valueM0: Number(store?.valueM0) || 0,
+      valueM1: Number(store?.valueM1) || 0,
+      valueM2: Number(store?.valueM2) || 0,
+      valueM3: Number(store?.valueM3) || 0,
+      status: store?.status,
+    }))
+    .filter((store) => store.chaveLoja);
+
+  return {
+    ...data,
+    periods: periods as [number, number, number, number],
+    municipalityCode: data.municipalityCode ?? null,
+    stores,
   };
 }
