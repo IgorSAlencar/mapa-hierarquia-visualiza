@@ -31,7 +31,7 @@ import {
   type FiltrosEstrutura,
   getMarcadoresParaFiltros,
 } from '@/data/commercialStructureMock';
-import { Map as MapIcon, LogOut, Skull, UserRound } from 'lucide-react';
+import { Eye, EyeOff, Map as MapIcon, LogOut, UserRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { fetchDrivingRoute } from '@/lib/mapboxDirections';
 import { useAuth } from '@/context/AuthContext';
@@ -54,12 +54,13 @@ import {
 const NAVIGATOR_PANEL_DOCK = { x: 16, y: 150 } as const;
 const DISTANCE_PANEL_TOP = 150;
 const PLANNER_ROUTE_START_MINUTES = 8 * 60;
-const CLOSED_STORE_BADGES_STORAGE_KEY = 'mapa-comercial:closed-store-badges-visible';
+// Mantem a chave antiga para preservar a preferencia de quem ja ocultou a caveira.
+const STORE_STATUS_BADGES_STORAGE_KEY = 'mapa-comercial:closed-store-badges-visible';
 
-function initialClosedStoreBadgesVisibility(): boolean {
+function initialStoreStatusBadgesVisibility(): boolean {
   if (typeof window === 'undefined') return true;
   try {
-    return window.localStorage.getItem(CLOSED_STORE_BADGES_STORAGE_KEY) !== '0';
+    return window.localStorage.getItem(STORE_STATUS_BADGES_STORAGE_KEY) !== '0';
   } catch {
     return true;
   }
@@ -129,20 +130,20 @@ interface PlannerOpportunityFocus {
 const Index = () => {
   const { user, logout } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [closedStoreBadgesVisible, setClosedStoreBadgesVisible] = useState(
-    initialClosedStoreBadgesVisibility
+  const [storeStatusBadgesVisible, setStoreStatusBadgesVisible] = useState(
+    initialStoreStatusBadgesVisibility
   );
 
   useEffect(() => {
     try {
       window.localStorage.setItem(
-        CLOSED_STORE_BADGES_STORAGE_KEY,
-        closedStoreBadgesVisible ? '1' : '0'
+        STORE_STATUS_BADGES_STORAGE_KEY,
+        storeStatusBadgesVisible ? '1' : '0'
       );
     } catch {
       /* Preferencia local indisponivel; o controle continua valido nesta sessao. */
     }
-  }, [closedStoreBadgesVisible]);
+  }, [storeStatusBadgesVisible]);
   const baseFilters = useMemo(() => baseFiltersForUser(user), [user]);
   const [filters, setFilters] = useState<FiltrosEstrutura>(() => baseFiltersForUser(user));
 
@@ -1168,30 +1169,28 @@ const Index = () => {
                   type="button"
                   variant="ghost"
                   size="icon"
-                  onClick={() => setClosedStoreBadgesVisible((visible) => !visible)}
+                  onClick={() => setStoreStatusBadgesVisible((visible) => !visible)}
                   className={cn(
                     'relative text-slate-500',
-                    closedStoreBadgesVisible && 'bg-slate-100 text-slate-700'
+                    storeStatusBadgesVisible && 'bg-slate-100 text-slate-700'
                   )}
                   aria-label={
-                    closedStoreBadgesVisible
-                      ? 'Ocultar identificacao de lojas encerradas'
-                      : 'Mostrar identificacao de lojas encerradas'
+                    storeStatusBadgesVisible
+                      ? 'Ocultar identificacao de lojas encerradas e bloqueadas'
+                      : 'Mostrar identificacao de lojas encerradas e bloqueadas'
                   }
-                  aria-pressed={closedStoreBadgesVisible}
+                  aria-pressed={storeStatusBadgesVisible}
                   title={
-                    closedStoreBadgesVisible
-                      ? 'Ocultar lojas encerradas'
-                      : 'Mostrar lojas encerradas'
+                    storeStatusBadgesVisible
+                      ? 'Ocultar status das lojas'
+                      : 'Mostrar status das lojas'
                   }
                 >
-                  <Skull className="h-4 w-4" aria-hidden />
-                  {!closedStoreBadgesVisible ? (
-                    <span
-                      className="pointer-events-none absolute h-px w-5 rotate-45 bg-current"
-                      aria-hidden
-                    />
-                  ) : null}
+                  {storeStatusBadgesVisible ? (
+                    <Eye className="h-4 w-4" aria-hidden />
+                  ) : (
+                    <EyeOff className="h-4 w-4" aria-hidden />
+                  )}
                 </Button>
                 {FEATURE_FLAGS.notifications && <NotificationBell />}
                 <TutorialCenterButton />
@@ -1211,7 +1210,7 @@ const Index = () => {
       >
         <MapComponent
           mapMarkers={mapMarkers}
-          closedStoreBadgesVisible={closedStoreBadgesVisible}
+          storeStatusBadgesVisible={storeStatusBadgesVisible}
           hierarchyFilter={buildSqlHierarchyFilterFromUi(filters)}
           fitInitialAgencyScope={!user?.isAdmin}
           initialTerritoryRole={user?.role}

@@ -116,7 +116,11 @@ import {
   loadAgencyMarkerBadgeImage,
 } from '@/lib/agencyMarkerBadge';
 import {
+  loadStoreBlockedBadgeImage,
   loadStoreClosureBadgeImage,
+  STORE_BLOCKED_BADGE_FILTER,
+  STORE_BLOCKED_BADGE_IMAGE_ID,
+  STORE_CLOSURE_BADGE_FILTER,
   STORE_CLOSURE_BADGE_ICON_SIZE,
   STORE_CLOSURE_BADGE_IMAGE_ID,
 } from '@/lib/storeClosureBadge';
@@ -1307,6 +1311,7 @@ const MANAGER_CIRCLE_LAYER_IDS = [
  */
 const MARKER_LAYER_STACK_BOTTOM_TO_TOP = [
   'region-overlay-lojas-cir',
+  'region-overlay-lojas-blocked-badge',
   'region-overlay-lojas-closed-badge',
   'planner-route-lojas-cir',
   'planner-selected-lojas-cir',
@@ -2114,6 +2119,7 @@ function overlayPointsSignature(points: SqlMapPoint[]): string {
         p.warName,
         p.email,
         p.seatColor,
+        p.dataEncerramentoBacen,
         p.statusTablet,
         p.dataBloqueio,
         p.motivoBloqueio,
@@ -2580,8 +2586,8 @@ const TutorialMapCursor: React.FC<TutorialMapCursorProps> = ({ mapInstance, poin
 
 interface MapComponentProps {
   mapMarkers: MarcadorMapa[];
-  /** Permite ocultar apenas a caveira; os markers das lojas continuam visiveis. */
-  closedStoreBadgesVisible?: boolean;
+  /** Permite ocultar os badges; os markers das lojas continuam visiveis. */
+  storeStatusBadgesVisible?: boolean;
   hierarchyFilter?: SqlHierarchyFilter | null;
   fitInitialAgencyScope?: boolean;
   initialTerritoryRole?: 'admin' | 'gerente_area' | 'coordenador' | 'supervisor';
@@ -2844,7 +2850,7 @@ function isPlannerOpportunityStore(point: SqlMapPoint): boolean {
 
 const MapComponent: React.FC<MapComponentProps> = ({
   mapMarkers,
-  closedStoreBadgesVisible = true,
+  storeStatusBadgesVisible = true,
   hierarchyFilter: hierarchyFilterProp = null,
   fitInitialAgencyScope = false,
   initialTerritoryRole,
@@ -5896,6 +5902,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
         const sym = firstSymbolLayerId(m);
         const agencyMarkerBadgeReady = await loadAgencyMarkerBadgeImage(m);
         const storeClosureBadgeReady = loadStoreClosureBadgeImage(m);
+        const storeBlockedBadgeReady = loadStoreBlockedBadgeImage(m);
 
         const beginPointFocusCamera = (coords: [number, number]) => {
           if (!pointFocusCameraActiveRef.current) {
@@ -7380,7 +7387,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
             id: 'region-overlay-lojas-closed-badge',
             type: 'symbol',
             source: 'region-overlay-lojas',
-            filter: ['==', ['get', 'store_closed'], '1'],
+            filter: STORE_CLOSURE_BADGE_FILTER,
             layout: {
               visibility: 'none',
               'icon-image': STORE_CLOSURE_BADGE_IMAGE_ID,
@@ -7391,6 +7398,25 @@ const MapComponent: React.FC<MapComponentProps> = ({
             },
             paint: {
               'icon-opacity': 0.94,
+            },
+          });
+        }
+        if (storeBlockedBadgeReady) {
+          m.addLayer({
+            id: 'region-overlay-lojas-blocked-badge',
+            type: 'symbol',
+            source: 'region-overlay-lojas',
+            filter: STORE_BLOCKED_BADGE_FILTER,
+            layout: {
+              visibility: 'none',
+              'icon-image': STORE_BLOCKED_BADGE_IMAGE_ID,
+              'icon-size': STORE_CLOSURE_BADGE_ICON_SIZE,
+              'icon-anchor': 'center',
+              'icon-allow-overlap': true,
+              'icon-ignore-placement': true,
+            },
+            paint: {
+              'icon-opacity': 0.9,
             },
           });
         }
@@ -8105,22 +8131,24 @@ const MapComponent: React.FC<MapComponentProps> = ({
     const m = map.current;
     if (!m) return;
     return runWhenMapStyleReady(m, () => {
-      const layerId = 'region-overlay-lojas-closed-badge';
-      if (!m.getLayer(layerId)) return;
-      try {
-        m.setLayoutProperty(
-          layerId,
-          'visibility',
-          closedStoreBadgesVisible && (productionStoresOverlayActive || overlayLojas)
-            ? 'visible'
-            : 'none'
-        );
-      } catch {
-        /* estilo recarregando */
+      const visibility =
+        storeStatusBadgesVisible && (productionStoresOverlayActive || overlayLojas)
+          ? 'visible'
+          : 'none';
+      for (const layerId of [
+        'region-overlay-lojas-blocked-badge',
+        'region-overlay-lojas-closed-badge',
+      ]) {
+        if (!m.getLayer(layerId)) continue;
+        try {
+          m.setLayoutProperty(layerId, 'visibility', visibility);
+        } catch {
+          /* estilo recarregando */
+        }
       }
     });
   }, [
-    closedStoreBadgesVisible,
+    storeStatusBadgesVisible,
     mapReadyVersion,
     overlayLojas,
     productionStoresOverlayActive,

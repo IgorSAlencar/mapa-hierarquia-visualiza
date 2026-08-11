@@ -215,6 +215,7 @@ export async function getStoreMapPoints({
         municipio: normalizeText(row.MUNICIPIO),
         uf: normalizeText(row.UF)?.toUpperCase() ?? null,
         dataEncerramentoBacen: normalizeDate(row.DT_ENCERRAMENTO_BACEN),
+        dataBloqueio: normalizeDate(row.DT_BLOQUEIO),
         tipoPosto: normalizeText(row.TIPO_POSTO),
         segmento: normalizeText(row.DESC_SEGTO),
       };
@@ -225,7 +226,6 @@ export async function getStoreMapPoints({
         gerenteComercial: normalizeText(row.NOME_GERENTE_COMERCIAL),
         orgaoPagador: normalizeBinaryFlag(row.ORGAO_PAGADOR),
         statusTablet: normalizeText(row.STATUS_TABLET),
-        dataBloqueio: normalizeDate(row.DT_BLOQUEIO),
         motivoBloqueio: normalizeText(row.MOTIVO_BLOQUEIO),
         dataUltimaTransacao: normalizeDate(row.DT_ULT_TRX),
         cieloM0: normalizeBinaryFlag(row.CIELO_M0),

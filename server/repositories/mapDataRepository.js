@@ -286,6 +286,7 @@ export async function fetchStoreCoordinates({
         be.MUNICIPIO,
         be.UF,
         be.DT_ENCERRAMENTO_BACEN,
+        be.DATA_BLOQUEIO AS DT_BLOQUEIO,
         CASE
           WHEN LTRIM(RTRIM(be.TIPO_POSTO)) IN (N'Tradicional', N'Ilha') THEN N'Varejo'
           WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Gerenciada' THEN N'Grandes Redes'
