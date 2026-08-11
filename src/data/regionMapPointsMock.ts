@@ -44,6 +44,7 @@ export interface RegionMapPoint {
   seatColor?: string | null;
   routeRole?: 'origin' | 'destination' | 'corridor' | null;
   chaveLoja?: string | null;
+  dataEncerramentoBacen?: string | null;
   statusTablet?: string | null;
   dataBloqueio?: string | null;
   motivoBloqueio?: string | null;
@@ -153,6 +154,8 @@ export function regionPointsToFeatureCollection(
         seat_color: p.seatColor ?? '',
         route_role: p.routeRole ?? '',
         chave_loja: p.chaveLoja ?? '',
+        dt_encerramento_bacen: p.dataEncerramentoBacen ?? '',
+        store_closed: p.dataEncerramentoBacen ? '1' : '0',
         status_tablet: p.statusTablet ?? '',
         dt_bloqueio: p.dataBloqueio ?? '',
         motivo_bloqueio: p.motivoBloqueio ?? '',

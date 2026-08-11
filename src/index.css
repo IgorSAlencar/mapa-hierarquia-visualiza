@@ -439,6 +439,22 @@
   color: #1d4ed8;
 }
 
+.store-popup-closed-badge {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  border: 1px solid #cbd5e1;
+  border-radius: 9999px;
+  background: #f1f5f9;
+  padding: 2px 6px;
+  color: #475569;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
 .store-popup-identity {
   display: flex;
   min-width: 0;

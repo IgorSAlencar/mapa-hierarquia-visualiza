@@ -30,6 +30,8 @@ export interface SqlMapPoint {
   chaveLoja?: string | null;
   municipio?: string | null;
   uf?: string | null;
+  /** Data preenchida pelo BACEN quando a loja foi encerrada. */
+  dataEncerramentoBacen?: string | null;
   statusTablet?: string | null;
   dataBloqueio?: string | null;
   motivoBloqueio?: string | null;

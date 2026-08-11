@@ -214,6 +214,7 @@ export async function getStoreMapPoints({
         chaveLoja,
         municipio: normalizeText(row.MUNICIPIO),
         uf: normalizeText(row.UF)?.toUpperCase() ?? null,
+        dataEncerramentoBacen: normalizeDate(row.DT_ENCERRAMENTO_BACEN),
         tipoPosto: normalizeText(row.TIPO_POSTO),
         segmento: normalizeText(row.DESC_SEGTO),
       };

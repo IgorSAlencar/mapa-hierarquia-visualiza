@@ -9,6 +9,7 @@ export interface StorePopupInfo {
   descSupervisao: string;
   gerenteComercial: string;
   orgaoPagador: boolean | null;
+  dataEncerramentoBacen: string;
   statusTablet: string;
   dataBloqueio: string;
   motivoBloqueio: string;
@@ -60,6 +61,7 @@ export function readStorePopupInfoFromProperties(
     descSupervisao: text(p.desc_supervisao),
     gerenteComercial: text(p.gerente_comercial),
     orgaoPagador: readFlag(p.orgao_pagador),
+    dataEncerramentoBacen: text(p.dt_encerramento_bacen),
     statusTablet: text(p.status_tablet),
     dataBloqueio: text(p.dt_bloqueio),
     motivoBloqueio: text(p.motivo_bloqueio),
@@ -137,6 +139,7 @@ function detailItem(icon: string, label: string, value: string, modifier = '', d
 }
 
 export function buildStorePopupHtml(info: StorePopupInfo): string {
+  const isClosed = Boolean(info.dataEncerramentoBacen);
   const tablet = info.statusTablet.toUpperCase() || 'NÃO INFORMADO';
   const tabletValue =
     tablet === 'NÃO INFORMADO'
@@ -182,6 +185,7 @@ export function buildStorePopupHtml(info: StorePopupInfo): string {
         <span class="store-popup-heading" data-tutorial-hud-anchor="identity">
         <span class="store-popup-title-row">
           <strong class="store-popup-title" title="${escapeHtml(info.nome)}">${escapeHtml(info.nome)}</strong>
+          ${isClosed ? `<span class="store-popup-closed-badge" title="Encerrada em ${escapeHtml(formatDate(info.dataEncerramentoBacen))}">Encerrada</span>` : ''}
           ${info.orgaoPagador ? '<span class="store-popup-payer-badge" title="Órgão pagador">Órgão pagador</span>' : ''}
         </span>
         <span class="store-popup-identity">

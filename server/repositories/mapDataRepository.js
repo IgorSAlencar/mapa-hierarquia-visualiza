@@ -285,6 +285,7 @@ export async function fetchStoreCoordinates({
         be.NOME_LOJA,
         be.MUNICIPIO,
         be.UF,
+        be.DT_ENCERRAMENTO_BACEN,
         CASE
           WHEN LTRIM(RTRIM(be.TIPO_POSTO)) IN (N'Tradicional', N'Ilha') THEN N'Varejo'
           WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Gerenciada' THEN N'Grandes Redes'
@@ -326,6 +327,7 @@ export async function fetchStoreCoordinates({
         be.NOME_LOJA,
         be.MUNICIPIO,
         be.UF,
+        be.DT_ENCERRAMENTO_BACEN,
         be.STATUS_TABLET,
         be.DATA_BLOQUEIO AS DT_BLOQUEIO,
         be.MOTIVO_BLOQUEIO,
@@ -400,6 +402,7 @@ export async function fetchStoreCoordinates({
       be.NOME_LOJA,
       be.MUNICIPIO,
       be.UF,
+      be.DT_ENCERRAMENTO_BACEN,
       be.STATUS_TABLET,
       be.DATA_BLOQUEIO AS DT_BLOQUEIO,
       be.MOTIVO_BLOQUEIO,
