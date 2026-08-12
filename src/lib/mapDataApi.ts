@@ -321,6 +321,8 @@ export interface FetchPointsOptions {
   popupReady?: boolean;
   /** Grupo comercial. `varejo` = Tradicional + Ilha (oportunidades do roteiro). */
   segment?: 'varejo' | null;
+  /** Omite lojas com DT_ENCERRAMENTO_BACEN; obrigatório nos fluxos do planejador. */
+  excludeClosed?: boolean;
 }
 
 function pointsCacheTtlMs(path: string, options: FetchPointsOptions): number {
@@ -366,6 +368,7 @@ function buildQueryParams(options: FetchPointsOptions = {}) {
   if (options.mapOnly) params.set('mapOnly', '1');
   if (options.popupReady && !options.mapOnly) params.set('popupReady', '1');
   if (options.segment === 'varejo') params.set('segment', 'varejo');
+  if (options.excludeClosed) params.set('excludeClosed', '1');
   // Evita que filtros de hierarquia (codAg da escada) sobrescrevam o codAg de lojas.
   if (options.hierarchy) {
     const entries: Array<[keyof SqlHierarchyFilter, string]> = [
@@ -416,9 +419,13 @@ async function fetchPoints(path: string, options: FetchPointsOptions = {}): Prom
   const cached = pointsResponseCache.get(url);
   const cachedShapeIsCurrent =
     path !== '/api/map/lojas' ||
-    options.mapOnly ||
     cached?.points.every((point) => {
       if (point.kind !== 'loja') return true;
+      const hasStatusFields =
+        Object.prototype.hasOwnProperty.call(point, 'dataEncerramentoBacen') &&
+        Object.prototype.hasOwnProperty.call(point, 'dataBloqueio');
+      if (!hasStatusFields) return false;
+      if (options.mapOnly) return true;
       const hasPopupFields =
         Object.prototype.hasOwnProperty.call(point, 'cieloFaturamentoM0') &&
         Object.prototype.hasOwnProperty.call(point, 'propostaValor') &&
@@ -484,6 +491,11 @@ export async function fetchAgencyDetail(
 
 export function fetchStorePoints(options?: FetchPointsOptions) {
   return fetchPoints('/api/map/lojas', options);
+}
+
+/** Fonte exclusiva do planejador: nunca retorna lojas encerradas no BACEN. */
+export function fetchRouteStorePoints(options: FetchPointsOptions = {}) {
+  return fetchPoints('/api/map/lojas', { ...options, excludeClosed: true });
 }
 
 export function fetchCommercialSeatPoints(options?: FetchPointsOptions) {

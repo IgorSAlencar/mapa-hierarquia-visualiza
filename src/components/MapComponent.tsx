@@ -83,6 +83,7 @@ import {
 import {
   fetchAgencyPoints,
   fetchCommercialSeatPoints,
+  fetchRouteStorePoints,
   fetchStorePoints,
   type BboxQuery,
   type ProductionHeatmapMetric,
@@ -90,6 +91,7 @@ import {
   type SqlMapPoint,
 } from '@/lib/mapDataApi';
 import { fetchExpressoStateMetrics } from '@/lib/expressoApi';
+import { isStoreOpenForRoute } from '@/lib/routeStoreEligibility';
 import { loadSupervisionAreas } from '@/lib/supervisionAreas';
 import {
   getVisitRouteBounds,
@@ -2845,7 +2847,7 @@ function resolveStoreSegment(point: SqlMapPoint): StoreSegmentKey {
 
 /** Oportunidades do roteiro: somente Varejo (Tradicional + Ilhas). */
 function isPlannerOpportunityStore(point: SqlMapPoint): boolean {
-  return resolveStoreSegment(point) === 'varejo';
+  return isStoreOpenForRoute(point) && resolveStoreSegment(point) === 'varejo';
 }
 
 const MapComponent: React.FC<MapComponentProps> = ({
@@ -3240,6 +3242,20 @@ const MapComponent: React.FC<MapComponentProps> = ({
         /* estilo recarregando */
       }
     }
+    if (sourceId === 'region-overlay-lojas') {
+      const badgeVisibility = visible && storeStatusBadgesVisible ? 'visible' : 'none';
+      for (const badgeLayerId of [
+        'region-overlay-lojas-blocked-badge',
+        'region-overlay-lojas-closed-badge',
+      ]) {
+        if (!mapInstance.getLayer(badgeLayerId)) continue;
+        try {
+          mapInstance.setLayoutProperty(badgeLayerId, 'visibility', badgeVisibility);
+        } catch {
+          /* estilo recarregando */
+        }
+      }
+    }
 
     const source = mapInstance.getSource(sourceId) as mapboxgl.GeoJSONSource | undefined;
     if (!source) return;
@@ -3261,7 +3277,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     if (lastOverlayFcSignatureRef.current[sourceId] === signature) return;
     source.setData(regionPointsToFeatureCollection(points));
     lastOverlayFcSignatureRef.current[sourceId] = signature;
-  }, []);
+  }, [storeStatusBadgesVisible]);
   /** Gerações de fetch: ignora respostas antigas e permite pan durante loading. */
   const overlayAgencyFetchGenRef = useRef(0);
   const overlayStoreFetchGenRef = useRef(0);
@@ -4221,16 +4237,22 @@ const MapComponent: React.FC<MapComponentProps> = ({
     const agencyKey = normalizeCodAgKey(plannerAgencyFocus.codAg);
     const cached = [...overlayStoreCacheRef.current.values()]
       .filter((point) => normalizeCodAgKey(point.codAg) === agencyKey)
+      .filter(isStoreOpenForRoute)
       .map((point) => ({ ...point, routeRole: 'origin' as const }));
 
     // O cache pré-aquecido dá resposta imediata; a consulta abaixo confirma
     // o conjunto completo sem interferir no overlay global de lojas nem
     // reposicionar a camera depois que o usuario comecou a navegar no mapa.
     setPlannerStorePoints(cached);
-    void fetchStorePoints({ codAg: plannerAgencyFocus.codAg, hierarchy: null })
+    void fetchRouteStorePoints({
+      codAg: plannerAgencyFocus.codAg,
+      hierarchy: null,
+    })
       .then((points) => {
         if (fetchGen !== plannerStoreFetchGenRef.current) return;
-        const originStores = points.map((point) => ({ ...point, routeRole: 'origin' as const }));
+        const originStores = points
+          .filter(isStoreOpenForRoute)
+          .map((point) => ({ ...point, routeRole: 'origin' as const }));
         setPlannerStorePoints(originStores);
         setPlannerStoresLoading(false);
       })
@@ -4302,7 +4324,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     const bbox = plannerCorridorBbox([center], radiusKm);
     setPlannerStorePoints([]);
 
-    void fetchStorePoints({
+    void fetchRouteStorePoints({
       bbox,
       hierarchy: null,
       segment: 'varejo',
@@ -4402,7 +4424,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
         fallbackRouteCoordinates,
         PLANNER_ROUTE_CORRIDOR_KM + PLANNER_ROUTE_PREFETCH_MARGIN_KM
       );
-      const preliminaryStoresPromise = fetchStorePoints({
+      const preliminaryStoresPromise = fetchRouteStorePoints({
         bbox: preliminaryBbox,
         limit: PLANNER_ROUTE_PREFETCH_LIMIT,
         hierarchy: null,
@@ -4431,7 +4453,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
       ): Promise<{ points: SqlMapPoint[]; routeRole: 'origin' | 'destination' }> => {
         if (!codAg) return { points: [], routeRole };
         try {
-          const points = await fetchStorePoints({
+          const points = await fetchRouteStorePoints({
             codAg,
             limit: PLANNER_ROUTE_ENDPOINT_LIMIT,
             hierarchy: null,
@@ -4466,7 +4488,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
       const corridorBbox = plannerCorridorBbox(routeCoordinates, PLANNER_ROUTE_CORRIDOR_KM);
       // Segunda fase: busca os indicadores completos somente para a caixa
       // refinada pela rota viária; a consulta leve acima não compete com ela.
-      const areaStores = await fetchStorePoints({
+      const areaStores = await fetchRouteStorePoints({
         bbox: corridorBbox,
         limit: PLANNER_ROUTE_DETAIL_LIMIT,
         hierarchy: null,
@@ -8125,33 +8147,6 @@ const MapComponent: React.FC<MapComponentProps> = ({
     productionStoresOverlayActive,
     productionFocusStorePoints,
     syncOverlayGeoJsonSource,
-  ]);
-
-  useEffect(() => {
-    const m = map.current;
-    if (!m) return;
-    return runWhenMapStyleReady(m, () => {
-      const visibility =
-        storeStatusBadgesVisible && (productionStoresOverlayActive || overlayLojas)
-          ? 'visible'
-          : 'none';
-      for (const layerId of [
-        'region-overlay-lojas-blocked-badge',
-        'region-overlay-lojas-closed-badge',
-      ]) {
-        if (!m.getLayer(layerId)) continue;
-        try {
-          m.setLayoutProperty(layerId, 'visibility', visibility);
-        } catch {
-          /* estilo recarregando */
-        }
-      }
-    });
-  }, [
-    storeStatusBadgesVisible,
-    mapReadyVersion,
-    overlayLojas,
-    productionStoresOverlayActive,
   ]);
 
   useEffect(() => {

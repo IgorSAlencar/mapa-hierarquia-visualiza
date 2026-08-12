@@ -178,6 +178,7 @@ export async function getStoreMapPoints({
   mapOnly = false,
   popupReady = false,
   segment = null,
+  excludeClosed = false,
   user = null,
 } = {}) {
   const targetCodAg = normalizeCodAg(codAg);
@@ -191,12 +192,16 @@ export async function getStoreMapPoints({
     mapOnly,
     popupReady,
     segment,
+    excludeClosed,
     user,
   });
 
-  const scopedRows = targetCodAg
-    ? rows.filter((row) => normalizeCodAg(row.COD_AG) === targetCodAg)
+  const openRows = excludeClosed
+    ? rows.filter((row) => row.DT_ENCERRAMENTO_BACEN == null)
     : rows;
+  const scopedRows = targetCodAg
+    ? openRows.filter((row) => normalizeCodAg(row.COD_AG) === targetCodAg)
+    : openRows;
 
   return scopedRows
     .map((row, index) => {

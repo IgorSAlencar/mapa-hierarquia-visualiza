@@ -22,7 +22,8 @@ import { cn } from '@/lib/utils';
 import type { RegionMapPoint } from '@/data/regionMapPointsMock';
 import type { PanelHeaderDragProps } from '@/hooks/usePanelDrag';
 import type { DeviceLocation } from '@/lib/deviceGeolocation';
-import { fetchStorePoints, type SqlMapPoint } from '@/lib/mapDataApi';
+import { fetchRouteStorePoints, type SqlMapPoint } from '@/lib/mapDataApi';
+import { isStoreOpenForRoute } from '@/lib/routeStoreEligibility';
 import {
   fetchAddressSuggestions,
   fetchMunicipalitySuggestions,
@@ -108,6 +109,9 @@ const ROUTE_PLANNER_HERO_EDGE_FADE: React.CSSProperties = {
 };
 
 const RoutePlanningJourney: React.FC<Props> = ({ agencies, originId, destination, initialScreen = 0, initialPriority = 'inteligente', initialOriginStore = null, initialOriginLocation = null, initialDestinationLocation = null, onBack, onClose, onComplete, onOriginAgencySelect, onOriginStoreSelect, onOriginLocationSelect, onDestinationAgencySelect, onDestinationLocationSelect, onDestinationClear, onTerritoryRadiusSelect, headerDragProps }) => {
+  const eligibleInitialOriginStore = isStoreOpenForRoute(initialOriginStore)
+    ? initialOriginStore
+    : null;
   const initialDestinationAgencyId = agencies.find((agency) =>
     agency.nome === destination || agencyLabel(agency) === destination
   )?.id ?? '';
@@ -117,9 +121,9 @@ const RoutePlanningJourney: React.FC<Props> = ({ agencies, originId, destination
     : null;
   const [screen, setScreen] = useState<RoutePlanningScreen>(initialScreen);
   const [intention, setIntention] = useState('rotina');
-  const [originType, setOriginType] = useState<OriginType>(initialOriginStore ? 'loja' : initialOriginLocation ? 'endereco' : 'agencia');
+  const [originType, setOriginType] = useState<OriginType>(eligibleInitialOriginStore ? 'loja' : initialOriginLocation ? 'endereco' : 'agencia');
   const [selectedOriginId, setSelectedOriginId] = useState(originId);
-  const [selectedOriginStore, setSelectedOriginStore] = useState<SqlMapPoint | null>(initialOriginStore);
+  const [selectedOriginStore, setSelectedOriginStore] = useState<SqlMapPoint | null>(eligibleInitialOriginStore);
   const [destinationType, setDestinationType] = useState<DestinationType>(
     initialDestinationAgencyId
       ? 'agencia'
@@ -265,6 +269,7 @@ const RoutePlanningJourney: React.FC<Props> = ({ agencies, originId, destination
   };
 
   const handleOriginStoreSelect = (store: SqlMapPoint | null) => {
+    if (store && !isStoreOpenForRoute(store)) return;
     setSelectedOriginStore(store);
     if (store) {
       setSelectedOriginId('');
@@ -606,10 +611,12 @@ function StoreSearchSelect({ value, onChange }: { value: SqlMapPoint | null; onC
     const timeout = window.setTimeout(() => {
       setLoading(true);
       setError(null);
-      void fetchStorePoints({ search, limit: 20 })
+      void fetchRouteStorePoints({ search, limit: 20 })
         .then((points) => {
           if (!active) return;
-          const stores = points.filter((point) => point.kind === 'loja').slice(0, 20);
+          const stores = points
+            .filter((point) => point.kind === 'loja' && isStoreOpenForRoute(point))
+            .slice(0, 20);
           setMatches(stores);
           setActiveIndex(stores.length ? 0 : -1);
         })

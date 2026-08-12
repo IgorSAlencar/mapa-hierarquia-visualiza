@@ -34,6 +34,7 @@ import type { RegionMapPoint } from '@/data/regionMapPointsMock';
 import type { DeviceLocation } from '@/lib/deviceGeolocation';
 import RouteOpportunitiesSidePanel from './RouteOpportunitiesSidePanel';
 import { fetchDrivingRoute } from '@/lib/mapboxDirections';
+import { isStoreOpenForRoute } from '@/lib/routeStoreEligibility';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import RouteDateTimePicker from './RouteDateTimePicker';
 import {
@@ -639,7 +640,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
   const sqlOpportunities = useMemo(() => {
     const unique = new Map<string, PlannerOpportunity>();
     for (const point of plannerStores) {
-      if (point.kind !== 'loja') continue;
+      if (point.kind !== 'loja' || !isStoreOpenForRoute(point)) continue;
       const tipoPosto = String(point.tipoPosto ?? '')
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')

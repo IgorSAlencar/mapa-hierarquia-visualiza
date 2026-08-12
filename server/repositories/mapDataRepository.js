@@ -179,6 +179,7 @@ export async function fetchStoreCoordinates({
   popupReady = false,
   /** Grupo comercial: `varejo` = Tradicional + Ilha. */
   segment = null,
+  excludeClosed = false,
   user = null,
 } = {}) {
   const request = pool.request();
@@ -233,6 +234,9 @@ export async function fetchStoreCoordinates({
     normalizedSegment === 'varejo'
       ? ` AND LTRIM(RTRIM(be.TIPO_POSTO)) IN (N'Tradicional', N'Ilha')`
       : '';
+  const closedStoreFilterSql = excludeClosed
+    ? ' AND be.DT_ENCERRAMENTO_BACEN IS NULL'
+    : '';
   const storeKeySql = `LTRIM(RTRIM(CONVERT(NVARCHAR(100), l.CHAVE_LOJA))) COLLATE Latin1_General_100_CI_AI`;
   const storeNameSql = `LTRIM(RTRIM(CONVERT(NVARCHAR(255), be.NOME_LOJA))) COLLATE Latin1_General_100_CI_AI`;
   const searchFilterSql = hasStoreSearch
@@ -305,6 +309,7 @@ export async function fetchStoreCoordinates({
         ${bboxSql}
         ${searchFilterSql}
         ${segmentFilterSql}
+        ${closedStoreFilterSql}
       ${orderBySql}
     `);
     return result.recordset;
@@ -382,6 +387,7 @@ export async function fetchStoreCoordinates({
         ${bboxSql}
         ${searchFilterSql}
         ${segmentFilterSql}
+        ${closedStoreFilterSql}
       ${orderBySql}
     `);
     return result.recordset;
@@ -552,6 +558,7 @@ export async function fetchStoreCoordinates({
       ${bboxSql}
       ${searchFilterSql}
       ${segmentFilterSql}
+      ${closedStoreFilterSql}
     ${orderBySql}
   `;
 

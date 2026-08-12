@@ -80,6 +80,7 @@ export async function fetchAuthorizedRouteOwners(user, { storeKeys = [] } = {}) 
           ON TRY_CAST(store_ent.COD_AG AS BIGINT) = TRY_CAST(be.COD_AG_LOJA AS BIGINT)
         WHERE store_ent.CHAVE_SUPERVISAO = sup.CHAVE_SUPERVISAO
           AND LTRIM(RTRIM(CONVERT(NVARCHAR(100), be.CHAVE_LOJA))) IN (${storeParams.join(', ')})
+          AND be.DT_ENCERRAMENTO_BACEN IS NULL
       ) = ${uniqueStoreKeys.length}
     `;
   }
@@ -127,6 +128,7 @@ export async function fetchAuthorizedStoreKeys(chaveSupervisao, storeKeys) {
       ON TRY_CAST(ent.COD_AG AS BIGINT) = TRY_CAST(be.COD_AG_LOJA AS BIGINT)
     WHERE ent.CHAVE_SUPERVISAO = @targetSupervision
       AND LTRIM(RTRIM(CONVERT(NVARCHAR(100), be.CHAVE_LOJA))) IN (${params.join(', ')})
+      AND be.DT_ENCERRAMENTO_BACEN IS NULL
   `);
   return result.recordset.map((row) => String(row.CHAVE_LOJA));
 }
@@ -148,6 +150,7 @@ export async function fetchUserAuthorizedStoreKeys(user, storeKeys) {
     FROM DATALAKE..DL_BRADESCO_EXPRESSO AS be
     ${hierarchyJoinSql}
     WHERE LTRIM(RTRIM(CONVERT(NVARCHAR(100), be.CHAVE_LOJA))) IN (${params.join(', ')})
+      AND be.DT_ENCERRAMENTO_BACEN IS NULL
       ${accessSql}
   `);
   return result.recordset.map((row) => String(row.CHAVE_LOJA));

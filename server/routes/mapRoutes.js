@@ -49,8 +49,9 @@ function roundedBbox(bbox) {
   );
 }
 
-function storePointsCacheKey({ bbox, limit, codAg, hierarchy, sortByCenter, search, mapOnly, popupReady, segment, accessKey }) {
+function storePointsCacheKey({ bbox, limit, codAg, hierarchy, sortByCenter, search, mapOnly, popupReady, segment, excludeClosed, accessKey }) {
   return JSON.stringify({
+    shapeVersion: 2,
     bbox: roundedBbox(bbox),
     limit,
     codAg,
@@ -60,6 +61,7 @@ function storePointsCacheKey({ bbox, limit, codAg, hierarchy, sortByCenter, sear
     mapOnly,
     popupReady,
     segment,
+    excludeClosed,
     accessKey,
   });
 }
@@ -202,6 +204,7 @@ router.get('/lojas', async (req, res) => {
     const sortByCenter = String(req.query.sortByCenter ?? '').trim() === '1';
     const segmentRaw = String(req.query.segment ?? '').trim().toLowerCase();
     const segment = segmentRaw === 'varejo' ? 'varejo' : null;
+    const excludeClosed = String(req.query.excludeClosed ?? '').trim() === '1';
     const hierarchy = readHierarchyFromQuery(req.query);
     const options = {
       bbox,
@@ -213,6 +216,7 @@ router.get('/lojas', async (req, res) => {
       mapOnly,
       popupReady,
       segment,
+      excludeClosed,
       user: req.user,
       accessKey: authCacheKey(req.user),
     };
