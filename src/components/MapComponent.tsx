@@ -48,6 +48,7 @@ import {
   animateToPointFocus,
   captureMapCamera,
   restoreMapCamera,
+  resetToTopDownView,
   fitMapToBrazilOverview,
   applyMapScrollZoomSettings,
   enableMapInteractions,
@@ -795,7 +796,104 @@ function hideCountryLabelsOnPlaceSymbolLayers(m: mapboxgl.Map) {
   }
 }
 
+/** Fonte de rótulos próprios (Streets v8) quando o Standard some os place labels. */
+const BR_PLACES_SOURCE_ID = 'brazil-places';
+
+function mapImportsStandardBasemap(m: mapboxgl.Map): boolean {
+  try {
+    m.getConfigProperty('basemap', 'showPlaceLabels');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hideImportedStandardCountryLabel(m: mapboxgl.Map): boolean {
+  if (!mapImportsStandardBasemap(m)) return false;
+  try {
+    if (m.getConfigProperty('basemap', 'showPlaceLabels') !== false) {
+      m.setConfigProperty('basemap', 'showPlaceLabels', false);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function ensureCustomBrazilPlaceLabels(m: mapboxgl.Map) {
+  try {
+    if (!m.getSource(BR_PLACES_SOURCE_ID)) {
+      m.addSource(BR_PLACES_SOURCE_ID, {
+        type: 'vector',
+        url: 'mapbox://mapbox.mapbox-streets-v8',
+      });
+    }
+    if (!m.getLayer('brazil-state-labels')) {
+      m.addLayer({
+        id: 'brazil-state-labels',
+        type: 'symbol',
+        source: BR_PLACES_SOURCE_ID,
+        'source-layer': 'place_label',
+        minzoom: 3,
+        maxzoom: 9,
+        filter: [
+          'all',
+          ['==', ['get', 'iso_3166_1'], 'BR'],
+          ['==', ['get', 'class'], 'state'],
+        ],
+        layout: {
+          'text-field': ['coalesce', ['get', 'name_pt'], ['get', 'name']],
+          'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-size': ['interpolate', ['linear'], ['zoom'], 3, 9.5, 6, 13],
+          'text-transform': 'uppercase',
+          'text-letter-spacing': 0.12,
+          'text-max-width': 7,
+        },
+        paint: {
+          'text-color': '#8a94a6',
+          'text-halo-color': 'rgba(255,255,255,0.9)',
+          'text-halo-width': 1.2,
+          'text-emissive-strength': 1,
+        },
+      });
+    }
+    if (!m.getLayer('brazil-city-labels')) {
+      m.addLayer({
+        id: 'brazil-city-labels',
+        type: 'symbol',
+        source: BR_PLACES_SOURCE_ID,
+        'source-layer': 'place_label',
+        minzoom: CITY_LABEL_MIN_ZOOM,
+        filter: [
+          'all',
+          ['==', ['get', 'iso_3166_1'], 'BR'],
+          ['==', ['get', 'class'], 'settlement'],
+          ['<=', ['coalesce', ['get', 'symbolrank'], 16], 14],
+        ],
+        layout: {
+          'text-field': ['coalesce', ['get', 'name_pt'], ['get', 'name']],
+          'text-font': ['DIN Pro Regular', 'Arial Unicode MS Regular'],
+          'text-size': ['interpolate', ['linear'], ['zoom'], 4, 10, 8, 12.5, 12, 16],
+          'text-max-width': 8,
+        },
+        paint: {
+          'text-color': '#3f4a5a',
+          'text-halo-color': 'rgba(255,255,255,0.92)',
+          'text-halo-width': 1.1,
+          'text-emissive-strength': 1,
+        },
+      });
+    }
+  } catch (error) {
+    console.warn('Falha ao criar rótulos próprios de estados/cidades:', error);
+  }
+}
+
 function applyBrazilBasemapLabelTweaks(m: mapboxgl.Map) {
+  // Estilo Bradesco importa o Standard: o rótulo "Brazil" não é filtrável via setFilter.
+  if (hideImportedStandardCountryLabel(m)) {
+    ensureCustomBrazilPlaceLabels(m);
+  }
   keepOnlyStateAndCityLabels(m);
   restrictSymbolLayersToBrazil(m);
   hideCountryLabelsOnPlaceSymbolLayers(m);
@@ -873,78 +971,6 @@ function disableBasemapClouds(m: mapboxgl.Map) {
     } catch {
       /* skip */
     }
-  }
-}
-
-/** Fonte de rótulos próprios (Streets v8) para o Standard, já que o basemap fica sem place labels. */
-const BR_PLACES_SOURCE_ID = 'brazil-places';
-
-function ensureCustomBrazilPlaceLabels(m: mapboxgl.Map) {
-  try {
-    if (!m.getSource(BR_PLACES_SOURCE_ID)) {
-      m.addSource(BR_PLACES_SOURCE_ID, {
-        type: 'vector',
-        url: 'mapbox://mapbox.mapbox-streets-v8',
-      });
-    }
-    if (!m.getLayer('brazil-state-labels')) {
-      m.addLayer({
-        id: 'brazil-state-labels',
-        type: 'symbol',
-        source: BR_PLACES_SOURCE_ID,
-        'source-layer': 'place_label',
-        minzoom: 3,
-        maxzoom: 9,
-        filter: [
-          'all',
-          ['==', ['get', 'iso_3166_1'], 'BR'],
-          ['==', ['get', 'class'], 'state'],
-        ],
-        layout: {
-          'text-field': ['coalesce', ['get', 'name_pt'], ['get', 'name']],
-          'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
-          'text-size': ['interpolate', ['linear'], ['zoom'], 3, 9.5, 6, 13],
-          'text-transform': 'uppercase',
-          'text-letter-spacing': 0.12,
-          'text-max-width': 7,
-        },
-        paint: {
-          'text-color': '#8a94a6',
-          'text-halo-color': 'rgba(255,255,255,0.9)',
-          'text-halo-width': 1.2,
-          'text-emissive-strength': 1,
-        },
-      });
-    }
-    if (!m.getLayer('brazil-city-labels')) {
-      m.addLayer({
-        id: 'brazil-city-labels',
-        type: 'symbol',
-        source: BR_PLACES_SOURCE_ID,
-        'source-layer': 'place_label',
-        minzoom: CITY_LABEL_MIN_ZOOM,
-        filter: [
-          'all',
-          ['==', ['get', 'iso_3166_1'], 'BR'],
-          ['==', ['get', 'class'], 'settlement'],
-          ['<=', ['coalesce', ['get', 'symbolrank'], 16], 14],
-        ],
-        layout: {
-          'text-field': ['coalesce', ['get', 'name_pt'], ['get', 'name']],
-          'text-font': ['DIN Pro Regular', 'Arial Unicode MS Regular'],
-          'text-size': ['interpolate', ['linear'], ['zoom'], 4, 10, 8, 12.5, 12, 16],
-          'text-max-width': 8,
-        },
-        paint: {
-          'text-color': '#3f4a5a',
-          'text-halo-color': 'rgba(255,255,255,0.92)',
-          'text-halo-width': 1.1,
-          'text-emissive-strength': 1,
-        },
-      });
-    }
-  } catch (error) {
-    console.warn('Falha ao criar rótulos próprios de estados/cidades:', error);
   }
 }
 
@@ -1309,18 +1335,13 @@ const MANAGER_CIRCLE_LAYER_IDS = [
 
 /**
  * Preferência visual e de clique (topo → base):
- * Gerente de Gestão → GC III → GC → Agência → Lojas.
+ * Loja selecionada/hover → badges de produção → gerentes → agências → lojas.
+ * Seleção e hover ficam no topo para não sumirem no meio de muitas lojas.
  */
 const MARKER_LAYER_STACK_BOTTOM_TO_TOP = [
   'region-overlay-lojas-cir',
-  'region-overlay-lojas-blocked-badge',
-  'region-overlay-lojas-closed-badge',
   'planner-route-lojas-cir',
   'planner-selected-lojas-cir',
-  'planner-hovered-loja-halo',
-  'planner-hovered-loja-cir',
-  'selected-overlay-loja-halo',
-  'selected-overlay-loja-cir',
   'structure-agencies-clusters',
   'structure-agencies-cluster-count',
   'structure-agencies-point',
@@ -1330,6 +1351,12 @@ const MARKER_LAYER_STACK_BOTTOM_TO_TOP = [
   'region-overlay-supervisores-cir',
   'structure-people-circles',
   ...PLANNER_PRIORITY_BADGE_LAYER_IDS,
+  'region-overlay-lojas-blocked-badge',
+  'region-overlay-lojas-closed-badge',
+  'planner-hovered-loja-halo',
+  'planner-hovered-loja-cir',
+  'selected-overlay-loja-halo',
+  'selected-overlay-loja-cir',
 ] as const;
 
 /** circle-sort-key: maior = desenhado por cima (dentro da mesma layer). */
@@ -2967,6 +2994,10 @@ const MapComponent: React.FC<MapComponentProps> = ({
     () => undefined
   );
   const lastDistanceMapSelectionRef = useRef<{ key: string; at: number } | null>(null);
+  const pendingProductionMunicipalityFocusRef = useRef<ProductionHeatmapRow | null>(null);
+  const applyProductionMunicipalityCameraRef = useRef<(row: ProductionHeatmapRow) => boolean>(
+    () => false
+  );
 
   useEffect(() => {
     productionStoresPanelOpenRef.current = productionStoresPanelOpen;
@@ -3296,6 +3327,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [stateSearchOptions, setStateSearchOptions] = useState<RegionSearchOption[]>([]);
+  const stateSearchOptionsRef = useRef(stateSearchOptions);
+  stateSearchOptionsRef.current = stateSearchOptions;
   const [municipalitySearchOptions, setMunicipalitySearchOptions] = useState<RegionSearchOption[]>([]);
   const [storeSearchOptions, setStoreSearchOptions] = useState<PointSearchOption[]>([]);
   const [storeSearchLoading, setStoreSearchLoading] = useState(false);
@@ -4736,25 +4769,47 @@ const MapComponent: React.FC<MapComponentProps> = ({
     };
   }, [productionHeatmapClassFilter, productionHeatmapSummary, productionStoresPanelRows]);
 
-  /** Foca o município clicado no painel de lojas usando a malha já carregada. */
-  const focusProductionMunicipality = useCallback((row: ProductionHeatmapRow) => {
+  /** Foca o município clicado no painel. Se o calor está no Brasil, entra no UF primeiro. */
+  const applyProductionMunicipalityCamera = useCallback((row: ProductionHeatmapRow) => {
     const m = map.current;
-    if (!m) return;
+    if (!m) return false;
     const code = String(row.municipalityCode ?? '');
     const feature = municipalitiesFcRef.current.features.find(
       (item) => String(item.properties?.heatMunicipalityCode ?? '') === code
     );
-    if (!feature) return;
+    if (!feature) return false;
     const selectedSource = m.getSource('selected-municipality') as mapboxgl.GeoJSONSource | undefined;
     selectedSource?.setData({ type: 'FeatureCollection', features: [feature] });
     const bounds = featureCollectionBounds({ type: 'FeatureCollection', features: [feature] });
-    if (!bounds) return;
+    if (!bounds) return true;
     try {
       m.fitBounds(bounds, { padding: 96, maxZoom: 10.5, duration: 650 });
     } catch {
       /* ignore */
     }
+    return true;
   }, []);
+  applyProductionMunicipalityCameraRef.current = applyProductionMunicipalityCamera;
+
+  const focusProductionMunicipality = useCallback((row: ProductionHeatmapRow) => {
+    const uf = String(row.uf ?? '').trim().toUpperCase();
+    const currentUf = String(productionHeatmapUfRef.current ?? '').trim().toUpperCase();
+    if (uf && uf !== currentUf) {
+      pendingProductionMunicipalityFocusRef.current = row;
+      const option = stateSearchOptionsRef.current.find(
+        (item) => String(item.uf ?? '').toUpperCase() === uf
+      );
+      if (option?.feature) {
+        selectStateFeatureRef.current?.(option.feature);
+      } else {
+        productionHeatmapUfRef.current = uf;
+      }
+      onProductionHeatmapStateChangeRef.current?.(uf, option?.label || uf);
+      return;
+    }
+    pendingProductionMunicipalityFocusRef.current = null;
+    applyProductionMunicipalityCamera(row);
+  }, [applyProductionMunicipalityCamera]);
 
   const productionFocusStorePoints = useMemo((): SqlMapPoint[] => {
     if (!productionMunicipalityDetail) return [];
@@ -4779,6 +4834,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
         nomeAg: store.nomeAg,
         municipio: store.municipalityName,
         uf: store.uf,
+        dataEncerramentoBacen: store.dataEncerramentoBacen ?? null,
+        dataBloqueio: store.dataBloqueio ?? null,
       });
     }
     return points;
@@ -5071,6 +5128,24 @@ const MapComponent: React.FC<MapComponentProps> = ({
           applyProductionFocusChromePaintRef.current();
         });
       }
+      const pending = pendingProductionMunicipalityFocusRef.current;
+      if (pending) {
+        const pendingUf = String(pending.uf ?? '').trim().toUpperCase();
+        if (!pendingUf || pendingUf === ufCode) {
+          const applyPending = () => {
+            const stillPending = pendingProductionMunicipalityFocusRef.current;
+            if (!stillPending) return;
+            if (applyProductionMunicipalityCameraRef.current(stillPending)) {
+              pendingProductionMunicipalityFocusRef.current = null;
+            }
+          };
+          if (!applyProductionMunicipalityCameraRef.current(pending)) {
+            map.current?.once('idle', applyPending);
+          } else {
+            pendingProductionMunicipalityFocusRef.current = null;
+          }
+        }
+      }
       return true;
     } catch (error) {
       console.warn('Falha ao pintar calor municipal do UF:', error);
@@ -5278,10 +5353,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const handleResetMapView2d = () => {
     const m = map.current;
     if (!m) return;
-    const restore = preFocusCameraRef.current;
     preFocusCameraRef.current = null;
     pointFocusCameraActiveRef.current = false;
-    animateToFlatView(m, restore);
+    resetToTopDownView(m);
   };
 
   const startMapTransitionLoading = () => {
@@ -5892,6 +5966,13 @@ const MapComponent: React.FC<MapComponentProps> = ({
             showPlaceLabels: false,
           },
         };
+      } else if (activeBaseStyle === MAPBOX_CONFIG.styles.custom) {
+        // Layout Bradesco importa o Standard com showPlaceLabels: true (rótulo "Brazil").
+        mapInit.config = {
+          basemap: {
+            showPlaceLabels: false,
+          },
+        };
       }
 
       map.current = new mapboxgl.Map(mapInit);
@@ -5912,6 +5993,14 @@ const MapComponent: React.FC<MapComponentProps> = ({
         setMapBoxZoomEnabled(m, !distanceAnalysisModeRef.current);
         if (activeStandardTheme) {
           applyStandardThemeBasemap(m, activeStandardTheme, buildings3dEnabled);
+        } else if (activeBaseStyle === MAPBOX_CONFIG.styles.custom) {
+          try {
+            m.setConfigProperty('basemap', 'showPlaceLabels', false);
+          } catch {
+            /* import Standard ainda não resolvido */
+          }
+          ensureCustomBrazilPlaceLabels(m);
+          scheduleBrazilBasemapLabelTweaks(m);
         }
         syncMapBuildings3d(m, activeBaseStyle, buildings3dEnabled);
         try {
@@ -6585,7 +6674,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
               setSearchQuery('');
               setSearchOpen(false);
               const heatBounds = featureBounds(f);
-              if (heatBounds) {
+              const skipStateFit = Boolean(pendingProductionMunicipalityFocusRef.current);
+              if (heatBounds && !skipStateFit) {
                 try {
                   m.fitBounds(heatBounds, { padding: 64, maxZoom: 7.8, duration: 700 });
                 } catch {
@@ -7586,7 +7676,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           m.on('mouseleave', layerId, clearStructPointer);
         }
 
-        // Ordem: lojas → agências → GC → GC III → gestão.
+        // Ordem: lojas → agências → gerentes → badges → hover/seleção no topo.
         ensureMarkerLayerStackOrder(m);
 
         const hoverPopup = new mapboxgl.Popup(agencyMapPopupHoverOptions);
@@ -8207,6 +8297,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           /* estilo recarregando */
         }
       }
+      if (visible) ensureMarkerLayerStackOrder(m);
     });
   }, [
     hoveredPlannerStore,
@@ -8241,6 +8332,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           /* estilo recarregando */
         }
       }
+      if (visible) ensureMarkerLayerStackOrder(m);
     });
 
     if (!visible) {
@@ -8523,6 +8615,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     const m = map.current;
     if (!m) return;
     let cancelled = false;
+    let cancelDeferredMunicipalityData: (() => void) | null = null;
     let cancelDeferredMunicipalityPaint: (() => void) | null = null;
 
     // isStyleLoaded() fica false transitoriamente durante carregamento de tiles;
@@ -8660,7 +8753,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
         // setData/tiles podem deixar isStyleLoaded() falso logo após a carga nacional.
         // Não perde a troca Brasil -> Municípios: força pintura no próximo estado pronto.
-        cancelDeferredMunicipalityPaint = runWhenMapStyleReady(mapInstance, () => {
+        cancelDeferredMunicipalityData = runWhenMapStyleReady(mapInstance, () => {
           if (cancelled) return;
           municipalitiesRawFcRef.current = allMunicipalities;
           const merged = productionHeatmapMetric
@@ -8687,7 +8780,13 @@ const MapComponent: React.FC<MapComponentProps> = ({
             }
           }
 
-          applyProductionFocusChromePaint();
+          // setData pode tornar isStyleLoaded() falso enquanto o GeoJSON nacional
+          // é processado. Reagenda a pintura para que a troca Estado -> Município
+          // não dependa de outra alteração (por exemplo, mexer no período).
+          cancelDeferredMunicipalityPaint?.();
+          cancelDeferredMunicipalityPaint = runWhenMapStyleReady(mapInstance, () => {
+            if (!cancelled) applyProductionFocusChromePaint();
+          });
         });
       })
       .catch((error) => {
@@ -8698,6 +8797,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     applyProductionHeatmapPaint();
     return () => {
       cancelled = true;
+      cancelDeferredMunicipalityData?.();
       cancelDeferredMunicipalityPaint?.();
     };
   }, [
@@ -9675,8 +9775,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
               type="button"
               size="icon"
               onClick={handleResetMapView2d}
-              title="Voltar à visão 2D (mapa de cima)"
-              aria-label="Voltar à visão 2D do mapa"
+              title="Vista superior e norte para cima"
+              aria-label="Reiniciar o mapa para vista 2D de cima, sem rotação"
               className="h-10 w-10 rounded-full border border-slate-200/90 bg-white text-slate-600 shadow-sm hover:bg-slate-50 hover:text-slate-900"
             >
               <span className="text-[10px] font-bold leading-none tracking-tight">2D</span>

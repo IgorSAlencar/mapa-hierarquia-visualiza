@@ -178,6 +178,8 @@ export interface ProductionHeatmapStoreRow {
   hasProductionLast4Months: boolean;
   lng: number | null;
   lat: number | null;
+  dataEncerramentoBacen?: string | null;
+  dataBloqueio?: string | null;
 }
 
 export interface ProductionHeatmapStoresData {
@@ -713,6 +715,8 @@ export async function fetchProductionHeatmapStores(
       hasProductionLast4Months,
       lng: coords.lng,
       lat: coords.lat,
+      dataEncerramentoBacen: store?.dataEncerramentoBacen ?? null,
+      dataBloqueio: store?.dataBloqueio ?? null,
     };
   }).filter((store) => store.chaveLoja);
   return {

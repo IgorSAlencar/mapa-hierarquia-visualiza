@@ -154,6 +154,27 @@ export function animateToPointFocus(m: mapboxgl.Map, center: [number, number]): 
   }
 }
 
+/**
+ * Vista superior (pitch 0) e norte para cima (bearing 0).
+ * Mantém o ponto e o zoom atuais; cancela animação em curso para o reset valer.
+ */
+export function resetToTopDownView(m: mapboxgl.Map): void {
+  try {
+    m.stop();
+    const center = m.getCenter();
+    m.easeTo({
+      center: [center.lng, center.lat],
+      zoom: m.getZoom(),
+      pitch: 0,
+      bearing: 0,
+      duration: interactive3d.flatDurationMs,
+      essential: true,
+    });
+  } catch {
+    /* ignore */
+  }
+}
+
 /** Restaura câmera salva antes do foco; sem `restore`, apenas nivela pitch/bearing em 0. */
 export function animateToFlatView(m: mapboxgl.Map, restore?: SavedMapCamera | null): void {
   try {
@@ -168,12 +189,7 @@ export function animateToFlatView(m: mapboxgl.Map, restore?: SavedMapCamera | nu
       });
       return;
     }
-    m.easeTo({
-      pitch: 0,
-      bearing: 0,
-      duration: interactive3d.flatDurationMs,
-      essential: true,
-    });
+    resetToTopDownView(m);
   } catch {
     /* ignore */
   }

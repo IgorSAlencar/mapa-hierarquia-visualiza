@@ -5,6 +5,7 @@ import {
   accessScopeExistsForEntity,
   productionAccessScopeExistsForEntity,
 } from '../auth/scopeSql.js';
+
 import {
   productionCacheMetricSql,
   productionHeatmapPeriodWindow,
@@ -12,6 +13,11 @@ import {
   storeBusinessQuantitySql,
   storeCreditQuantitySql,
 } from '../domain/productionMetrics.js';
+
+const STORE_MARKERS_TIMEOUT_MS = (() => {
+  const value = Number(process.env.STORE_MARKERS_TIMEOUT_MS);
+  return Number.isFinite(value) && value > 0 ? Math.round(value) : 600_000;
+})();
 
 function applyBboxFilter(request, bbox, lonExpr, latExpr) {
   if (!bbox) return '';
@@ -183,6 +189,8 @@ export async function fetchStoreCoordinates({
   user = null,
 } = {}) {
   const request = pool.request();
+  // A consulta nacional de lojas pode ultrapassar o padrão de 15 s do driver.
+  request.timeout = STORE_MARKERS_TIMEOUT_MS;
   const hasLimit = Number.isFinite(limit) && Number(limit) > 0;
   if (hasLimit) request.input('limit', Math.round(limit));
   const codAgNorm = normalizeCodAgParam(codAg);
@@ -1126,7 +1134,9 @@ async function fetchProductionHeatmapStoresFromSource({
         AS float
       ) AS qtdContas,
       CAST(coord.LONGITUDE AS float) AS lon,
-      CAST(coord.LATITUDE AS float) AS lat
+      CAST(coord.LATITUDE AS float) AS lat,
+      store.DT_ENCERRAMENTO_BACEN AS dataEncerramentoBacen,
+      store.DATA_BLOQUEIO AS dataBloqueio
     FROM DATALAKE..DL_BRADESCO_EXPRESSO AS store
     LEFT JOIN DATAWAREHOUSE..TB_INDICADORES_BE AS A
       ON A.CHAVE_LOJA = store.CHAVE_LOJA
@@ -1207,8 +1217,12 @@ async function fetchProductionHeatmapStoresFromCache({
       CAST(${cacheMetric.producedLast4Months} AS bit) AS hasProductionLast4Months,
       CAST(cache.QTD_CONTAS AS float) AS qtdContas,
       CAST(cache.LONGITUDE AS float) AS lon,
-      CAST(cache.LATITUDE AS float) AS lat
+      CAST(cache.LATITUDE AS float) AS lat,
+      details.DT_ENCERRAMENTO_BACEN AS dataEncerramentoBacen,
+      details.DATA_BLOQUEIO AS dataBloqueio
     FROM TESTE..TB_MAPA_PRODUCAO_LOJA AS cache
+    LEFT JOIN DATALAKE..DL_BRADESCO_EXPRESSO AS details
+      ON TRY_CONVERT(bigint, details.CHAVE_LOJA) = cache.CHAVE_LOJA
     WHERE cache.PERIODO = @period
       AND cache.MUNICIPIO_INFORMADO = 1
       ${scopeFilter}

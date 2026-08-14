@@ -8,11 +8,13 @@ import {
   Loader2,
   MapPin,
   Minus,
+  Search,
   Store,
   Trophy,
   X,
 } from 'lucide-react';
 import type {
+  ProductionHeatmapExportStatus,
   ProductionHeatmapMetric,
   ProductionHeatmapRow,
   ProductionHeatmapStoreRow,
@@ -38,6 +40,39 @@ function shiftHeatmapPeriod(period: number | null, monthOffset: number): number 
   if (month < 1 || month > 12) return null;
   const shifted = new Date(year, month - 1 + monthOffset, 1);
   return shifted.getFullYear() * 100 + shifted.getMonth() + 1;
+}
+
+function storeMapMarkerStatus(
+  store: ProductionHeatmapStoreRow
+): ProductionHeatmapExportStatus {
+  if (store.hasProduction) return 'produziu';
+  if (store.hasProductionLast4Months) return 'producao_anterior';
+  return 'sem_producao_4_meses';
+}
+
+function filterStoresByMapMarker(
+  stores: ProductionHeatmapStoreRow[],
+  filter: ProductionHeatmapExportStatus | null
+): ProductionHeatmapStoreRow[] {
+  if (!filter) return stores;
+  return stores.filter((store) => storeMapMarkerStatus(store) === filter);
+}
+
+function normalizeStoreSearchText(value: string): string {
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+function storeMatchesSearch(store: ProductionHeatmapStoreRow, query: string): boolean {
+  const needle = normalizeStoreSearchText(query);
+  if (!needle) return true;
+  return (
+    normalizeStoreSearchText(store.nome).includes(needle) ||
+    normalizeStoreSearchText(store.chaveLoja).includes(needle)
+  );
 }
 
 /**
@@ -142,15 +177,27 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
   const [stateStoresOpen, setStateStoresOpen] = useState(false);
   const [stateStoresPage, setStateStoresPage] = useState(1);
   const [exportingExcel, setExportingExcel] = useState(false);
+  const [mapMarkerFilter, setMapMarkerFilter] = useState<ProductionHeatmapExportStatus | null>(
+    null
+  );
+  const [storeSearchQuery, setStoreSearchQuery] = useState('');
   const onMunicipalityDetailChangeRef = useRef(onMunicipalityDetailChange);
   onMunicipalityDetailChangeRef.current = onMunicipalityDetailChange;
   const onSelectMunicipalityRef = useRef(onSelectMunicipality);
   onSelectMunicipalityRef.current = onSelectMunicipality;
   const lastSelectRequestTickRef = useRef(0);
+  const mapMarkerFilterRef = useRef(mapMarkerFilter);
+  mapMarkerFilterRef.current = mapMarkerFilter;
   const normalizedScopeUf = String(scopeUf ?? '').trim().toUpperCase() || null;
   const currentPeriodLabel = formatHeatmapPeriod(period);
   const previousPeriodLabel = formatHeatmapPeriod(shiftHeatmapPeriod(period, -1));
   const oldestPeriodLabel = formatHeatmapPeriod(shiftHeatmapPeriod(period, -3));
+
+  const selectedMunicipalityUfRef = useRef<string | null>(null);
+  selectedMunicipalityUfRef.current =
+    String(selectedMunicipality?.uf ?? '').trim().toUpperCase() || null;
+  const scopeResetKey = `${metric.id}|${period ?? ''}`;
+  const prevScopeResetKeyRef = useRef(scopeResetKey);
 
   useEffect(() => {
     setAnimateIn(false);
@@ -159,13 +206,25 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
   }, [contextLabel, selectedMunicipality?.municipalityCode]);
 
   // Troca de escopo/período/métrica: volta à lista de municípios (dados já no heatmap).
+  // Clique no município a partir do Brasil não reseta: o UF novo é o do município aberto.
   useEffect(() => {
+    const metricOrPeriodChanged = prevScopeResetKeyRef.current !== scopeResetKey;
+    prevScopeResetKeyRef.current = scopeResetKey;
+    const selectedUf = selectedMunicipalityUfRef.current;
+    const municipalityOpenedStateScope =
+      !metricOrPeriodChanged &&
+      Boolean(normalizedScopeUf) &&
+      selectedUf === normalizedScopeUf;
+    if (municipalityOpenedStateScope) return;
+
     setStateStoresOpen(false);
     setSelectedMunicipality(null);
     setStoresData(null);
     setStoresError(null);
+    setMapMarkerFilter(null);
+    setStoreSearchQuery('');
     onMunicipalityDetailChangeRef.current?.(null);
-  }, [contextLabel, metric.id, period, normalizedScopeUf]);
+  }, [contextLabel, metric.id, period, normalizedScopeUf, scopeResetKey]);
 
   // Seleção vinda do popup do mapa ("Selecionar").
   useEffect(() => {
@@ -179,6 +238,8 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
     const next = fromList ?? requested;
     setStateStoresOpen(false);
     setStoresError(null);
+    setMapMarkerFilter(null);
+    setStoreSearchQuery('');
     setSelectedMunicipality(next);
     onSelectMunicipalityRef.current?.(next);
   }, [municipalitySelectRequest, rows]);
@@ -210,7 +271,7 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
         setStoresData(data);
         onMunicipalityDetailChangeRef.current?.({
           municipality: selectedMunicipality ?? null,
-          stores: data.stores,
+          stores: filterStoresByMapMarker(data.stores, mapMarkerFilterRef.current),
         });
       })
       .catch((error) => {
@@ -247,24 +308,50 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
     () => (inStoresView ? storesData?.stores ?? [] : []),
     [inStoresView, storesData]
   );
+  const visibleStoreRows = useMemo(
+    () => filterStoresByMapMarker(storeRows, mapMarkerFilter),
+    [storeRows, mapMarkerFilter]
+  );
+  const listedStoreRows = useMemo(
+    () =>
+      storeSearchQuery.trim()
+        ? visibleStoreRows.filter((store) => storeMatchesSearch(store, storeSearchQuery))
+        : visibleStoreRows,
+    [visibleStoreRows, storeSearchQuery]
+  );
+  const markerStatusCounts = useMemo(() => {
+    const counts: Record<ProductionHeatmapExportStatus, number> = {
+      produziu: 0,
+      producao_anterior: 0,
+      sem_producao_4_meses: 0,
+    };
+    for (const store of storeRows) {
+      counts[storeMapMarkerStatus(store)] += 1;
+    }
+    return counts;
+  }, [storeRows]);
 
   const maxStoreValue = useMemo(
-    () => Math.max(0, ...storeRows.map((store) => Number(store.value) || 0)),
-    [storeRows]
+    () => Math.max(0, ...listedStoreRows.map((store) => Number(store.value) || 0)),
+    [listedStoreRows]
   );
   const stateStoresPageCount = Math.max(
     1,
-    Math.ceil(storeRows.length / STATE_STORES_PAGE_SIZE)
+    Math.ceil(listedStoreRows.length / STATE_STORES_PAGE_SIZE)
   );
   const displayedStoreRows = useMemo(() => {
-    if (!inStateStoresView) return storeRows;
+    if (!inStateStoresView) return listedStoreRows;
     const start = (stateStoresPage - 1) * STATE_STORES_PAGE_SIZE;
-    return storeRows.slice(start, start + STATE_STORES_PAGE_SIZE);
-  }, [inStateStoresView, stateStoresPage, storeRows]);
+    return listedStoreRows.slice(start, start + STATE_STORES_PAGE_SIZE);
+  }, [inStateStoresView, stateStoresPage, listedStoreRows]);
 
   useEffect(() => {
     setStateStoresPage((current) => Math.min(current, stateStoresPageCount));
   }, [stateStoresPageCount]);
+
+  useEffect(() => {
+    setStateStoresPage(1);
+  }, [storeSearchQuery]);
 
   const municipalityTotal = useMemo(() => {
     if (storeRows.length > 0) {
@@ -311,6 +398,8 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
 
   const openMunicipality = (row: ProductionHeatmapRow) => {
     setStateStoresOpen(false);
+    setMapMarkerFilter(null);
+    setStoreSearchQuery('');
     setSelectedMunicipality(row);
     onSelectMunicipality?.(row);
   };
@@ -320,6 +409,8 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
     setSelectedMunicipality(null);
     setStoresData(null);
     setStoresError(null);
+    setMapMarkerFilter(null);
+    setStoreSearchQuery('');
     setStateStoresPage(1);
     setStateStoresOpen(true);
   };
@@ -329,7 +420,28 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
     setSelectedMunicipality(null);
     setStoresData(null);
     setStoresError(null);
+    setMapMarkerFilter(null);
+    setStoreSearchQuery('');
     onMunicipalityDetailChangeRef.current?.(null);
+  };
+
+  const toggleMapMarkerFilter = (status: ProductionHeatmapExportStatus) => {
+    const next = mapMarkerFilter === status ? null : status;
+    setMapMarkerFilter(next);
+    setStateStoresPage(1);
+    if (!storesData) return;
+    const visible = filterStoresByMapMarker(storesData.stores, next);
+    onMunicipalityDetailChangeRef.current?.({
+      municipality: selectedMunicipality ?? null,
+      stores: visible,
+    });
+    onHoverStore?.(null);
+    if (selectedStoreKey) {
+      const stillVisible = visible.some(
+        (store) => String(store.chaveLoja ?? '').trim() === selectedStoreKey
+      );
+      if (!stillVisible) onSelectStore?.(null);
+    }
   };
 
   const exportStoresToExcel = async () => {
@@ -496,19 +608,19 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
                   </div>
                   <div className="text-right">
                     <p className="text-base font-semibold tabular-nums leading-none text-slate-900">
-                      {summary.storeCount.toLocaleString('pt-BR')}
+                      {summary.producingStores.toLocaleString('pt-BR')}
                     </p>
-                    <p className="mt-0.5 text-[8px] uppercase tracking-wide text-slate-400">
-                      {totalScopeLabel}
+                    <p className="mt-0.5 text-[8px] uppercase tracking-wide text-teal-700">
+                      com produção
                     </p>
                   </div>
                 </div>
-                <div className="mt-2 flex items-center justify-between gap-1 text-[9px] font-medium text-teal-700">
+                <div className="mt-2 flex items-center justify-between gap-1 text-[9px] font-medium text-slate-500">
                   <span>
                     <strong className="font-semibold tabular-nums">
-                      {summary.producingStores.toLocaleString('pt-BR')}
+                      {summary.storeCount.toLocaleString('pt-BR')}
                     </strong>{' '}
-                    com produção
+                    {totalScopeLabel}
                   </span>
                   <span className="tabular-nums">{producingStoresPercentage}%</span>
                 </div>
@@ -530,19 +642,19 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
                   </div>
                   <div className="text-right">
                     <p className="text-base font-semibold tabular-nums leading-none text-slate-900">
-                      {summary.municipalityCount.toLocaleString('pt-BR')}
+                      {summary.municipalitiesWithData.toLocaleString('pt-BR')}
                     </p>
-                    <p className="mt-0.5 text-[8px] uppercase tracking-wide text-slate-400">
-                      {totalScopeLabel}
+                    <p className="mt-0.5 text-[8px] uppercase tracking-wide text-teal-700">
+                      com produção
                     </p>
                   </div>
                 </div>
-                <div className="mt-2 flex items-center justify-between gap-1 text-[9px] font-medium text-teal-700">
+                <div className="mt-2 flex items-center justify-between gap-1 text-[9px] font-medium text-slate-500">
                   <span>
                     <strong className="font-semibold tabular-nums">
-                      {summary.municipalitiesWithData.toLocaleString('pt-BR')}
+                      {summary.municipalityCount.toLocaleString('pt-BR')}
                     </strong>{' '}
-                    com produção
+                    {totalScopeLabel}
                   </span>
                   <span className="tabular-nums">{producingMunicipalitiesPercentage}%</span>
                 </div>
@@ -568,20 +680,25 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
                 </p>
               </div>
               <div className="rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-sm">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <Store className="h-3.5 w-3.5 text-slate-500" aria-hidden />
                     <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-600">
                       Lojas
                     </p>
                   </div>
-                  <p className="text-sm font-semibold tabular-nums leading-none text-slate-900">
-                    {municipalityStoreTotal.toLocaleString('pt-BR')}
-                  </p>
+                  <div className="text-right">
+                    <p className="text-sm font-semibold tabular-nums leading-none text-slate-900">
+                      {municipalityStoresWithProduction.toLocaleString('pt-BR')}
+                    </p>
+                    <p className="mt-0.5 text-[8px] uppercase tracking-wide text-teal-700">
+                      com produção
+                    </p>
+                  </div>
                 </div>
-                <div className="mt-1.5 flex items-center justify-between gap-1 text-[9px] font-medium text-teal-700">
+                <div className="mt-1.5 flex items-center justify-between gap-1 text-[9px] font-medium text-slate-500">
                   <span>
-                    {municipalityStoresWithProduction.toLocaleString('pt-BR')} com produção
+                    {municipalityStoreTotal.toLocaleString('pt-BR')} no total
                   </span>
                   <span className="tabular-nums">{municipalityProducingPercentage}%</span>
                 </div>
@@ -649,14 +766,15 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
                             </span>
                           </span>
                           <span className="mt-0.5 block text-[10px] text-slate-500">
-                            {Math.max(
-                              Number(row.storeCount) || 0,
-                              Number(row.producingStores) || 0
-                            ).toLocaleString('pt-BR')}
+                            {Number(row.producingStores).toLocaleString('pt-BR')} com produção
                             <span className="mx-1 text-slate-300" aria-hidden>
                               |
                             </span>
-                            {Number(row.producingStores).toLocaleString('pt-BR')} com produção
+                            {Math.max(
+                              Number(row.storeCount) || 0,
+                              Number(row.producingStores) || 0
+                            ).toLocaleString('pt-BR')}{' '}
+                            no total
                           </span>
                         </span>
                         <span className="shrink-0 text-right text-[11px] font-semibold tabular-nums text-slate-800">
@@ -710,8 +828,9 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <span className="rounded-md border border-slate-200 bg-slate-100 px-2 py-1 text-[10px] font-semibold tabular-nums text-slate-700">
-                    {storeRows.length.toLocaleString('pt-BR')}{' '}
-                    {storeRows.length === 1 ? 'loja' : 'lojas'}
+                    {listedStoreRows.length !== storeRows.length
+                      ? `${listedStoreRows.length.toLocaleString('pt-BR')} de ${storeRows.length.toLocaleString('pt-BR')} lojas`
+                      : `${storeRows.length.toLocaleString('pt-BR')} ${storeRows.length === 1 ? 'loja' : 'lojas'}`}
                   </span>
                   <button
                     type="button"
@@ -731,41 +850,84 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
                 </div>
               </div>
               <div
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 shadow-sm"
-                aria-label="Legenda dos símbolos das lojas no mapa"
+                className="flex flex-col gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 shadow-sm"
+                aria-label="Legenda dos símbolos das lojas no mapa. Clique para filtrar."
               >
                 <span className="text-[9px] font-semibold uppercase tracking-wider text-slate-500">
                   No mapa
                 </span>
-                <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-slate-600">
-                  <span
-                    className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-green-600 text-[10px] font-bold leading-none text-white"
-                    aria-hidden
+                <p className="text-[9px] leading-snug text-slate-400">
+                  Clique no tipo para ver só essas lojas. Clique de novo para mostrar todas.
+                </p>
+                <div className="flex flex-col gap-1">
+                  <MapMarkerLegendButton
+                    status="produziu"
+                    active={mapMarkerFilter === 'produziu'}
+                    count={markerStatusCounts.produziu}
+                    iconClass="bg-green-600"
+                    symbol="✓"
+                    onToggle={toggleMapMarkerFilter}
                   >
-                    ✓
-                  </span>
-                  Com produção
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-slate-600">
-                  <span
-                    className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-amber-500 text-[10px] font-bold leading-none text-white"
-                    aria-hidden
+                    Com produção
+                  </MapMarkerLegendButton>
+                  <MapMarkerLegendButton
+                    status="producao_anterior"
+                    active={mapMarkerFilter === 'producao_anterior'}
+                    count={markerStatusCounts.producao_anterior}
+                    iconClass="bg-amber-500"
+                    symbol="!"
+                    onToggle={toggleMapMarkerFilter}
                   >
-                    !
-                  </span>
-                  Sem produção em {currentPeriodLabel}; produziu entre {previousPeriodLabel} e{' '}
-                  {oldestPeriodLabel}
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-slate-600">
-                  <span
-                    className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-red-600 text-[10px] font-bold leading-none text-white"
-                    aria-hidden
+                    Sem produção em {currentPeriodLabel}; produziu entre {previousPeriodLabel} e{' '}
+                    {oldestPeriodLabel}
+                  </MapMarkerLegendButton>
+                  <MapMarkerLegendButton
+                    status="sem_producao_4_meses"
+                    active={mapMarkerFilter === 'sem_producao_4_meses'}
+                    count={markerStatusCounts.sem_producao_4_meses}
+                    iconClass="bg-red-600"
+                    symbol="!"
+                    onToggle={toggleMapMarkerFilter}
                   >
-                    !
-                  </span>
-                  Sem produção de {currentPeriodLabel} a {oldestPeriodLabel}
-                </span>
+                    Sem produção de {currentPeriodLabel} a {oldestPeriodLabel}
+                  </MapMarkerLegendButton>
+                </div>
               </div>
+              {visibleStoreRows.length === 0 ? (
+                <p className="px-2 py-4 text-center text-xs text-slate-500">
+                  Nenhuma loja neste status. Clique de novo no tipo para mostrar todas.
+                </p>
+              ) : (
+                <>
+              <label className="flex min-h-8 items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 shadow-sm focus-within:border-teal-300 focus-within:ring-2 focus-within:ring-teal-100">
+                <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+                <input
+                  type="text"
+                  value={storeSearchQuery}
+                  onChange={(event) => setStoreSearchQuery(event.target.value)}
+                  placeholder="Nome ou chave da loja"
+                  aria-label="Buscar loja por nome ou chave"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="min-w-0 flex-1 bg-transparent py-1.5 text-[11px] text-slate-700 outline-none placeholder:text-slate-400"
+                />
+                {storeSearchQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => setStoreSearchQuery('')}
+                    className="rounded p-0.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
+                    aria-label="Limpar busca"
+                  >
+                    <X className="h-3 w-3" aria-hidden />
+                  </button>
+                ) : null}
+              </label>
+              {listedStoreRows.length === 0 ? (
+                <p className="px-2 py-4 text-center text-xs text-slate-500">
+                  Nenhuma loja encontrada para “{storeSearchQuery.trim()}”.
+                </p>
+              ) : (
+                <>
               <ul className="space-y-2">
                 {displayedStoreRows.map((store, index) => (
                   <StoreRankCard
@@ -823,6 +985,10 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
                   </button>
                 </nav>
               ) : null}
+                </>
+              )}
+                </>
+              )}
             </div>
           )}
         </div>
@@ -830,6 +996,49 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
     </div>
   );
 };
+
+function MapMarkerLegendButton({
+  status,
+  active,
+  count,
+  iconClass,
+  symbol,
+  children,
+  onToggle,
+}: {
+  status: ProductionHeatmapExportStatus;
+  active: boolean;
+  count: number;
+  iconClass: string;
+  symbol: string;
+  children: React.ReactNode;
+  onToggle: (status: ProductionHeatmapExportStatus) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onToggle(status)}
+      aria-pressed={active}
+      title={active ? 'Mostrar todas as lojas no mapa' : 'Mostrar só este tipo no mapa'}
+      className={`inline-flex items-start gap-1.5 rounded-md px-1 py-0.5 text-left text-[10px] font-medium transition-colors ${
+        active
+          ? 'bg-slate-100 text-slate-800 ring-1 ring-slate-300'
+          : 'text-slate-600 hover:bg-slate-50'
+      }`}
+    >
+      <span
+        className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold leading-none text-white ${iconClass}`}
+        aria-hidden
+      >
+        {symbol}
+      </span>
+      <span className="min-w-0">
+        {children}
+        <span className="ml-1 tabular-nums text-slate-400">({count})</span>
+      </span>
+    </button>
+  );
+}
 
 function StoreRankCard({
   store,

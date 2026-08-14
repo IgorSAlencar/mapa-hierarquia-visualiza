@@ -157,7 +157,7 @@ export function ProductionHeatmapTotalsCard({
           type="button"
           onClick={onOpenStoresPanel}
           disabled={!clickable}
-          aria-label={`${summary.storeCount} lojas no total, ${summary.producingStores} com produção. Ver detalhamento.`}
+          aria-label={`${summary.producingStores} lojas com produção, ${summary.storeCount} no total. Ver detalhamento.`}
           title={clickable ? 'Ver lojas do escopo' : undefined}
           className={`min-w-0 rounded-xl border border-slate-200 bg-white p-2 text-left shadow-sm transition-colors ${
             clickable
@@ -176,12 +176,12 @@ export function ProductionHeatmapTotalsCard({
           </span>
           <span className="mt-1.5 flex items-baseline gap-1">
             <strong className="text-sm font-bold tabular-nums text-slate-900">
-              {summary.storeCount.toLocaleString('pt-BR')}
+              {summary.producingStores.toLocaleString('pt-BR')}
             </strong>
-            <span className="text-[8px] uppercase text-slate-400">total</span>
+            <span className="text-[8px] uppercase text-teal-700">com produção</span>
           </span>
-          <span className="mt-0.5 block truncate text-[9px] font-medium text-teal-700">
-            {summary.producingStores.toLocaleString('pt-BR')} com produção
+          <span className="mt-0.5 block truncate text-[9px] font-medium text-slate-400">
+            {summary.storeCount.toLocaleString('pt-BR')} no total
           </span>
           <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-slate-100">
             <span
@@ -195,7 +195,7 @@ export function ProductionHeatmapTotalsCard({
           type="button"
           onClick={onOpenStoresPanel}
           disabled={!clickable}
-          aria-label={`${summary.municipalityCount} municípios no total, ${summary.municipalitiesWithData} com produção. Ver detalhamento.`}
+          aria-label={`${summary.municipalitiesWithData} municípios com produção, ${summary.municipalityCount} no total. Ver detalhamento.`}
           title={clickable ? 'Ver municípios do escopo' : undefined}
           className={`min-w-0 rounded-xl border border-slate-200 bg-white p-2 text-left shadow-sm transition-colors ${
             clickable
@@ -214,12 +214,12 @@ export function ProductionHeatmapTotalsCard({
           </span>
           <span className="mt-1.5 flex items-baseline gap-1">
             <strong className="text-sm font-bold tabular-nums text-slate-900">
-              {summary.municipalityCount.toLocaleString('pt-BR')}
+              {summary.municipalitiesWithData.toLocaleString('pt-BR')}
             </strong>
-            <span className="text-[8px] uppercase text-slate-400">total</span>
+            <span className="text-[8px] uppercase text-teal-700">com produção</span>
           </span>
-          <span className="mt-0.5 block truncate text-[9px] font-medium text-teal-700">
-            {summary.municipalitiesWithData.toLocaleString('pt-BR')} com produção
+          <span className="mt-0.5 block truncate text-[9px] font-medium text-slate-400">
+            {summary.municipalityCount.toLocaleString('pt-BR')} no total
           </span>
           <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-slate-100">
             <span

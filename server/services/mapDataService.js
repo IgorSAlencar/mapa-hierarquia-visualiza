@@ -424,6 +424,8 @@ export async function getProductionHeatmapStores({
         hasProductionLast4Months,
         lng: lngLat ? lngLat[0] : null,
         lat: lngLat ? lngLat[1] : null,
+        dataEncerramentoBacen: normalizeDate(row.dataEncerramentoBacen),
+        dataBloqueio: normalizeDate(row.dataBloqueio),
       };
     })
     .filter((row) => row.chaveLoja)
