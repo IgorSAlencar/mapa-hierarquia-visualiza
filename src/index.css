@@ -229,6 +229,17 @@
   padding: 11px 12px;
 }
 
+.agency-popup-card--agency {
+  max-width: min(320px, calc(100vw - 32px));
+}
+
+.agency-popup-card--agency .agency-popup-title {
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
 .agency-popup-card--seat {
   min-width: 250px;
   max-width: 300px;
@@ -240,19 +251,6 @@
   align-items: center;
   gap: 6px;
   margin-bottom: 6px;
-}
-
-.agency-popup-code {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  font-variant-numeric: tabular-nums;
-  color: hsl(200 95% 32%);
-  background: hsl(200 95% 47% / 0.12);
 }
 
 .agency-popup-label {

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import mapboxgl, { type FilterSpecification } from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import {
+  Box,
   Building2,
   LayoutGrid,
   Layers,
@@ -9751,7 +9752,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
                     : 'border-slate-200/90 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                 )}
               >
-                <Building2 className="h-4 w-4" />
+                <Box className="h-4 w-4" aria-hidden="true" />
               </Button>
               <div className="my-1 h-px w-8 bg-slate-200/90" />
               <Button

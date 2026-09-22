@@ -15,6 +15,7 @@ import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import {
   executeNotificationAction,
@@ -175,23 +176,28 @@ const NotificationBell: React.FC = () => {
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="relative"
-          data-tutorial="header-notifications"
-          aria-label={`${unread} notificações não lidas`}
-        >
-          <Bell className={cn('h-4 w-4', unread > 0 && 'fill-amber-400 text-amber-600')} />
-          {unread > 0 && (
-            <span className="absolute -right-1 -top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-gradient-to-br from-rose-500 to-orange-500 px-1 text-[9px] font-bold text-white shadow-sm shadow-rose-200">
-              {unread > 99 ? '99+' : unread}
-            </span>
-          )}
-        </Button>
-      </PopoverTrigger>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="relative"
+              data-tutorial="header-notifications"
+              aria-label={`${unread} notificações não lidas`}
+            >
+              <Bell className={cn('h-4 w-4', unread > 0 && 'fill-amber-400 text-amber-600')} />
+              {unread > 0 && (
+                <span className="absolute -right-1 -top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-gradient-to-br from-rose-500 to-orange-500 px-1 text-[9px] font-bold text-white shadow-sm shadow-rose-200">
+                  {unread > 99 ? '99+' : unread}
+                </span>
+              )}
+            </Button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent>Ver notificações e missões da jornada</TooltipContent>
+      </Tooltip>
       <PopoverContent
         align="end"
         className="w-[min(94vw,400px)] overflow-hidden rounded-2xl border border-slate-200 bg-white p-0 shadow-xl shadow-slate-900/10"

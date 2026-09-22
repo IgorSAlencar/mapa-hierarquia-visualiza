@@ -82,24 +82,18 @@ export function buildAgencyPopupHtml(
   const { nome, sub, kind, codAg, enderecoFormatado, personName, warName } = info;
   const isAgency = kind === 'agencia';
   const isCommercialSeat = kind === 'supervisor';
-  const title = nome.trim() || 'Agência';
+  const agencyName = nome.trim() || 'Agência';
+  const title = isAgency && codAg ? `${codAg} - ${agencyName}` : agencyName;
   const subtitle = sub.trim() || 'Agência';
 
   const cardClass = [
     'agency-popup-card',
+    isAgency ? 'agency-popup-card--agency' : '',
     options?.compact ? 'agency-popup-card--compact' : '',
     isCommercialSeat ? 'agency-popup-card--seat' : '',
   ].filter(Boolean).join(' ');
 
-  const codeBadge =
-    isAgency && codAg
-      ? `<span class="agency-popup-code" title="Código da agência">${escapeHtml(codAg)}</span>`
-      : '';
-
-  const metaRow =
-    codeBadge || subtitle
-      ? `<div class="agency-popup-meta">${codeBadge}<span class="agency-popup-label">${escapeHtml(subtitle)}</span></div>`
-      : '';
+  const metaRow = `<div class="agency-popup-meta"><span class="agency-popup-label">${escapeHtml(subtitle)}</span></div>`;
 
   const addressBlock = enderecoFormatado
     ? `<div class="agency-popup-address-wrap">

@@ -134,7 +134,7 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, onFoc
         </div>
       </div>
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-slate-50 [scrollbar-color:#cbd5e1_transparent] [scrollbar-width:thin]">
-      <section aria-label="Filtros do território" className="border-b border-slate-200 bg-white px-4 py-3">
+      {user?.role !== 'coordenador' && <section aria-label="Filtros do território" className="border-b border-slate-200 bg-white px-4 py-3">
         <div className="grid grid-cols-2 gap-3">
         <label className="min-w-0 text-[10px] font-medium text-slate-600">Gestão
           <span className="relative mt-0.5 block"><select aria-label="Gerente de Gestão" className={filterSelectClass} value={ga} onChange={(event) => { setGa(event.target.value); setCoord(''); }}>
@@ -147,7 +147,7 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, onFoc
           </select><ChevronDown className="pointer-events-none absolute right-0 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" /></span>
         </label>
       </div>
-      </section>
+      </section>}
       {query.isFetching && <p role="status" className="flex items-center gap-2 px-4 py-3 text-xs text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />Atualizando territórios…</p>}
       {(query.isError || mapError) && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800"><p>{query.error?.message ?? mapError}</p><button type="button" onClick={refresh} className="mt-2 font-semibold underline">Tentar novamente</button></div>}
       {data && <>

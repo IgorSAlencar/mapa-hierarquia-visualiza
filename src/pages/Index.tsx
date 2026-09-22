@@ -32,6 +32,7 @@ import {
 } from '@/data/commercialStructureMock';
 import { Eye, EyeOff, Map as MapIcon, LogOut, UserRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { fetchDrivingRoute } from '@/lib/mapboxDirections';
 import { useAuth } from '@/context/AuthContext';
 import type { AuthUser } from '@/lib/authApi';
@@ -1152,42 +1153,51 @@ const Index = () => {
                   <div className="max-w-[190px] leading-tight">
                     <p className="truncate text-xs font-semibold">{user.nome}</p>
                     <p className="truncate text-[10px] text-muted-foreground">
-                      {ROLE_LABEL[user.role]} · {user.funcional}
+                      {ROLE_LABEL[user.role]}
                     </p>
                   </div>
                 </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setStoreStatusBadgesVisible((visible) => !visible)}
-                  className={cn(
-                    'relative text-slate-500',
-                    storeStatusBadgesVisible && 'bg-slate-100 text-slate-700'
-                  )}
-                  aria-label={
-                    storeStatusBadgesVisible
-                      ? 'Ocultar identificacao de lojas encerradas e bloqueadas'
-                      : 'Mostrar identificacao de lojas encerradas e bloqueadas'
-                  }
-                  aria-pressed={storeStatusBadgesVisible}
-                  title={
-                    storeStatusBadgesVisible
-                      ? 'Ocultar status das lojas'
-                      : 'Mostrar status das lojas'
-                  }
-                >
-                  {storeStatusBadgesVisible ? (
-                    <Eye className="h-4 w-4" aria-hidden />
-                  ) : (
-                    <EyeOff className="h-4 w-4" aria-hidden />
-                  )}
-                </Button>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => setStoreStatusBadgesVisible((visible) => !visible)}
+                      className={cn(
+                        'relative text-slate-500',
+                        storeStatusBadgesVisible && 'bg-slate-100 text-slate-700'
+                      )}
+                      aria-label={
+                        storeStatusBadgesVisible
+                          ? 'Ocultar identificação de lojas encerradas e bloqueadas'
+                          : 'Mostrar identificação de lojas encerradas e bloqueadas'
+                      }
+                      aria-pressed={storeStatusBadgesVisible}
+                    >
+                      {storeStatusBadgesVisible ? (
+                        <Eye className="h-4 w-4" aria-hidden />
+                      ) : (
+                        <EyeOff className="h-4 w-4" aria-hidden />
+                      )}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {storeStatusBadgesVisible
+                      ? 'Ocultar identificação de lojas encerradas e bloqueadas'
+                      : 'Mostrar identificação de lojas encerradas e bloqueadas'}
+                  </TooltipContent>
+                </Tooltip>
                 {FEATURE_FLAGS.notifications && <NotificationBell />}
                 <TutorialCenterButton />
-                <Button type="button" variant="ghost" size="icon" onClick={() => void logout()} aria-label="Sair">
-                  <LogOut className="h-4 w-4" />
-                </Button>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button type="button" variant="ghost" size="icon" onClick={() => void logout()} aria-label="Sair">
+                      <LogOut className="h-4 w-4" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Sair da conta</TooltipContent>
+                </Tooltip>
               </div>
             )}
           </div>
