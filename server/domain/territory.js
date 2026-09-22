@@ -24,25 +24,42 @@ export function normalizeMunicipalityCode(value) {
 }
 
 export function territoryColor(key) {
-  // The key, not list position, defines the color across filters and sessions.
-  return `hsl(${Math.round((Number(key) * 137.508) % 360)}, 66%, 43%)`;
+  // Restrained Bradesco reds: stable per supervision, independent of list order.
+  const palette = ['#CC092F', '#960D1F', '#D12244', '#900F15', '#BA0A29'];
+  return palette[Math.abs(Number(key)) % palette.length];
 }
 
 function featureCollection(features) { return { type: 'FeatureCollection', features }; }
+function pointFeatures(rows, managers, kind) {
+  const seen = new Set();
+  return featureCollection((rows ?? []).flatMap((row) => {
+    const key = Number(row.chaveSupervisao);
+    const id = String(kind === 'store' ? row.chaveLoja : row.codAg);
+    const lng = Number(row.lng);
+    const lat = Number(row.lat);
+    const identity = `${key}:${id}`;
+    if (!managers.has(key) || !id || seen.has(identity) || !Number.isFinite(lng) || !Number.isFinite(lat) ||
+      lng < -180 || lng > 180 || lat < -90 || lat > 90) return [];
+    seen.add(identity);
+    return [{ type: 'Feature', properties: { chave_supervisao: key, id, nome: String(row.nome || id), kind },
+      geometry: { type: 'Point', coordinates: [lng, lat] } }];
+  }));
+}
 function geometryCoordinates(geometry) {
   if (geometry?.type === 'Polygon') return [geometry.coordinates];
   if (geometry?.type === 'MultiPolygon') return geometry.coordinates;
   throw new Error('Geometria municipal inválida.');
 }
 
-export function buildTerritoryData({ period, available, structure, stores, optionsStructure = structure, mesh }) {
+export function buildTerritoryData({ period, available, structure, stores, storePoints = [], agencyPoints = [], optionsStructure = structure, mesh }) {
   const managers = new Map();
   const agencies = new Set();
   for (const row of structure) {
     const key = Number(row.chaveSupervisao);
     if (!Number.isSafeInteger(key) || key <= 0) continue;
     if (!managers.has(key)) managers.set(key, {
-      chaveSupervisao: key, nome: String(row.nomeSupervisao || `Gerente Comercial ${key}`), color: territoryColor(key),
+      chaveSupervisao: key, nome: String(row.nomeSupervisao || `Gerente Comercial ${key}`),
+      gerenteComercial: String(row.nomeGerenteComercial || '').trim(), color: territoryColor(key),
       agencies: new Set(), stores: new Set(), municipalities: new Set(), unmappedStores: new Set(),
     });
     const agency = String(row.codAg);
@@ -91,7 +108,8 @@ export function buildTerritoryData({ period, available, structure, stores, optio
       });
     }
     return {
-      chaveSupervisao: manager.chaveSupervisao, nome: manager.nome, color: manager.color,
+      chaveSupervisao: manager.chaveSupervisao, nome: manager.nome,
+      gerenteComercial: manager.gerenteComercial, color: manager.color,
       municipalityCount: municipalityCodes.length, storeCount: manager.stores.size,
       agencyCount: manager.agencies.size, unmappedStoreCount: manager.unmappedStores.size,
       municipalityCodes,
@@ -123,5 +141,7 @@ export function buildTerritoryData({ period, available, structure, stores, optio
     missingGeometryCodes: [...missingGeometryCodes].sort(),
     options: { gerencias: [...gerencias.values()].sort(byName), coordenacoes: [...coordenacoes.values()].sort(byName) },
     items, areas: featureCollection(features), sharedMunicipalities: featureCollection(sharedFeatures),
+    storePoints: available ? pointFeatures(storePoints, managers, 'store') : featureCollection([]),
+    agencyPoints: pointFeatures(agencyPoints, managers, 'agency'),
   };
 }

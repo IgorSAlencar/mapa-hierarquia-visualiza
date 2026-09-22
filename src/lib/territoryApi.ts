@@ -5,6 +5,7 @@ import type { CommercialStructureItem } from '@/lib/commercialStructureApi';
 export interface TerritoryItem {
   chaveSupervisao: number;
   nome: string;
+  gerenteComercial: string;
   color: string;
   municipalityCount: number;
   storeCount: number;
@@ -22,6 +23,8 @@ export interface TerritoryData {
   items: TerritoryItem[];
   areas: GeoJSON.FeatureCollection;
   sharedMunicipalities: GeoJSON.FeatureCollection;
+  storePoints: GeoJSON.FeatureCollection;
+  agencyPoints: GeoJSON.FeatureCollection;
 }
 export interface TerritoryMapState { data: TerritoryData | null; selectedKeys: number[] }
 export interface TerritoryFocus { key: number; tick: number }

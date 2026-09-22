@@ -15,6 +15,7 @@ export async function fetchTerritorySnapshot({ period, user, chaveGerenciaArea, 
     SELECT DISTINCT
       ent.CHAVE_SUPERVISAO AS chaveSupervisao,
       LTRIM(RTRIM(ent.DESC_SUPERVISAO)) AS nomeSupervisao,
+      NULLIF(LTRIM(RTRIM(supervisor.NOME_FUNC)), '') AS nomeGerenteComercial,
       ent.CHAVE_COORDENACAO AS chaveCoordenacao,
       LTRIM(RTRIM(ent.DESC_COORDENACAO)) AS nomeCoordenacao,
       ent.CHAVE_GERENCIA_AREA AS chaveGerenciaArea,
@@ -22,6 +23,7 @@ export async function fetchTerritorySnapshot({ period, user, chaveGerenciaArea, 
       TRY_CONVERT(bigint, ent.COD_AG) AS codAg
     INTO #TerritoryStructure
     FROM MESU..CONS_DISTRIBUICAO_ENTIDADES ent
+    LEFT JOIN TESTE..TB_COORD_SUP supervisor ON supervisor.CHAVE_SUPERVISAO = ent.CHAVE_SUPERVISAO
     WHERE ent.CHAVE_SUPERVISAO > 0 AND TRY_CONVERT(bigint, ent.COD_AG) > 0
       ${access};
 
@@ -39,7 +41,23 @@ export async function fetchTerritorySnapshot({ period, user, chaveGerenciaArea, 
     INNER JOIN #TerritoryFiltered ent ON ent.codAg = store.COD_AG_LOJA
     WHERE EXISTS (SELECT 1 FROM #TerritoryIndicators i
       WHERE i.CHAVE_LOJA = store.CHAVE_LOJA AND i.QTD_ATIVOS > 0);
+
+    SELECT DISTINCT ent.chaveSupervisao, store.CHAVE_LOJA AS chaveLoja,
+      store.NOME_LOJA AS nome, CAST(coord.LONGITUDE AS float) AS lng, CAST(coord.LATITUDE AS float) AS lat
+    FROM DATALAKE..DL_BRADESCO_EXPRESSO store
+    INNER JOIN #TerritoryFiltered ent ON ent.codAg = store.COD_AG_LOJA
+    INNER JOIN TESTE..TB_COORD_BE_IGOR coord ON coord.CHAVE_LOJA = store.CHAVE_LOJA
+    WHERE coord.LONGITUDE IS NOT NULL AND coord.LATITUDE IS NOT NULL
+      AND EXISTS (SELECT 1 FROM #TerritoryIndicators i
+        WHERE i.CHAVE_LOJA = store.CHAVE_LOJA AND i.QTD_ATIVOS > 0);
+
+    SELECT DISTINCT ent.chaveSupervisao, ent.codAg,
+      agency.NOME_AG AS nome, CAST(agency.LONGITUDE AS float) AS lng, CAST(agency.LATITUDE AS float) AS lat
+    FROM #TerritoryFiltered ent
+    INNER JOIN TESTE..TB_COORD_AG_IGOR agency ON TRY_CONVERT(bigint, agency.COD_AG) = ent.codAg
+    WHERE agency.LONGITUDE IS NOT NULL AND agency.LATITUDE IS NOT NULL;
   `);
   return { available: Boolean(result.recordsets[0][0]?.available),
-    optionsStructure: result.recordsets[1], structure: result.recordsets[2], stores: result.recordsets[3] };
+    optionsStructure: result.recordsets[1], structure: result.recordsets[2], stores: result.recordsets[3],
+    storePoints: result.recordsets[4], agencyPoints: result.recordsets[5] };
 }

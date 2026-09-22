@@ -36,6 +36,23 @@ test('distinct summaries, agencies without active stores, zero-store managers an
   assert.deepEqual(data.sharedMunicipalities.features[0].properties.managerKeys, [100, 200]);
 });
 
+test('manager names and mapped points follow the counted territory rows', () => {
+  const data = buildTerritoryData({ period: 202608, available: true, mesh,
+    structure: [{ ...row(100, 1), nomeGerenteComercial: 'Maria Silva' }],
+    stores: [store(100, 7, '4101002')],
+    storePoints: [
+      { chaveSupervisao: 100, chaveLoja: 7, nome: 'Loja 7', lng: -48, lat: -25 },
+      { chaveSupervisao: 100, chaveLoja: 7, nome: 'Loja 7', lng: -48, lat: -25 },
+      { chaveSupervisao: 200, chaveLoja: 8, nome: 'Outra', lng: -48, lat: -25 },
+    ],
+    agencyPoints: [{ chaveSupervisao: 100, codAg: 1, nome: 'Agência 1', lng: -48, lat: -25 }],
+  });
+  assert.equal(data.items[0].gerenteComercial, 'Maria Silva');
+  assert.equal(data.storePoints.features.length, 1);
+  assert.equal(data.agencyPoints.features.length, 1);
+  assert.deepEqual(data.storePoints.features[0].geometry.coordinates, [-48, -25]);
+});
+
 test('disconnected polygons and holes survive the union', () => {
   const holed = { ...square(10), geometry: { type: 'Polygon', coordinates: [
     [[10, 0], [13, 0], [13, 3], [10, 3], [10, 0]],
@@ -74,6 +91,7 @@ test('only admin and superior roles can compare; stable colors do not depend on 
   for (const role of ['gerente_area', 'coordenador']) assert.equal(canCompareTerritories({ role }), true);
   assert.equal(canCompareTerritories({ isAdmin: true }), true);
   assert.notEqual(territoryColor(100), territoryColor(101));
+  assert.ok(['#CC092F', '#960D1F', '#D12244', '#900F15', '#BA0A29'].includes(territoryColor(100)));
 });
 
 test('malformed geometries fail visibly instead of using a historical territory', () => {
