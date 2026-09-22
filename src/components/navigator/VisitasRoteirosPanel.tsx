@@ -54,6 +54,7 @@ import HierarchyLevelCards, { type LevelCardOption } from './HierarchyLevelCards
 import HistoricalPeriodDatePicker from './HistoricalPeriodDatePicker';
 import RegionOverviewCards from './RegionOverviewCards';
 import VisitRouteHistoricalAnalysis from './VisitRouteHistoricalAnalysis';
+import HistoricalRecordsPanel from './HistoricalRecordsPanel';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -132,6 +133,7 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
   onExpandedChange,
 }) => {
   const { user } = useAuth();
+  const [retroactiveView, setRetroactiveView] = useState<'list' | 'create' | null>(null);
   const [gerencias, setGerencias] = useState<CommercialStructureItem[]>([]);
   const [coordenacoes, setCoordenacoes] = useState<CommercialStructureItem[]>([]);
   const [supervisoes, setSupervisoes] = useState<CommercialStructureItem[]>([]);
@@ -604,6 +606,11 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
     }
   };
 
+  if (retroactiveView) {
+    return <HistoricalRecordsPanel owners={owners} initialCreate={retroactiveView === 'create'}
+      onBack={() => setRetroactiveView(null)} onClose={onClose} />;
+  }
+
   if (minimized) {
     return (
       <button
@@ -678,6 +685,18 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
           </div>
         </div>
       </header>
+
+      <nav className="grid shrink-0 grid-cols-2 gap-1 border-b border-slate-200 p-2" aria-label="Tipo de registro">
+        <button type="button" aria-pressed="true" className="rounded-lg bg-blue-50 px-2 py-2 text-xs font-semibold text-blue-700">Roteiros operacionais</button>
+        <button type="button" className="rounded-lg px-2 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100" onClick={() => {
+          onRouteChange(null); onRouteMapViewChange(null); setRetroactiveView('list');
+        }}>Registros retroativos</button>
+      </nav>
+      {user?.role === 'supervisor' && <div className="shrink-0 border-b px-4 py-2">
+        <button type="button" className="w-full rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50" onClick={() => {
+          onRouteChange(null); onRouteMapViewChange(null); setRetroactiveView('create');
+        }}>Registrar histórico</button>
+      </div>}
 
       <div className="shrink-0 border-b border-slate-200 bg-white px-4 py-3">
         <HierarchyBreadcrumb steps={breadcrumbSteps} />

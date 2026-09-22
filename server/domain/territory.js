@@ -1,0 +1,127 @@
+import { union } from 'polyclip-ts';
+
+export function previousTerritoryPeriod(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit',
+  }).formatToParts(now);
+  const year = Number(parts.find((part) => part.type === 'year').value);
+  const month = Number(parts.find((part) => part.type === 'month').value);
+  return month === 1 ? (year - 1) * 100 + 12 : year * 100 + month - 1;
+}
+
+export function canCompareTerritories(user) {
+  return Boolean(user?.isAdmin || ['gerente_area', 'coordenador'].includes(user?.role));
+}
+
+const UF_CODES = new Set(['11','12','13','14','15','16','17','21','22','23','24','25','26','27','28','29','31','32','33','35','41','42','43','50','51','52','53']);
+export function normalizeMunicipalityCode(value) {
+  const raw = String(value ?? '').trim();
+  if (!/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(raw)) return null;
+  const number = Number(raw);
+  if (!Number.isSafeInteger(number) || number <= 0) return null;
+  const code = String(number);
+  return /^\d{7}$/.test(code) && UF_CODES.has(code.slice(0, 2)) ? code : null;
+}
+
+export function territoryColor(key) {
+  // The key, not list position, defines the color across filters and sessions.
+  return `hsl(${Math.round((Number(key) * 137.508) % 360)}, 66%, 43%)`;
+}
+
+function featureCollection(features) { return { type: 'FeatureCollection', features }; }
+function geometryCoordinates(geometry) {
+  if (geometry?.type === 'Polygon') return [geometry.coordinates];
+  if (geometry?.type === 'MultiPolygon') return geometry.coordinates;
+  throw new Error('Geometria municipal inválida.');
+}
+
+export function buildTerritoryData({ period, available, structure, stores, optionsStructure = structure, mesh }) {
+  const managers = new Map();
+  const agencies = new Set();
+  for (const row of structure) {
+    const key = Number(row.chaveSupervisao);
+    if (!Number.isSafeInteger(key) || key <= 0) continue;
+    if (!managers.has(key)) managers.set(key, {
+      chaveSupervisao: key, nome: String(row.nomeSupervisao || `Gerente Comercial ${key}`), color: territoryColor(key),
+      agencies: new Set(), stores: new Set(), municipalities: new Set(), unmappedStores: new Set(),
+    });
+    const agency = String(row.codAg);
+    managers.get(key).agencies.add(agency);
+    agencies.add(agency);
+  }
+  const allStores = new Set();
+  const allMunicipalities = new Set();
+  const unmappedStores = new Set();
+  const missingGeometryCodes = new Set();
+  const municipalityManagers = new Map();
+  for (const row of stores) {
+    const manager = managers.get(Number(row.chaveSupervisao));
+    if (!manager || !available) continue;
+    const store = String(row.chaveLoja);
+    manager.stores.add(store);
+    allStores.add(store);
+    const code = normalizeMunicipalityCode(row.cdMunic);
+    if (code) {
+      manager.municipalities.add(code);
+      allMunicipalities.add(code);
+      if (!municipalityManagers.has(code)) municipalityManagers.set(code, new Set());
+      municipalityManagers.get(code).add(manager.chaveSupervisao);
+    }
+    if (!code || !mesh.has(code)) {
+      manager.unmappedStores.add(store);
+      unmappedStores.add(store);
+      if (code) missingGeometryCodes.add(code);
+    }
+  }
+
+  const features = [];
+  const items = [...managers.values()].sort((a, b) => a.chaveSupervisao - b.chaveSupervisao).map((manager) => {
+    const municipalityCodes = [...manager.municipalities].sort();
+    const geometries = municipalityCodes.filter((code) => mesh.has(code))
+      .map((code) => geometryCoordinates(mesh.get(code).geometry));
+    if (geometries.length) {
+      const coordinates = union(...geometries);
+      if (!coordinates.length) throw new Error(`Não foi possível montar a área de ${manager.nome}.`);
+      features.push({
+        type: 'Feature', id: manager.chaveSupervisao,
+        properties: { chave_supervisao: manager.chaveSupervisao, nome_supervisao: manager.nome,
+          compare_color: manager.color, qtd_municipios: municipalityCodes.length,
+          municipios: municipalityCodes },
+        geometry: { type: 'MultiPolygon', coordinates },
+      });
+    }
+    return {
+      chaveSupervisao: manager.chaveSupervisao, nome: manager.nome, color: manager.color,
+      municipalityCount: municipalityCodes.length, storeCount: manager.stores.size,
+      agencyCount: manager.agencies.size, unmappedStoreCount: manager.unmappedStores.size,
+      municipalityCodes,
+    };
+  });
+  // Keep one feature per shared municipality, so a click can identify every owner.
+  const sharedFeatures = [...municipalityManagers.entries()].flatMap(([code, keys]) => {
+    if (keys.size < 2 || !mesh.has(code)) return [];
+    return [{ ...mesh.get(code), id: code, properties: {
+      municipalityCode: code, managerKeys: [...keys].sort((a, b) => a - b),
+    } }];
+  });
+  const gerencias = new Map();
+  const coordenacoes = new Map();
+  for (const row of optionsStructure) {
+    if (Number(row.chaveGerenciaArea) > 0) gerencias.set(Number(row.chaveGerenciaArea), {
+      chave: Number(row.chaveGerenciaArea), descricao: String(row.nomeGerenciaArea || `Gestão ${row.chaveGerenciaArea}`),
+    });
+    if (Number(row.chaveCoordenacao) > 0) coordenacoes.set(Number(row.chaveCoordenacao), {
+      chave: Number(row.chaveCoordenacao), descricao: String(row.nomeCoordenacao || `GC III ${row.chaveCoordenacao}`),
+      chaveGerenciaArea: Number(row.chaveGerenciaArea),
+    });
+  }
+  const byName = (a, b) => String(a.descricao).localeCompare(String(b.descricao), 'pt-BR');
+  return {
+    period, available, generatedAt: new Date().toISOString(),
+    summary: { managerCount: items.length, municipalityCount: allMunicipalities.size,
+      storeCount: allStores.size, agencyCount: agencies.size, unmappedStoreCount: unmappedStores.size },
+    missingGeometryCodes: [...missingGeometryCodes].sort(),
+    options: { gerencias: [...gerencias.values()].sort(byName), coordenacoes: [...coordenacoes.values()].sort(byName) },
+    items, areas: featureCollection(features), sharedMunicipalities: featureCollection(sharedFeatures),
+  };
+}

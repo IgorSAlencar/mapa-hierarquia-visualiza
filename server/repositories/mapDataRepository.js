@@ -353,6 +353,7 @@ export async function fetchStoreCoordinates({
           ELSE be.TIPO_POSTO
         END AS TIPO_POSTO,
         be.DESC_SEGTO,
+        be.DT_INAUG_LOJA,
         be.DATA_ULT_TRANSACAO AS DT_ULT_TRX,
         CASE WHEN ind.QTD_CIELO > 0 THEN 1 ELSE 0 END AS CIELO_M0,
         ISNULL(ind.VLR_FAT_CIELO, 0) AS VLR_FAT_CIELO_M0,
@@ -429,6 +430,7 @@ export async function fetchStoreCoordinates({
         ELSE be.TIPO_POSTO
       END AS TIPO_POSTO,
       be.DESC_SEGTO,
+      be.DT_INAUG_LOJA,
       be.DATA_ULT_TRANSACAO AS DT_ULT_TRX,
       CASE WHEN ind.QTD_CIELO > 0 THEN 1 ELSE 0 END AS CIELO_M0,
       ISNULL(ind.VLR_FAT_CIELO, 0) AS VLR_FAT_CIELO_M0,

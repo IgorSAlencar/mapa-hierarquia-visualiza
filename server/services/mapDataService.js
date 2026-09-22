@@ -233,6 +233,7 @@ export async function getStoreMapPoints({
         statusTablet: normalizeText(row.STATUS_TABLET),
         motivoBloqueio: normalizeText(row.MOTIVO_BLOQUEIO),
         dataUltimaTransacao: normalizeDate(row.DT_ULT_TRX),
+        dataInauguracaoLoja: normalizeDate(row.DT_INAUG_LOJA),
         cieloM0: normalizeBinaryFlag(row.CIELO_M0),
         cieloFaturamentoM0: normalizeNumber(row.VLR_FAT_CIELO_M0),
         propostaValor: normalizeBinaryFlag(row.PROPOSTA_VALOR),

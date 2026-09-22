@@ -16,6 +16,7 @@ export interface StorePopupInfo {
   tipoPosto: string;
   segmento: string;
   dataUltimaTransacao: string;
+  dataInauguracaoLoja: string;
   cieloM0: boolean | null;
   cieloFaturamentoM0: number | null;
   propostaValor: boolean | null;
@@ -68,6 +69,7 @@ export function readStorePopupInfoFromProperties(
     tipoPosto: text(p.tipo_posto),
     segmento: text(p.desc_segto),
     dataUltimaTransacao: text(p.dt_ult_trx),
+    dataInauguracaoLoja: text(p.dt_inaug_loja),
     cieloM0: readFlag(p.cielo_m0),
     cieloFaturamentoM0: readNumber(p.vlr_fat_cielo_m0),
     propostaValor: readFlag(p.proposta_valor),
@@ -84,7 +86,7 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#039;');
 }
 
-function formatDate(value: string): string {
+export function formatStorePopupDate(value: string): string {
   if (!value) return 'Não informado';
   const isoDate = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (isoDate) return `${isoDate[3]}/${isoDate[2]}/${isoDate[1]}`;
@@ -185,7 +187,7 @@ export function buildStorePopupHtml(info: StorePopupInfo): string {
         <span class="store-popup-heading" data-tutorial-hud-anchor="identity">
         <span class="store-popup-title-row">
           <strong class="store-popup-title" title="${escapeHtml(info.nome)}">${escapeHtml(info.nome)}</strong>
-          ${isClosed ? `<span class="store-popup-closed-badge" title="Encerrada em ${escapeHtml(formatDate(info.dataEncerramentoBacen))}">Encerrada</span>` : ''}
+          ${isClosed ? `<span class="store-popup-closed-badge" title="Encerrada em ${escapeHtml(formatStorePopupDate(info.dataEncerramentoBacen))}">Encerrada</span>` : ''}
           ${info.orgaoPagador ? '<span class="store-popup-payer-badge" title="Órgão pagador">Órgão pagador</span>' : ''}
         </span>
         <span class="store-popup-identity">
@@ -211,12 +213,12 @@ export function buildStorePopupHtml(info: StorePopupInfo): string {
     <section class="store-popup-status-grid" data-tutorial-hud-anchor="operation">
       ${statusItem(tabletModifier, icons.tablet, 'Tablet', tabletValue)}
       ${statusItem(checklistModifier, icons.checklist, 'Checklist', checklistValue)}
-      ${statusItem(isBlocked ? 'danger' : 'positive', icons.lock, 'Bloqueio', isBlocked ? 'Bloqueada' : 'Não bloqueada', isBlocked ? formatDate(info.dataBloqueio) : '')}
+      ${statusItem(isBlocked ? 'danger' : 'positive', icons.lock, 'Bloqueio', isBlocked ? 'Bloqueada' : 'Não bloqueada', isBlocked ? formatStorePopupDate(info.dataBloqueio) : '')}
     </section>
     <section class="store-popup-details-grid" data-tutorial-hud-anchor="results">
       ${detailItem(icons.cielo, 'Cielo no mês', cieloValue, info.cieloM0 ? 'cielo-positive' : 'cielo-neutral', cieloFaturamento)}
       ${detailItem(icons.proposal, 'Proposta de valor', proposalValue, info.propostaValor ? 'proposal-positive' : 'proposal-neutral')}
-      ${detailItem(icons.clock, 'Última transação', formatDate(info.dataUltimaTransacao))}
+      ${detailItem(icons.clock, 'Última transação', formatStorePopupDate(info.dataUltimaTransacao))}
     </section>
     ${
       isBlocked && info.motivoBloqueio

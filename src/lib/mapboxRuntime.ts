@@ -158,65 +158,45 @@ export async function resolveMapStyleForInit(
 }
 
 /**
- * Executa `fn` quando o estilo está utilizável.
- * `isStyleLoaded()` fica false com setData/tiles pendentes — não desistir:
- * reagenda em `idle` / `style.load`.
+ * Atualizações de fontes/camadas existentes não precisam esperar tiles ou animações.
+ * Sem requisitos explícitos, aguarda o carregamento completo do estilo.
  */
-export function runWhenMapStyleReady(map: mapboxgl.Map, fn: () => void): () => void {
-  let cancelled = false;
-  let idleHandler: (() => void) | null = null;
-  let styleHandler: (() => void) | null = null;
-
-  const run = () => {
-    if (cancelled) return;
-    try {
-      fn();
-    } catch {
-      /* estilo/camadas ainda trocando */
-    }
-  };
-
-  const tryNow = (): boolean => {
-    try {
-      if (map.isStyleLoaded()) {
-        run();
-        return true;
-      }
-    } catch {
-      return false;
-    }
-    return false;
-  };
-
-  if (tryNow()) {
-    return () => {
-      cancelled = true;
-    };
-  }
-
-  idleHandler = () => {
-    if (cancelled) return;
-    if (tryNow()) {
-      cleanup();
-    }
-  };
-  styleHandler = () => {
-    if (cancelled) return;
-    map.once('idle', idleHandler!);
-  };
-
+export function runWhenMapStyleReady(
+  map: mapboxgl.Map,
+  fn: () => void,
+  requirements?: { sources?: readonly string[]; layers?: readonly string[] }
+): () => void {
+  const events = ['style.load', 'styledata', 'sourcedata', 'idle'] as const;
+  let finished = false;
+  let running = false;
   const cleanup = () => {
-    if (idleHandler) map.off('idle', idleHandler);
-    if (styleHandler) map.off('style.load', styleHandler);
-    idleHandler = null;
-    styleHandler = null;
+    for (const event of events) map.off(event, tryRun);
   };
-
-  map.once('idle', idleHandler);
-  map.once('style.load', styleHandler);
-
+  const tryRun = () => {
+    if (finished || running) return;
+    try {
+      const ready = requirements
+        ? (requirements.sources ?? []).every((id) => Boolean(map.getSource(id))) &&
+          (requirements.layers ?? []).every((id) => Boolean(map.getLayer(id)))
+        : map.isStyleLoaded();
+      if (!ready) return;
+      // setData/setLayoutProperty podem emitir eventos síncronos do estilo.
+      running = true;
+      fn();
+      finished = true;
+      cleanup();
+    } catch {
+      /* Troca de estilo em andamento: tenta de novo no próximo evento. */
+    } finally {
+      running = false;
+    }
+  };
+  // Mantém os listeners até aplicar ou cancelar. Um listener anterior pode
+  // iniciar setData no mesmo idle e tornar isStyleLoaded() false novamente.
+  for (const event of events) map.on(event, tryRun);
+  tryRun();
   return () => {
-    cancelled = true;
+    finished = true;
     cleanup();
   };
 }

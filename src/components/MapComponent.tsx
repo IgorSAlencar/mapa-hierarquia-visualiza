@@ -146,6 +146,8 @@ import {
   type ProductionHeatmapPanelSummary,
 } from '@/components/navigator/ProductionHeatmapPanel';
 import { isCompareScopeHierarchy } from '@/lib/compareAreasScope';
+import { useTerritoryMap } from '@/hooks/useTerritoryMap';
+import type { TerritoryMapState, TerritoryFocus, SharedTerritory } from '@/lib/territoryApi';
 import {
   fetchSupervisoesForCompareScope,
   mergeCompareSupervisionList,
@@ -1315,6 +1317,8 @@ function clearRegionOverlaySources(m: mapboxgl.Map) {
 }
 
 const AGENCY_CLICK_LAYER_IDS = [
+  'selected-overlay-agencia-badge',
+  'selected-overlay-agencia-cir',
   'region-overlay-agencias-badge',
   'region-overlay-agencias-cir',
   'structure-agencies-badge',
@@ -1357,6 +1361,9 @@ const MARKER_LAYER_STACK_BOTTOM_TO_TOP = [
   'planner-hovered-loja-cir',
   'selected-overlay-loja-halo',
   'selected-overlay-loja-cir',
+  'selected-overlay-agencia-halo',
+  'selected-overlay-agencia-cir',
+  'selected-overlay-agencia-badge',
 ] as const;
 
 /** circle-sort-key: maior = desenhado por cima (dentro da mesma layer). */
@@ -1512,6 +1519,8 @@ const SELECTED_OVERLAY_LOJA_CIRCLE_RADIUS: mapboxgl.ExpressionSpecification = [
 
 const SELECTED_OVERLAY_LOJA_COLOR = '#f59e0b';
 const SELECTED_OVERLAY_LOJA_STROKE = '#fffbeb';
+const SELECTED_OVERLAY_AGENCIA_COLOR = '#dc2626';
+const SELECTED_OVERLAY_AGENCIA_STROKE = '#fee2e2';
 
 function storePopupInfoFromPoint(point: SqlMapPoint): StorePopupInfo {
   return {
@@ -1530,6 +1539,7 @@ function storePopupInfoFromPoint(point: SqlMapPoint): StorePopupInfo {
     tipoPosto: String(point.tipoPosto ?? '').trim(),
     segmento: String(point.segmento ?? '').trim(),
     dataUltimaTransacao: String(point.dataUltimaTransacao ?? '').trim(),
+    dataInauguracaoLoja: String(point.dataInauguracaoLoja ?? '').trim(),
     cieloM0: point.cieloM0 ?? null,
     cieloFaturamentoM0: point.cieloFaturamentoM0 ?? null,
     propostaValor: point.propostaValor ?? null,
@@ -1927,14 +1937,17 @@ function filterAgencySearchOptions(
         option: {
           id: `search-agency-${point.id}`,
           label: point.nome,
-          detail: codAg ? `COD_AG ${codAg}` : 'COD_AG não informado',
+          detail:
+            [codAg, [point.municipio, point.uf].filter(Boolean).join('/')]
+              .filter(Boolean)
+              .join(' · ') || 'Identificação não informada',
           kind: 'agencia' as const,
           point,
         },
         rank,
       };
     })
-    .filter((entry): entry is { option: PointSearchOption; rank: number } => entry != null)
+    .filter((entry): entry is Exclude<typeof entry, null> => entry != null)
     .sort(
       (a, b) =>
         a.rank - b.rank || a.option.label.localeCompare(b.option.label, 'pt-BR')
@@ -1947,11 +1960,11 @@ function buildStoreSearchOptions(points: SqlMapPoint[]): PointSearchOption[] {
   return points.map((point) => {
     const chaveLoja = String(point.chaveLoja ?? '').trim();
     const location = [point.municipio, point.uf].filter(Boolean).join('/');
-    const code = chaveLoja ? `CHAVE_LOJA ${chaveLoja}` : 'CHAVE_LOJA não informada';
+    const code = chaveLoja;
     return {
       id: `search-store-${point.id}`,
       label: point.nome,
-      detail: location ? `${code} · ${location}` : code,
+      detail: [code, location].filter(Boolean).join(' · ') || 'Identificação não informada',
       kind: 'loja',
       point,
     };
@@ -2702,6 +2715,11 @@ interface MapComponentProps {
   treatmentPanelOpen?: boolean;
   /** Sidebar de gestão aberta à esquerda; desloca a busca do mapa no desktop. */
   leftManagementPanelExpanded?: boolean;
+  territoryState?: TerritoryMapState | null;
+  territoryFocus?: TerritoryFocus | null;
+  territoryPanelActive?: boolean;
+  onTerritorySharedSelect?: (shared: SharedTerritory | null) => void;
+  onTerritoryMapError?: (message: string | null) => void;
   onPlannerStoresChange?: (points: SqlMapPoint[]) => void;
   onPlannerStoresLoadingChange?: (loading: boolean) => void;
   distanceAnalysisMode?: boolean;
@@ -2922,6 +2940,11 @@ const MapComponent: React.FC<MapComponentProps> = ({
   plannerResultsPanelExpanded = false,
   treatmentPanelOpen = false,
   leftManagementPanelExpanded = false,
+  territoryState = null,
+  territoryFocus = null,
+  territoryPanelActive = false,
+  onTerritorySharedSelect,
+  onTerritoryMapError,
   onPlannerStoresChange,
   onPlannerStoresLoadingChange,
   distanceAnalysisMode = false,
@@ -3184,6 +3207,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const [selectedStoreHighlightPoint, setSelectedStoreHighlightPoint] = useState<SqlMapPoint | null>(
     null
   );
+  /** Coordenadas da agência selecionada — badge ampliado e halo pulsante exclusivos. */
+  const [selectedAgencyHighlightPoint, setSelectedAgencyHighlightPoint] =
+    useState<SqlMapPoint | null>(null);
   const storeSelectionHydrationGenerationRef = useRef(0);
   const selectStorePointRef = useRef<
     (point: SqlMapPoint, initialInfo?: StorePopupInfo | null) => void
@@ -3193,6 +3219,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     const chaveLoja = String(point.chaveLoja ?? info.chaveLoja ?? '').trim();
     const generation = ++storeSelectionHydrationGenerationRef.current;
 
+    setSelectedAgencyHighlightPoint(null);
     setSelectedStoreHighlightPoint(point);
 
     if (!chaveLoja || storePopupInfoIsComplete(info)) {
@@ -3220,6 +3247,11 @@ const MapComponent: React.FC<MapComponentProps> = ({
         }
       });
   };
+  useEffect(() => {
+    if (overlayMarkerSelection?.kind !== 'agencia') {
+      setSelectedAgencyHighlightPoint(null);
+    }
+  }, [overlayMarkerSelection]);
   useEffect(() => {
     if (productionHeatmapActive) return;
     storeSelectionHydrationGenerationRef.current += 1;
@@ -3321,6 +3353,22 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const mapTransitionTimerRef = useRef<number | null>(null);
   const mapTransitionStartRef = useRef<number>(Date.now());
   const [mapReadyVersion, setMapReadyVersion] = useState(0);
+  useEffect(() => {
+    const mapInstance = map.current;
+    if (!mapInstance || overlaySeatHierarchyRef.current?.chaveSupervisao != null) return;
+    return runWhenMapStyleReady(mapInstance, () => {
+      if (overlaySeatHierarchyRef.current?.chaveSupervisao != null) return;
+      const source = mapInstance.getSource('supervision-area') as
+        | mapboxgl.GeoJSONSource
+        | undefined;
+      source?.setData({ type: 'FeatureCollection', features: [] });
+    }, { sources: ['supervision-area'] });
+  }, [mapReadyVersion, overlaySeatFilterKey]);
+  useTerritoryMap({ mapRef: map, version: mapReadyVersion, state: territoryState,
+    focus: territoryFocus, expanded: leftManagementPanelExpanded,
+    onShared: onTerritorySharedSelect, onError: onTerritoryMapError });
+  const territoryPanelActiveRef = useRef(territoryPanelActive);
+  territoryPanelActiveRef.current = territoryPanelActive;
   const mapStyleSwapPreserveRef = useRef(false);
   const preservedCameraForStyleSwapRef = useRef<SavedMapCamera | null>(null);
   const [isMapTransitionLoading, setIsMapTransitionLoading] = useState(true);
@@ -4096,6 +4144,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     setOverlayMarkerSelection(null);
     setSearchFocusedPoint(null);
     setSelectedStoreHighlightPoint(null);
+    setSelectedAgencyHighlightPoint(null);
   }, []);
 
   const resetAgencyStoreFilterSyncRef = useRef(resetAgencyStoreFilterSync);
@@ -4135,6 +4184,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
       setStoreFilterCodAg(normalized);
       setStoreFilterAgencyName(agencyLabel);
       setPinnedAgencyPoint(pinned);
+      setSelectedStoreHighlightPoint(null);
+      if (pinned) setSelectedAgencyHighlightPoint(pinned);
       setOverlayLojas(true);
 
       try {
@@ -4560,6 +4611,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     setPlannerStorePoints([]);
     setOverlayMarkerSelection(null);
     setSelectedStoreHighlightPoint(null);
+    setSelectedAgencyHighlightPoint(null);
 
     const clearArtifacts = () => {
       visitRouteFitIdRef.current = null;
@@ -4600,6 +4652,12 @@ const MapComponent: React.FC<MapComponentProps> = ({
   }, [onPlannerStoresLoadingChange, plannerMode, plannerStoresLoading]);
 
   const clearSupervisorOverlayFilter = useCallback(async () => {
+    ++overlayAgencyFetchGenRef.current;
+    ++overlayStoreFetchGenRef.current;
+    loadedAgencyScopeRef.current = null;
+    loadedStoreScopeRef.current = null;
+    setLoadingAgencyPoints(false);
+    setLoadingStorePoints(false);
     const emptyFc: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
     const supervisionAreaSource = map.current?.getSource('supervision-area') as
       | mapboxgl.GeoJSONSource
@@ -4616,6 +4674,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     setOverlaySeatFilterKey(null);
     setOverlayMarkerSelection(null);
     setSelectedStoreHighlightPoint(null);
+    setSelectedAgencyHighlightPoint(null);
     overlayAgencyCacheRef.current.clear();
     overlayStoreCacheRef.current.clear();
     lastOverlayFcSignatureRef.current = {};
@@ -5202,6 +5261,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     setOverlayMarkerSelection(null);
     setSearchFocusedPoint(null);
     setSelectedStoreHighlightPoint(null);
+    setSelectedAgencyHighlightPoint(null);
   };
   const hasMapSelection = Boolean(
     selectedStateFeature || selectedMunicipalityFeature || selectedCityLabel
@@ -5290,10 +5350,12 @@ const MapComponent: React.FC<MapComponentProps> = ({
         setOverlayAgencias(true);
         setOverlayMarkerSelection(readAgencyPopupInfoFromProperties(feature.properties));
         setSelectedStoreHighlightPoint(null);
+        setSelectedAgencyHighlightPoint(point);
       } else {
         applyStoreFetchResult([point], 'merge');
         setOverlayLojas(true);
         setOverlayMarkerSelection(readStorePopupInfoFromProperties(feature.properties));
+        setSelectedAgencyHighlightPoint(null);
         setSelectedStoreHighlightPoint(point);
       }
 
@@ -5310,6 +5372,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
       window.setTimeout(() => reportTutorialAction('map-search-result-selected'), 0);
       return;
     }
+    if (!('feature' in option)) return;
 
     if (!meshSelectionEnabled()) {
       const m = map.current;
@@ -5441,24 +5504,6 @@ const MapComponent: React.FC<MapComponentProps> = ({
     });
     setOverlaySupervisores(true);
     setCommercialTeamMenuOpen(true);
-    setLoadingSeatPoints(true);
-    void fetchCommercialSeatPoints({ hierarchy: hierarchyFilter })
-      .then((points) => {
-        setSqlSeatPoints(points);
-      })
-      .catch((error) => {
-        console.error('Falha ao carregar sedes da estrutura:', error);
-        setOverlaySupervisores(false);
-        setCommercialTeamMenuOpen(false);
-        toast({
-          title: 'Falha ao carregar estrutura comercial',
-          description: 'Não foi possível buscar os pontos de sede da estrutura comercial.',
-          variant: 'destructive',
-        });
-      })
-      .finally(() => {
-        setLoadingSeatPoints(false);
-      });
   };
 
   const handleToggleCommercialLevel = (level: CommercialTeamLevel) => {
@@ -6025,6 +6070,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
         const dismissPointFocusCamera = () => {
           if (!pointFocusCameraActiveRef.current) return;
+          setSelectedAgencyHighlightPoint(null);
           const restore = preFocusCameraRef.current;
           preFocusCameraRef.current = null;
           pointFocusCameraActiveRef.current = false;
@@ -6109,6 +6155,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
                 tipoPosto: storeInfo.tipoPosto || undefined,
                 segmento: storeInfo.segmento || undefined,
                 dataUltimaTransacao: storeInfo.dataUltimaTransacao || undefined,
+                dataInauguracaoLoja: storeInfo.dataInauguracaoLoja || undefined,
                 cieloM0: storeInfo.cieloM0,
                 cieloFaturamentoM0: storeInfo.cieloFaturamentoM0,
                 propostaValor: storeInfo.propostaValor,
@@ -6124,6 +6171,19 @@ const MapComponent: React.FC<MapComponentProps> = ({
           storeSelectionHydrationGenerationRef.current += 1;
           setOverlayMarkerSelection(agencyInfo);
           setSelectedStoreHighlightPoint(null);
+          const coords = getPointCoordinates(feature);
+          setSelectedAgencyHighlightPoint(
+            coords
+              ? {
+                  id: String(feature.properties?.id ?? `map-agencia-${agencyInfo.codAg || coords.join('-')}`),
+                  nome: agencyInfo.nome || 'Agência',
+                  kind: 'agencia',
+                  lngLat: coords,
+                  codAg: agencyInfo.codAg || undefined,
+                  enderecoFormatado: agencyInfo.enderecoFormatado || undefined,
+                }
+              : null
+          );
         };
 
         const tryDistanceAnalysisPointSelection = (
@@ -6240,7 +6300,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
           try {
             const index = await loadSupervisionAreas();
-            if (!map.current) return;
+            if (map.current !== mapInst || overlaySeatHierarchyRef.current !== hierarchy) return;
             const liveSource = map.current.getSource('supervision-area') as
               | mapboxgl.GeoJSONSource
               | undefined;
@@ -6251,7 +6311,27 @@ const MapComponent: React.FC<MapComponentProps> = ({
                 ? { type: 'FeatureCollection', features: [areaFeature] }
                 : emptyFc
             );
+            if (areaFeature) {
+              const bounds = featureBounds(areaFeature);
+              if (bounds) {
+                pointFocusCameraActiveRef.current = false;
+                preFocusCameraRef.current = null;
+                try {
+                  mapInst.fitBounds(bounds, {
+                    padding: 72,
+                    maxZoom: 10.5,
+                    pitch: 0,
+                    bearing: 0,
+                    duration: 700,
+                    essential: true,
+                  });
+                } catch (error) {
+                  console.warn('Falha ao enquadrar área de atuação da supervisão:', error);
+                }
+              }
+            }
           } catch (error) {
+            if (map.current !== mapInst || overlaySeatHierarchyRef.current !== hierarchy) return;
             console.warn('Falha ao carregar área de atuação da supervisão:', error);
             try {
               areaSource.setData(emptyFc);
@@ -6264,10 +6344,13 @@ const MapComponent: React.FC<MapComponentProps> = ({
         const handleCommercialSeatClick = async (feature: GeoJSON.Feature, lngLat: mapboxgl.LngLatLike) => {
           if (!map.current) return;
           markOverlayPointerClick();
-          const coords = getPointCoordinates(feature) ?? getPointCoordinates(lngLat);
-          if (coords) beginPointFocusCamera(coords);
-          pinOverlayMarkerSelection(feature);
           const hierarchy = readHierarchyFilterFromSeatFeature(feature, hierarchyFilterRef.current);
+          // O supervisor usa os limites do território para o zoom, sem inclinar o mapa.
+          if (hierarchy?.chaveSupervisao == null) {
+            const coords = getPointCoordinates(feature) ?? getPointCoordinates(lngLat);
+            if (coords) beginPointFocusCamera(coords);
+          }
+          pinOverlayMarkerSelection(feature);
           if (!hierarchy) {
             toast({
               title: `${COMMERCIAL_TEAM_LEVEL_LABEL.supervisor} não identificado`,
@@ -6282,6 +6365,10 @@ const MapComponent: React.FC<MapComponentProps> = ({
           const nextKey = JSON.stringify(hierarchy);
           overlaySeatFilterKeyRef.current = nextKey;
           setOverlaySeatFilterKey(nextKey);
+          const agencyFetchGen = ++overlayAgencyFetchGenRef.current;
+          const storeFetchGen = ++overlayStoreFetchGenRef.current;
+          loadedAgencyScopeRef.current = null;
+          loadedStoreScopeRef.current = null;
           setOverlayAgencias(false);
           setOverlayLojas(false);
           clearPreparedOverlaySource('region-overlay-agencias');
@@ -6296,33 +6383,46 @@ const MapComponent: React.FC<MapComponentProps> = ({
           // Dispara o desenho da área em paralelo aos fetches de agências/lojas — falha do GeoJSON
           // (rede/parse) não pode travar o filtro principal.
           const areaPromise = applySupervisionAreaForHierarchy(hierarchy);
-          try {
-            const [agencias, lojas] = await Promise.all([
-              fetchAgencyPoints({ hierarchy }),
-              fetchStorePoints({ hierarchy, popupReady: true }),
-            ]);
-            applyAgencyFetchResult(agencias, 'replace');
-            applyStoreFetchResult(lojas, 'replace');
-            const scopeSignature = hierarchyFilterSignature(hierarchy);
-            loadedAgencyScopeRef.current = scopeSignature;
-            loadedStoreScopeRef.current = `${scopeSignature}:popup`;
-            setOverlayAgencias(true);
-            setOverlayLojas(true);
-            window.setTimeout(() => {
-              commitPointFocusBaseline();
-            }, MAPBOX_CONFIG.interactive3d.focusDurationMs + 80);
-          } catch (error) {
-            console.error('Falha ao filtrar estrutura comercial:', error);
-            toast({
-              title: `Falha ao filtrar ${COMMERCIAL_TEAM_LEVEL_LABEL.supervisor}`,
-              description: 'Não foi possível carregar agências e lojas vinculadas ao ponto selecionado.',
-              variant: 'destructive',
+          const scopeSignature = hierarchyFilterSignature(hierarchy);
+          const agenciesPromise = fetchAgencyPoints({ hierarchy })
+            .catch(() => fetchAgencyPoints({ hierarchy }))
+            .then((points) => {
+              if (overlaySeatHierarchyRef.current !== hierarchy || agencyFetchGen !== overlayAgencyFetchGenRef.current) return;
+              applyAgencyFetchResult(points, 'replace');
+              loadedAgencyScopeRef.current = scopeSignature;
+              setOverlayAgencias(true);
+            })
+            .catch((error) => {
+              if (overlaySeatHierarchyRef.current !== hierarchy || agencyFetchGen !== overlayAgencyFetchGenRef.current) return;
+              console.error('Falha ao carregar agências da supervisão:', error);
+              toast({ title: 'Falha ao carregar agências da supervisão', variant: 'destructive' });
+            })
+            .finally(() => {
+              if (agencyFetchGen === overlayAgencyFetchGenRef.current) setLoadingAgencyPoints(false);
             });
-          } finally {
-            setLoadingAgencyPoints(false);
-            setLoadingStorePoints(false);
-            await areaPromise;
+          const storesPromise = fetchStorePoints({ hierarchy, popupReady: true })
+            .catch(() => fetchStorePoints({ hierarchy, popupReady: true }))
+            .then((points) => {
+              if (overlaySeatHierarchyRef.current !== hierarchy || storeFetchGen !== overlayStoreFetchGenRef.current) return;
+              applyStoreFetchResult(points, 'replace');
+              loadedStoreScopeRef.current = `${scopeSignature}:popup`;
+              setOverlayLojas(true);
+            })
+            .catch((error) => {
+              if (overlaySeatHierarchyRef.current !== hierarchy || storeFetchGen !== overlayStoreFetchGenRef.current) return;
+              console.error('Falha ao carregar lojas da supervisão:', error);
+              toast({ title: 'Falha ao carregar lojas da supervisão', variant: 'destructive' });
+            })
+            .finally(() => {
+              if (storeFetchGen === overlayStoreFetchGenRef.current) setLoadingStorePoints(false);
+            });
+          await Promise.all([agenciesPromise, storesPromise]);
+          if (overlaySeatHierarchyRef.current === hierarchy && hierarchy.chaveSupervisao == null) {
+            window.setTimeout(() => {
+              if (overlaySeatHierarchyRef.current === hierarchy) commitPointFocusBaseline();
+            }, MAPBOX_CONFIG.interactive3d.focusDurationMs + 80);
           }
+          await areaPromise;
         };
 
         const tryOverlayMarkerClickFirst = (
@@ -6725,6 +6825,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           selectStateFeatureRef.current = applyStateSelection;
 
           const onStateClick = (e: mapboxgl.MapLayerMouseEvent) => {
+            if (territoryPanelActiveRef.current) return;
             if (!isMeshSelectionClick(e)) return;
             if (tryOverlayMarkerClickFirst(e.point, e.lngLat, e.originalEvent.shiftKey)) return;
             if (pointFocusCameraActiveRef.current) {
@@ -6855,6 +6956,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           selectMunicipalityFeatureRef.current = selectMunicipalityFeature;
 
           const onMapClick = async (e: mapboxgl.MapMouseEvent) => {
+            if (territoryPanelActiveRef.current) return;
             if (
               e.originalEvent.shiftKey &&
               distanceAnalysisModeRef.current &&
@@ -6981,6 +7083,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           };
 
           const onMunicipalityPolygonClick = (e: mapboxgl.MapLayerMouseEvent) => {
+            if (territoryPanelActiveRef.current) return;
             if (!isMeshSelectionClick(e)) return;
             if (tryOverlayMarkerClickFirst(e.point, e.lngLat, e.originalEvent.shiftKey)) return;
             if (pointFocusCameraActiveRef.current) {
@@ -7345,6 +7448,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
         m.addSource('planner-selected-lojas', { type: 'geojson', data: emptyRegionFc });
         m.addSource('planner-hovered-loja', { type: 'geojson', data: emptyRegionFc });
         m.addSource('selected-overlay-loja', { type: 'geojson', data: emptyRegionFc });
+        m.addSource('selected-overlay-agencia', { type: 'geojson', data: emptyRegionFc });
         m.addSource('planner-territory-area', { type: 'geojson', data: emptyRegionFc });
         m.addSource('supervision-area', { type: 'geojson', data: emptyRegionFc });
         m.addSource('supervisions-compare', { type: 'geojson', data: emptyRegionFc });
@@ -7618,6 +7722,53 @@ const MapComponent: React.FC<MapComponentProps> = ({
             'circle-stroke-color': SELECTED_OVERLAY_LOJA_STROKE,
           }),
         });
+        m.addLayer({
+          id: 'selected-overlay-agencia-halo',
+          type: 'circle',
+          source: 'selected-overlay-agencia',
+          layout: {
+            visibility: 'none',
+            'circle-sort-key': MARKER_CIRCLE_SORT_KEY,
+          },
+          paint: circlePaintForStandard(activeBaseStyle, {
+            'circle-radius': 18,
+            'circle-color': SELECTED_OVERLAY_AGENCIA_COLOR,
+            'circle-opacity': 0.32,
+            'circle-blur': 0.42,
+            'circle-stroke-width': 0,
+          }),
+        });
+        m.addLayer({
+          id: 'selected-overlay-agencia-cir',
+          type: 'circle',
+          source: 'selected-overlay-agencia',
+          layout: {
+            visibility: 'none',
+            'circle-sort-key': MARKER_CIRCLE_SORT_KEY,
+          },
+          paint: circlePaintForStandard(activeBaseStyle, {
+            'circle-radius': MARKER_CIRCLE_RADIUS_HIGHLIGHT,
+            'circle-color': SELECTED_OVERLAY_AGENCIA_COLOR,
+            'circle-opacity': 1,
+            'circle-stroke-width': 3.5,
+            'circle-stroke-color': SELECTED_OVERLAY_AGENCIA_STROKE,
+          }),
+        });
+        if (agencyMarkerBadgeReady) {
+          m.addLayer({
+            id: 'selected-overlay-agencia-badge',
+            type: 'symbol',
+            source: 'selected-overlay-agencia',
+            layout: {
+              visibility: 'none',
+              'icon-image': AGENCY_MARKER_BADGE_IMAGE_ID,
+              'icon-size': AGENCY_MARKER_BADGE_ICON_SIZE_HIGHLIGHT,
+              'icon-anchor': 'center',
+              'icon-allow-overlap': true,
+              'icon-ignore-placement': true,
+            },
+          });
+        }
         addPlannerPriorityBadgeLayers(m);
 
         const onRegionOverlayMarkerClick = (e: mapboxgl.MapLayerMouseEvent) => {
@@ -7662,6 +7813,15 @@ const MapComponent: React.FC<MapComponentProps> = ({
         m.on('click', 'region-overlay-agencias-cir', onRegionAgencyOverlayClick);
         m.on('mouseenter', 'region-overlay-agencias-cir', setStructPointer);
         m.on('mouseleave', 'region-overlay-agencias-cir', clearStructPointer);
+        for (const layerId of [
+          'selected-overlay-agencia-cir',
+          'selected-overlay-agencia-badge',
+        ] as const) {
+          if (!m.getLayer(layerId)) continue;
+          m.on('click', layerId, onRegionAgencyOverlayClick);
+          m.on('mouseenter', layerId, setStructPointer);
+          m.on('mouseleave', layerId, clearStructPointer);
+        }
 
         for (const layerId of [
           'region-overlay-supervisores-cir',
@@ -7726,6 +7886,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
           'planner-selected-lojas-cir',
           'planner-hovered-loja-cir',
           'selected-overlay-loja-cir',
+          'selected-overlay-agencia-cir',
+          'selected-overlay-agencia-badge',
           'region-overlay-supervisores-cir',
           'structure-people-circles',
         ] as const;
@@ -7787,15 +7949,23 @@ const MapComponent: React.FC<MapComponentProps> = ({
       const srcPeople = mapInst.getSource('structure-people') as mapboxgl.GeoJSONSource | undefined;
       const srcAgencies = mapInst.getSource('structure-agencies') as mapboxgl.GeoJSONSource | undefined;
       if (srcPeople) {
+        const selectedSupervisor = parseOverlaySeatHierarchyKey(overlaySeatFilterKey)?.chaveSupervisao;
+        const visiblePeople = selectedSupervisor == null
+          ? mapMarkers
+          : mapMarkers.filter((marker) =>
+              marker.kind !== 'pessoa' ||
+              marker.cargo !== 'supervisor' ||
+              Number(resolveSqlHierarchyFromUiMarkerId(marker.id)?.chaveSupervisao) === Number(selectedSupervisor)
+            );
         srcPeople.setData(
-          markersToFeatureCollectionByKind(mapMarkers, 'pessoa', hierarchyFilter ?? null)
+          markersToFeatureCollectionByKind(visiblePeople, 'pessoa', hierarchyFilter ?? null)
         );
       }
       if (srcAgencies) {
         srcAgencies.setData(markersToFeatureCollectionByKind(mapMarkers, 'agencia'));
       }
 
-      if (mapMarkers.length === 0) return;
+      if (mapMarkers.length === 0 || overlaySeatFilterKey) return;
 
       const overviewZoom = MAPBOX_CONFIG.initialBrazilView.zoom;
       if (mapInst.getZoom() > overviewZoom + 0.35) {
@@ -7824,8 +7994,10 @@ const MapComponent: React.FC<MapComponentProps> = ({
       }
     };
 
-    return runWhenMapStyleReady(m, syncStructureSources);
-  }, [mapMarkers, hierarchyFilter, mapReadyVersion]);
+    return runWhenMapStyleReady(m, syncStructureSources, {
+      sources: ['structure-people', 'structure-agencies'],
+    });
+  }, [mapMarkers, hierarchyFilter, mapReadyVersion, overlaySeatFilterKey]);
 
   useEffect(() => {
     if (!mapContainer.current) return;
@@ -7895,7 +8067,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
         try {
           const index = await loadSupervisionAreas();
           const mapInst = map.current;
-          if (!mapInst?.isStyleLoaded()) return;
+          if (mapInst !== m || !mapInst?.isStyleLoaded() || overlaySeatHierarchyRef.current !== hierarchy) return;
           const src = mapInst.getSource('supervision-area') as mapboxgl.GeoJSONSource | undefined;
           if (!src) return;
           const areaFeature = index.getByChave(hierarchy.chaveSupervisao!);
@@ -8024,17 +8196,21 @@ const MapComponent: React.FC<MapComponentProps> = ({
       overlaySupervisores ||
       (compareSupervisionAreas && isCompareScopeHierarchy(compareScopeHierarchy));
     if (!shouldFetchSeats) return;
+    let cancelled = false;
     setLoadingSeatPoints(true);
     void fetchCommercialSeatPoints({ hierarchy: seatHierarchy ?? hierarchyFilter })
       .then((points) => {
-        setSqlSeatPoints(points);
+        if (!cancelled) setSqlSeatPoints(points);
       })
       .catch((error) => {
-        console.error('Falha ao atualizar sedes da estrutura:', error);
+        if (!cancelled) console.error('Falha ao atualizar sedes da estrutura:', error);
       })
       .finally(() => {
-        setLoadingSeatPoints(false);
+        if (!cancelled) setLoadingSeatPoints(false);
       });
+    return () => {
+      cancelled = true;
+    };
   }, [
     overlaySupervisores,
     compareSupervisionAreas,
@@ -8110,7 +8286,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   ]);
 
   useEffect(() => {
-    if (plannerMode || overlayLojas) return;
+    if (plannerMode || overlayLojas || overlaySeatFilterKey) return;
     const activeHierarchy = overlaySeatHierarchyRef.current ?? hierarchyFilterRef.current ?? null;
     const scopeSignature = `${hierarchyFilterSignature(activeHierarchy)}:popup`;
     if (loadedStoreScopeRef.current === scopeSignature) return;
@@ -8118,6 +8294,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     // Pré-aquece o payload do popup quando o navegador estiver livre.
     // Se o usuário clicar antes, o cliente reaproveita a mesma requisição/cache.
     const timer = window.setTimeout(() => {
+      if (overlaySeatHierarchyRef.current) return;
       void loadStoreOverlayPoints({
         codAg: null,
         hierarchy: activeHierarchy,
@@ -8133,6 +8310,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     hierarchyFilter,
     loadStoreOverlayPoints,
     overlayLojas,
+    overlaySeatFilterKey,
     plannerMode,
     territoryFocusTick,
   ]);
@@ -8225,6 +8403,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
         productionStoresOverlayActive || overlayLojas,
         productionStoresOverlayActive ? productionFocusStorePoints : filteredRegionLojas
       );
+    }, {
+      sources: ['region-overlay-agencias', 'region-overlay-supervisores', 'region-overlay-lojas'],
+      layers: ['region-overlay-agencias-cir', 'region-overlay-agencias-badge', 'region-overlay-supervisores-cir', 'region-overlay-lojas-cir'],
     });
   }, [
     mapReadyVersion,
@@ -8372,6 +8553,67 @@ const MapComponent: React.FC<MapComponentProps> = ({
   useEffect(() => {
     const m = map.current;
     if (!m) return;
+
+    const highlightAgencies = selectedAgencyHighlightPoint ? [selectedAgencyHighlightPoint] : [];
+    const visible = highlightAgencies.length > 0;
+    const selectedAgencyLayerIds = [
+      'selected-overlay-agencia-halo',
+      'selected-overlay-agencia-cir',
+      'selected-overlay-agencia-badge',
+    ] as const;
+    const cancelReadySync = runWhenMapStyleReady(m, () => {
+      syncOverlayGeoJsonSource(
+        'selected-overlay-agencia',
+        'selected-overlay-agencia-cir',
+        visible,
+        highlightAgencies
+      );
+      for (const layerId of selectedAgencyLayerIds) {
+        if (!m.getLayer(layerId)) continue;
+        try {
+          m.setLayoutProperty(layerId, 'visibility', visible ? 'visible' : 'none');
+        } catch {
+          /* estilo recarregando */
+        }
+      }
+      if (visible) ensureMarkerLayerStackOrder(m);
+    });
+
+    if (!visible) return cancelReadySync;
+
+    let rafId = 0;
+    const startedAt = performance.now();
+    const pulse = (now: number) => {
+      const mapInst = map.current;
+      if (!mapInst?.getLayer('selected-overlay-agencia-halo')) {
+        rafId = window.requestAnimationFrame(pulse);
+        return;
+      }
+      const cycle = ((now - startedAt) % 1200) / 1200;
+      const wave = 0.5 + 0.5 * Math.sin(cycle * Math.PI * 2);
+      try {
+        mapInst.setPaintProperty('selected-overlay-agencia-halo', 'circle-radius', 15 + wave * 13);
+        mapInst.setPaintProperty(
+          'selected-overlay-agencia-halo',
+          'circle-opacity',
+          0.42 - wave * 0.24
+        );
+      } catch {
+        /* estilo recarregando */
+      }
+      rafId = window.requestAnimationFrame(pulse);
+    };
+    rafId = window.requestAnimationFrame(pulse);
+
+    return () => {
+      cancelReadySync();
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [mapReadyVersion, selectedAgencyHighlightPoint, syncOverlayGeoJsonSource]);
+
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
     const syncPriorityBadges = () => {
       if (plannerMode) {
         const visible = plannerPriorityBadgeFeatureCollection.features.length > 0;
@@ -8410,38 +8652,20 @@ const MapComponent: React.FC<MapComponentProps> = ({
       if (!mapInst?.getLayer('region-overlay-agencias-cir')) return;
 
       try {
-        if (overlayAgencias && storeFilterCodAg) {
-          mapInst.setPaintProperty('region-overlay-agencias-cir', 'circle-opacity', 0.98);
-          mapInst.setPaintProperty(
-            'region-overlay-agencias-cir',
-            'circle-radius',
-            MARKER_CIRCLE_RADIUS_HIGHLIGHT
+        mapInst.setPaintProperty('region-overlay-agencias-cir', 'circle-opacity', 0.95);
+        mapInst.setPaintProperty(
+          'region-overlay-agencias-cir',
+          'circle-radius',
+          MARKER_CIRCLE_RADIUS
+        );
+        mapInst.setPaintProperty('region-overlay-agencias-cir', 'circle-stroke-width', 2);
+        mapInst.setPaintProperty('region-overlay-agencias-cir', 'circle-stroke-opacity', 1);
+        if (mapInst.getLayer('region-overlay-agencias-badge')) {
+          mapInst.setLayoutProperty(
+            'region-overlay-agencias-badge',
+            'icon-size',
+            AGENCY_MARKER_BADGE_ICON_SIZE
           );
-          mapInst.setPaintProperty('region-overlay-agencias-cir', 'circle-stroke-width', 3);
-          mapInst.setPaintProperty('region-overlay-agencias-cir', 'circle-stroke-opacity', 1);
-          if (mapInst.getLayer('region-overlay-agencias-badge')) {
-            mapInst.setLayoutProperty(
-              'region-overlay-agencias-badge',
-              'icon-size',
-              AGENCY_MARKER_BADGE_ICON_SIZE_HIGHLIGHT
-            );
-          }
-        } else {
-          mapInst.setPaintProperty('region-overlay-agencias-cir', 'circle-opacity', 0.95);
-          mapInst.setPaintProperty(
-            'region-overlay-agencias-cir',
-            'circle-radius',
-            MARKER_CIRCLE_RADIUS
-          );
-          mapInst.setPaintProperty('region-overlay-agencias-cir', 'circle-stroke-width', 2);
-          mapInst.setPaintProperty('region-overlay-agencias-cir', 'circle-stroke-opacity', 1);
-          if (mapInst.getLayer('region-overlay-agencias-badge')) {
-            mapInst.setLayoutProperty(
-              'region-overlay-agencias-badge',
-              'icon-size',
-              AGENCY_MARKER_BADGE_ICON_SIZE
-            );
-          }
         }
 
         if (mapInst.getLayer('region-overlay-lojas-cir')) {
@@ -9068,6 +9292,12 @@ const MapComponent: React.FC<MapComponentProps> = ({
       }
       if (m && regionOverlayAgencyClickHandlerRef.current) {
         m.off('click', 'region-overlay-agencias-cir', regionOverlayAgencyClickHandlerRef.current);
+        for (const id of [
+          'selected-overlay-agencia-cir',
+          'selected-overlay-agencia-badge',
+        ] as const) {
+          if (m.getLayer(id)) m.off('click', id, regionOverlayAgencyClickHandlerRef.current);
+        }
       }
       if (m && regionOverlayClickHandlerRef.current) {
         const h = regionOverlayClickHandlerRef.current;
@@ -9188,28 +9418,62 @@ const MapComponent: React.FC<MapComponentProps> = ({
                     : 'Nenhum resultado. Tente outro nome ou código.'}
                 </p>
               ) : (
-                visibleSearchOptions.map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    role="option"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => handleSearchSelect(option)}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-slate-100 active:bg-slate-200/80"
-                  >
-                    <span className="min-w-0 flex-1 text-sm font-medium text-slate-800">
-                      <span className="block truncate">{option.label}</span>
-                      {'detail' in option && (
-                        <span className="mt-0.5 block truncate text-[11px] font-normal text-slate-500">
-                          {option.detail}
+                visibleSearchOptions.map((option) => {
+                  const isAgency = option.kind === 'agencia';
+                  const isStore = option.kind === 'loja';
+                  const typeLabel = isAgency
+                    ? 'Agência'
+                    : isStore
+                      ? 'Loja'
+                      : option.kind === 'municipio'
+                        ? 'Município'
+                        : 'Estado';
+
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="option"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleSearchSelect(option)}
+                      className="group flex w-full items-center gap-3 rounded-lg px-2.5 py-2.5 text-left transition-colors hover:bg-slate-100 active:bg-slate-200/80"
+                    >
+                      {(isAgency || isStore) && (
+                        <span
+                          className={cn(
+                            'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors',
+                            isAgency
+                              ? 'border-red-200 bg-red-50 text-red-600 group-hover:bg-red-100'
+                              : 'border-amber-200 bg-amber-50 text-amber-600 group-hover:bg-amber-100'
+                          )}
+                          aria-hidden="true"
+                        >
+                          {isAgency ? <Building2 className="h-4 w-4" /> : <Store className="h-4 w-4" />}
                         </span>
                       )}
-                    </span>
-                    <span className="shrink-0 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600">
-                      {option.kind}
-                    </span>
-                  </button>
-                ))
+                      <span className="min-w-0 flex-1 text-sm font-medium text-slate-800">
+                        <span className="block truncate">{option.label}</span>
+                        {'detail' in option && (
+                          <span className="mt-0.5 block truncate text-[11px] font-normal text-slate-500">
+                            {option.detail}
+                          </span>
+                        )}
+                      </span>
+                      <span
+                        className={cn(
+                          'shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide',
+                          isAgency
+                            ? 'border-red-200 bg-red-50 text-red-700'
+                            : isStore
+                              ? 'border-amber-200 bg-amber-50 text-amber-700'
+                              : 'border-slate-200 bg-slate-50 text-slate-600'
+                        )}
+                      >
+                        {typeLabel}
+                      </span>
+                    </button>
+                  );
+                })
               )}
             </div>
           )}
@@ -9343,16 +9607,18 @@ const MapComponent: React.FC<MapComponentProps> = ({
             <button
               type="button"
               title={
-                canCompareSupervisionAreas
+                onCompareSupervisionAreasChange ? 'Abrir Território de Atuação' : canCompareSupervisionAreas
                   ? compareSupervisionAreas
                     ? `Ocultar áreas dos ${COMMERCIAL_TEAM_LEVEL_LABEL_PLURAL.supervisor} — ${compareScopeLabel}`
                     : `Comparar áreas dos ${COMMERCIAL_TEAM_LEVEL_LABEL_PLURAL.supervisor} — ${compareScopeLabel}`
                   : `Selecione um ${COMMERCIAL_TEAM_LEVEL_LABEL.gerente_area} ou ${COMMERCIAL_TEAM_LEVEL_LABEL.coordenador} no mapa para comparar áreas`
               }
               aria-label={`Comparar áreas dos ${COMMERCIAL_TEAM_LEVEL_LABEL_PLURAL.supervisor}`}
-              aria-pressed={compareSupervisionAreas}
-              disabled={!canCompareSupervisionAreas}
-              onClick={() => setCompareSupervisionAreas((v) => !v)}
+              aria-pressed={territoryPanelActive || compareSupervisionAreas}
+              disabled={!onCompareSupervisionAreasChange && !canCompareSupervisionAreas}
+              onClick={() => onCompareSupervisionAreasChange
+                ? onCompareSupervisionAreasChange(!territoryPanelActive)
+                : setCompareSupervisionAreas((v) => !v)}
               className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border shadow-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
                 compareSupervisionAreas
                   ? 'border-slate-600 bg-slate-700 text-white shadow-slate-900/15'

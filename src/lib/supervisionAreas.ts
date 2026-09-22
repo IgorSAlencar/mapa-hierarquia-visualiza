@@ -7,6 +7,9 @@
 import { apiFetch } from '@/lib/apiClient';
 
 const SUPERVISION_AREAS_URL = '/api/map/areas-supervisao';
+const TTL = 5 * 60_000;
+let expiresAt = 0;
+let cachedMonth = '';
 
 export interface SupervisionAreasIndex {
   /**
@@ -73,15 +76,18 @@ function buildIndex(fc: GeoJSON.FeatureCollection): SupervisionAreasIndex {
 }
 
 /**
- * Carrega o GeoJSON (uma única vez, cache em memória) e devolve um índice
+ * Carrega o GeoJSON com cache de cinco minutos, renovado na mudança de mês, e devolve um índice
  * pronto para lookup por `chave_supervisao`. Em caso de falha de rede ou parse,
  * o cache é invalidado para permitir uma nova tentativa em um clique futuro.
  */
 export function loadSupervisionAreas(): Promise<SupervisionAreasIndex> {
-  if (cachedIndexPromise) return cachedIndexPromise;
+  const month = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).format(new Date());
+  if (cachedIndexPromise && expiresAt > Date.now() && cachedMonth === month) return cachedIndexPromise;
+  expiresAt = Date.now() + TTL;
+  cachedMonth = month;
 
   cachedIndexPromise = (async () => {
-    const response = await apiFetch(SUPERVISION_AREAS_URL, { cache: 'force-cache' });
+    const response = await apiFetch(`${import.meta.env.VITE_API_BASE_URL ?? ''}${SUPERVISION_AREAS_URL}`, { cache: 'no-store' });
     if (!response.ok) {
       throw new Error(
         `Falha ao carregar ${SUPERVISION_AREAS_URL}: HTTP ${response.status}`
@@ -102,4 +108,6 @@ export function loadSupervisionAreas(): Promise<SupervisionAreasIndex> {
 
 export function clearSupervisionAreasCache() {
   cachedIndexPromise = null;
+  expiresAt = 0;
+  cachedMonth = '';
 }

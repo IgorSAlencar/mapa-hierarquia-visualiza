@@ -8,6 +8,7 @@ import commercialStructureRoutes from './routes/commercialStructureRoutes.js';
 import visitRoutesRoutes from './routes/visitRoutesRoutes.js';
 import visitsRoutes from './routes/visitsRoutes.js';
 import notificationsRoutes from './routes/notificationsRoutes.js';
+import historicalRecordsRoutes from './routes/historicalRecordsRoutes.js';
 import { requireAuth } from './auth/authMiddleware.js';
 import { poolConnect } from './db/sqlServer.js';
 import { correlationId } from './middleware/correlationId.js';
@@ -55,6 +56,7 @@ app.use('/api/estrutura', commercialStructureRoutes);
 app.use('/api/roteiros', visitRoutesRoutes);
 app.use('/api/visitas', visitsRoutes);
 app.use('/api/notificacoes', notificationsRoutes);
+app.use('/api/registros-historicos', historicalRecordsRoutes);
 
 poolConnect
   .then(() => {

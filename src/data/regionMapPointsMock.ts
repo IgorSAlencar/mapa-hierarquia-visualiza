@@ -51,6 +51,7 @@ export interface RegionMapPoint {
   tipoPosto?: string | null;
   segmento?: string | null;
   dataUltimaTransacao?: string | null;
+  dataInauguracaoLoja?: string | null;
   cieloM0?: boolean | null;
   cieloFaturamentoM0?: number | null;
   propostaValor?: boolean | null;
@@ -163,6 +164,7 @@ export function regionPointsToFeatureCollection(
         tipo_posto: p.tipoPosto ?? '',
         desc_segto: p.segmento ?? '',
         dt_ult_trx: p.dataUltimaTransacao ?? '',
+        dt_inaug_loja: p.dataInauguracaoLoja ?? '',
         cielo_m0: p.cieloM0 == null ? '' : p.cieloM0 ? '1' : '0',
         vlr_fat_cielo_m0: p.cieloFaturamentoM0 ?? '',
         proposta_valor: p.propostaValor == null ? '' : p.propostaValor ? '1' : '0',

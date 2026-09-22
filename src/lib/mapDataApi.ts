@@ -38,6 +38,8 @@ export interface SqlMapPoint {
   tipoPosto?: string | null;
   segmento?: string | null;
   dataUltimaTransacao?: string | null;
+  /** Data de inauguração da loja (DL_BRADESCO_EXPRESSO.DT_INAUG_LOJA). */
+  dataInauguracaoLoja?: string | null;
   cieloM0?: boolean | null;
   cieloFaturamentoM0?: number | null;
   cieloHistorico?: boolean | null;

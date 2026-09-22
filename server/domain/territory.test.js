@@ -1,0 +1,84 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildTerritoryData, canCompareTerritories, normalizeMunicipalityCode, previousTerritoryPeriod, territoryColor } from './territory.js';
+
+const square = (x) => ({ type: 'Feature', properties: { codarea: '' }, geometry: {
+  type: 'Polygon', coordinates: [[[x, 0], [x + 1, 0], [x + 1, 1], [x, 1], [x, 0]]],
+} });
+const mesh = new Map([['4101002', square(0)], ['4101200', square(1)], ['4101507', square(4)]]);
+const row = (manager, agency) => ({ chaveSupervisao: manager, nomeSupervisao: `GC ${manager}`, codAg: agency,
+  chaveGerenciaArea: 1, nomeGerenciaArea: 'Gestão', chaveCoordenacao: 10, nomeCoordenacao: 'GC III' });
+const store = (manager, key, code) => ({ chaveSupervisao: manager, chaveLoja: key, cdMunic: code });
+
+test('previous month follows São Paulo calendar, including year rollover and UTC boundary', () => {
+  assert.equal(previousTerritoryPeriod(new Date('2026-09-05T12:00:00Z')), 202608);
+  assert.equal(previousTerritoryPeriod(new Date('2026-01-15T12:00:00Z')), 202512);
+  assert.equal(previousTerritoryPeriod(new Date('2026-09-01T02:59:59Z')), 202607);
+  assert.equal(previousTerritoryPeriod(new Date('2026-09-01T03:00:00Z')), 202608);
+});
+
+test('municipality codes accept numeric SQL formats without rounding or inventing codes', () => {
+  for (const value of ['4101002', 4101002, '4101002.0', '4.101002e6', ' 4101002 ']) assert.equal(normalizeMunicipalityCode(value), '4101002');
+  for (const value of [null, '', 0, 'NaN', 'foo', '4101002.8', '9912345', '0x3e938a', '41010020']) assert.equal(normalizeMunicipalityCode(value), null);
+});
+
+test('distinct summaries, agencies without active stores, zero-store managers and shared municipalities', () => {
+  const data = buildTerritoryData({ period: 202608, available: true, mesh,
+    structure: [row(100, 1), row(100, 1), row(100, 2), row(200, 3), row(300, 4)],
+    stores: [store(100, 1, '4101002'), store(100, 1, '4101002'), store(100, 2, '4101200'), store(200, 3, '4101002')],
+  });
+  assert.deepEqual(data.summary, { managerCount: 3, municipalityCount: 2, storeCount: 3, agencyCount: 4, unmappedStoreCount: 0 });
+  assert.equal(data.items[0].agencyCount, 2);
+  assert.equal(data.items[0].storeCount, 2);
+  assert.equal(data.items[2].storeCount, 0);
+  assert.equal(data.areas.features.length, 2);
+  assert.equal(data.areas.features[0].geometry.coordinates.length, 1, 'adjacent municipalities dissolve');
+  assert.deepEqual(data.sharedMunicipalities.features[0].properties.managerKeys, [100, 200]);
+});
+
+test('disconnected polygons and holes survive the union', () => {
+  const holed = { ...square(10), geometry: { type: 'Polygon', coordinates: [
+    [[10, 0], [13, 0], [13, 3], [10, 3], [10, 0]],
+    [[11, 1], [11, 2], [12, 2], [12, 1], [11, 1]],
+  ] } };
+  const data = buildTerritoryData({ period: 202608, available: true,
+    mesh: new Map([...mesh, ['4101804', holed]]), structure: [row(100, 1)],
+    stores: [store(100, 1, '4101002'), store(100, 2, '4101507'), store(100, 3, '4101804')],
+  });
+  assert.equal(data.areas.features[0].geometry.coordinates.length, 3);
+  assert.ok(data.areas.features[0].geometry.coordinates.some((polygon) => polygon.length === 2));
+});
+
+test('invalid and missing geometry keep stores in totals with explicit diagnostics', () => {
+  const data = buildTerritoryData({ period: 202608, available: true, mesh, structure: [row(100, 1)],
+    stores: [store(100, 1, null), store(100, 2, '4101804'), store(100, 3, '4101002')],
+  });
+  assert.equal(data.summary.storeCount, 3);
+  assert.equal(data.summary.municipalityCount, 2);
+  assert.equal(data.summary.unmappedStoreCount, 2);
+  assert.deepEqual(data.missingGeometryCodes, ['4101804']);
+  assert.equal(data.items[0].unmappedStoreCount, 2);
+});
+
+test('missing period never borrows other data or builds old contours', () => {
+  const data = buildTerritoryData({ period: 202608, available: false, mesh, structure: [row(100, 1)], stores: [store(100, 1, '4101002')] });
+  assert.equal(data.available, false);
+  assert.equal(data.summary.storeCount, 0);
+  assert.equal(data.summary.agencyCount, 1);
+  assert.deepEqual(data.areas.features, []);
+});
+
+test('only admin and superior roles can compare; stable colors do not depend on selection', () => {
+  assert.equal(canCompareTerritories(null), false);
+  assert.equal(canCompareTerritories({ role: 'supervisor', isAdmin: false }), false);
+  for (const role of ['gerente_area', 'coordenador']) assert.equal(canCompareTerritories({ role }), true);
+  assert.equal(canCompareTerritories({ isAdmin: true }), true);
+  assert.notEqual(territoryColor(100), territoryColor(101));
+});
+
+test('malformed geometries fail visibly instead of using a historical territory', () => {
+  assert.throws(() => buildTerritoryData({ period: 202608, available: true,
+    mesh: new Map([['4101002', { geometry: { type: 'Point', coordinates: [0, 0] } }]]),
+    structure: [row(100, 1)], stores: [store(100, 1, '4101002')],
+  }), /Geometria municipal inválida/);
+});

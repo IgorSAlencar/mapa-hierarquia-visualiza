@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import MapComponent from '@/components/MapComponent';
 import NavigatorPanel, { type NavigatorSection } from '@/components/navigator/NavigatorPanel';
 import CompararAreasPanel from '@/components/navigator/CompararAreasPanel';
-import { HIERARCHY_ALL } from '@/components/navigator/HierarchyScopeSelect';
+import { canViewTerritories, type TerritoryMapState, type TerritoryFocus, type SharedTerritory } from '@/lib/territoryApi';
 import VisitasRoteirosPanel from '@/components/navigator/VisitasRoteirosPanel';
 import MultiRouteMapLegend from '@/components/navigator/MultiRouteMapLegend';
 import VisitStopDetailCard from '@/components/navigator/VisitStopDetailCard';
@@ -183,10 +182,20 @@ const Index = () => {
   const [plannerRouteReviewOpen, setPlannerRouteReviewOpen] = useState(false);
   const [distanceAnalysisRoute, setDistanceAnalysisRoute] = useState<VisitRoute | null>(null);
   const [distanceMapSelection, setDistanceMapSelection] = useState<DistanceAnalysisMapSelection | null>(null);
-  const [compareSupervisionAreas, setCompareSupervisionAreas] = useState(false);
-  const [compareApplyTick, setCompareApplyTick] = useState(0);
-  /** "Todos" em GG e GC III: compara as áreas de toda a estrutura. */
-  const [compareAllTerritory, setCompareAllTerritory] = useState(false);
+  const [territoryState, setTerritoryState] = useState<TerritoryMapState | null>(null);
+  const [territoryFocus, setTerritoryFocus] = useState<TerritoryFocus | null>(null);
+  const [territoryShared, setTerritoryShared] = useState<SharedTerritory | null>(null);
+  const [territoryExpanded, setTerritoryExpanded] = useState(true);
+  const [territoryMapError, setTerritoryMapError] = useState<string | null>(null);
+  const territoryDataRef = useRef<TerritoryMapState['data']>(null);
+  const handleTerritoryMapChange = useCallback((state: TerritoryMapState | null) => {
+    if (territoryDataRef.current !== (state?.data ?? null)) {
+      setTerritoryShared(null);
+      setTerritoryFocus(null);
+    }
+    territoryDataRef.current = state?.data ?? null;
+    setTerritoryState(state);
+  }, []);
   const [heatmapMetrics, setHeatmapMetrics] = useState<ProductionHeatmapMetric[]>([]);
   const [heatmapPeriods, setHeatmapPeriods] = useState<number[]>([]);
   const [heatmapMetricId, setHeatmapMetricId] = useState('');
@@ -205,7 +214,6 @@ const Index = () => {
 
   const navigatorDrag = usePanelDrag(NAVIGATOR_PANEL_DOCK);
   const plannerDrag = usePanelDrag(NAVIGATOR_PANEL_DOCK);
-  const compararDrag = usePanelDrag({ x: 332, y: 150 });
   const distanceDrag = usePanelDrag({ x: 316, y: DISTANCE_PANEL_TOP });
   // Abre encostado à direita, antes da coluna de controles do mapa, com o topo
   // alinhado ao dock de controles (top-4 = 16px). Offset = 16 (margem à direita)
@@ -543,19 +551,16 @@ const Index = () => {
     setVisitFocus(null);
   };
 
-  /** Desliga a comparação e desfaz o filtro de GG/GC III aplicado pelo painel. */
+  /** The territory panel owns its filters; closing preserves the general map filters. */
   const clearCompareState = () => {
-    setCompareSupervisionAreas(false);
-    setCompareAllTerritory(false);
-    setFilters((prev) => ({
-      ...prev,
-      chaveGerenciaArea: '',
-      chaveCoordenacao: '',
-    }));
+    setTerritoryState(null);
+    setTerritoryFocus(null);
+    setTerritoryShared(null);
+    setTerritoryMapError(null);
   };
 
   const handleSelectSection = (section: NavigatorSection | null) => {
-    if (section === 'comparar' && !user?.isAdmin) return;
+    if (section === 'comparar' && !canViewTerritories(user)) return;
     const leavingComparar = activeSection === 'comparar' && section !== 'comparar';
     const leavingPlanner = activeSection === 'planejar' && section !== 'planejar';
     const leavingHeatmap = activeSection === 'heatmap' && section !== 'heatmap';
@@ -568,6 +573,10 @@ const Index = () => {
       setHeatmapViewByMunicipality(false);
     }
     setActiveSection(section);
+    if (section === 'comparar') {
+      setNavigatorMinimized(true);
+      setTerritoryExpanded(true);
+    }
     if (section === 'visitas') {
       setNavigatorMinimized(true);
       setVisitsPanelExpanded(true);
@@ -635,24 +644,8 @@ const Index = () => {
   const handleSelectSectionRef = useRef(handleSelectSection);
   handleSelectSectionRef.current = handleSelectSection;
 
-  const handleApplyCompare = (gerenciaSel: string, coordenacaoSel: string) => {
-    flushSync(() => {
-      setFilters((prev) => ({
-        ...prev,
-        chaveGerenciaArea: gerenciaSel === HIERARCHY_ALL ? '' : gerenciaSel,
-        chaveCoordenacao: coordenacaoSel === HIERARCHY_ALL ? '' : coordenacaoSel,
-        chaveSupervisao: '',
-        supervisorId: '',
-      }));
-    });
-    setCompareAllTerritory(gerenciaSel === HIERARCHY_ALL && coordenacaoSel === HIERARCHY_ALL);
-    setCompareSupervisionAreas(true);
-    setCompareApplyTick((tick) => tick + 1);
-  };
-
   const handleCompareActiveChange = (active: boolean) => {
-    setCompareSupervisionAreas(active);
-    if (!active) setCompareAllTerritory(false);
+    handleSelectSection(active ? 'comparar' : null);
   };
 
   const handleRouteChange = (route: VisitRoute | null, options?: { resultsPanelExpanded?: boolean; resetManualOrder?: boolean }) => {
@@ -954,7 +947,7 @@ const Index = () => {
 
   const navigatorOverlays = (
     <>
-      {treatmentOpen ? treatmentRoutePanel : activeSection === 'visitas' ? null : navigatorMinimized ? (
+      {treatmentOpen ? treatmentRoutePanel : activeSection === 'visitas' || activeSection === 'comparar' ? null : navigatorMinimized ? (
         <NavigatorPanel
           minimized
           onMinimize={handleNavigatorMinimize}
@@ -973,24 +966,22 @@ const Index = () => {
             shellStyle={navigatorDrag.shellStyle}
             headerDragProps={navigatorDrag.headerDragProps}
           />
-          {activeSection === 'comparar' && user?.isAdmin && (
-            <CompararAreasPanel
-              onBack={() => handleSelectSection(null)}
-              onClose={() => handleSelectSection(null)}
-              compareActive={compareSupervisionAreas}
-              onApplyCompare={handleApplyCompare}
-              onDeactivateCompare={() => handleCompareActiveChange(false)}
-              appliedGerenciaChave={filters.chaveGerenciaArea}
-              appliedCoordenacaoChave={filters.chaveCoordenacao}
-              shellStyle={compararDrag.shellStyle}
-              headerDragProps={compararDrag.headerDragProps}
-            />
-          )}
         </>
       )}
 
       {/* Visitas substitui o painel Navegar e reutiliza sua posição enquanto o menu fica recolhido. */}
       {!treatmentOpen && visitasRoteirosPanel}
+      {!treatmentOpen && activeSection === 'comparar' && canViewTerritories(user) && (
+        <CompararAreasPanel
+          onBack={() => { handleSelectSection(null); setNavigatorMinimized(false); }}
+          onClose={() => handleSelectSection(null)}
+          onMapChange={handleTerritoryMapChange}
+          onFocus={setTerritoryFocus}
+          onExpandedChange={setTerritoryExpanded}
+          shared={territoryShared}
+          mapError={territoryMapError}
+        />
+      )}
 
       {/* O planejador é irmão do painel Navegar: minimizar o menu não desmonta o roteiro. */}
       {!treatmentOpen && activeSection === 'planejar' && (
@@ -1263,17 +1254,20 @@ const Index = () => {
           plannerStoreClassifications={plannerStoreClassifications}
           plannerResultsPanelExpanded={plannerResultsPanelExpanded}
           treatmentPanelOpen={treatmentOpen}
-          leftManagementPanelExpanded={activeSection === 'visitas' && visitsPanelExpanded}
+          leftManagementPanelExpanded={(activeSection === 'visitas' && visitsPanelExpanded) || (activeSection === 'comparar' && territoryExpanded)}
+          territoryState={activeSection === 'comparar' ? territoryState : null}
+          territoryFocus={territoryFocus}
+          onTerritorySharedSelect={setTerritoryShared}
+          onTerritoryMapError={setTerritoryMapError}
+          territoryPanelActive={activeSection === 'comparar'}
           onPlannerStoresChange={setPlannerSqlStores}
           onPlannerStoresLoadingChange={setPlannerStoresLoading}
           distanceAnalysisMode={activeSection === 'distancia'}
           onDistanceAnalysisPointSelect={(point: DistanceAnalysisMapPoint) => {
             setDistanceMapSelection({ tick: Date.now(), point });
           }}
-          compareSupervisionAreas={compareSupervisionAreas}
+          compareSupervisionAreas={false}
           onCompareSupervisionAreasChange={handleCompareActiveChange}
-          compareApplyTick={compareApplyTick}
-          compareAllTerritory={compareAllTerritory}
           navigatorOverlays={navigatorOverlays}
         />
         {activeSection === 'visitas' && routeMapView && routeMapView.items.length > 0 && (

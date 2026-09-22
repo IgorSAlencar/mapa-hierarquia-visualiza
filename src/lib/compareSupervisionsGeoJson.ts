@@ -50,6 +50,7 @@ export function buildCompareSupervisionsFromSeatPoints(
   const supervisors = sqlSeatPoints.filter((point) => {
     if (point.commercialLevel !== 'supervisor') return false;
     if (hasGa && Number(point.chaveGerenciaArea) !== activeGa) return false;
+    if (hasCoord && Number(point.chaveCoordenacao) !== activeCoord) return false;
     return true;
   });
 
@@ -94,8 +95,7 @@ export function mergeCompareSupervisionList(
   apiSupervisoes: Array<{ chave: number; descricao: string }>,
   scope: SqlHierarchyFilter
 ): CompareSupervisionItem[] {
-  const fromSeats = buildCompareSupervisionsFromSeatPoints(seatPoints, scope);
-  if (fromSeats.length > 0) return fromSeats;
+  // SQL structure is authoritative, including managers without a geolocated seat.
   return [...apiSupervisoes]
     .sort((a, b) => a.chave - b.chave)
     .map((item, index) => ({

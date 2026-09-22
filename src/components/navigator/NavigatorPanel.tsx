@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils';
 import type { PanelHeaderDragProps } from '@/hooks/usePanelDrag';
 import { mergeHeaderDrag } from '@/components/navigator/mergeHeaderDrag';
 import { useAuth } from '@/context/AuthContext';
+import { canViewTerritories } from '@/lib/territoryApi';
 
 export type NavigatorSection = 'visitas' | 'planejar' | 'comparar' | 'distancia' | 'heatmap';
 
@@ -83,7 +84,7 @@ const NavigatorPanel: React.FC<NavigatorPanelProps> = ({
 }) => {
   const { user } = useAuth();
   const subjects = SUBJECTS.filter(
-    (subject) => subject.id !== 'comparar' || user?.isAdmin
+    (subject) => subject.id !== 'comparar' || canViewTerritories(user)
   );
 
   if (minimized) {

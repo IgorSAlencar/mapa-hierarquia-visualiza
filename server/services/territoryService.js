@@ -1,0 +1,31 @@
+import { readFile } from 'node:fs/promises';
+import { buildTerritoryData, previousTerritoryPeriod } from '../domain/territory.js';
+import { fetchTerritorySnapshot } from '../repositories/territoryRepository.js';
+
+const TTL = 5 * 60_000;
+const cache = new Map();
+let meshPromise;
+function loadMesh() {
+  if (!meshPromise) meshPromise = readFile(new URL('../data/municipios-ibge.geojson', import.meta.url), 'utf8')
+    .then(JSON.parse).then((fc) => {
+      if (fc.type !== 'FeatureCollection' || !fc.features?.length) throw new Error('Malha municipal indisponível.');
+      return new Map(fc.features.map((feature) => [String(feature.properties.codarea), feature]));
+    }).catch((error) => { meshPromise = null; throw error; });
+  return meshPromise;
+}
+
+export async function getTerritoryData({ user, chaveGerenciaArea = null, chaveCoordenacao = null, refresh = false, now = new Date() }) {
+  const period = previousTerritoryPeriod(now);
+  const key = JSON.stringify([period, user?.isAdmin, user?.role, user?.funcional, user?.scope, chaveGerenciaArea, chaveCoordenacao]);
+  const existing = cache.get(key);
+  if (!refresh && existing && existing.expires > Date.now()) return existing.promise;
+  const entry = { expires: Date.now() + TTL, promise: null };
+  entry.promise = Promise.all([
+    fetchTerritorySnapshot({ period, user, chaveGerenciaArea, chaveCoordenacao }), loadMesh(),
+  ]).then(([snapshot, mesh]) => buildTerritoryData({ ...snapshot, period, mesh }))
+    .catch((error) => { if (cache.get(key) === entry) cache.delete(key); throw error; });
+  cache.set(key, entry);
+  for (const [oldKey, value] of cache) if (value.expires <= Date.now()) cache.delete(oldKey);
+  while (cache.size > 30) cache.delete(cache.keys().next().value);
+  return entry.promise;
+}

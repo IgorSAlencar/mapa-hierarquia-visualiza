@@ -3,6 +3,7 @@ import { Building2, Mail, MapPin, Maximize2, Minus, Network, Store, UserRound, X
 import type { AgencyPopupInfo } from '@/components/AgencyInfoPopup';
 import StoreProductionChart from '@/components/StoreProductionChart';
 import type { StorePopupInfo } from '@/components/StoreInfoPopup';
+import { formatStorePopupDate } from '@/components/StoreInfoPopup';
 import {
   fetchAgencyDetail,
   fetchCommercialSeatDetail,
@@ -67,6 +68,12 @@ function StoreSelectedInfoCard({
                 {storeSelection.nomeAg ? ` - ${storeSelection.nomeAg}` : ''}
               </span>
             ) : null}
+            <span>
+              <span className="text-slate-400">Inaug.</span>{' '}
+              <strong className="font-semibold text-slate-700">
+                {formatStorePopupDate(storeSelection.dataInauguracaoLoja)}
+              </strong>
+            </span>
           </div>
         </div>
         <button

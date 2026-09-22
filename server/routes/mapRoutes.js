@@ -14,15 +14,38 @@ import {
 } from '../services/mapDataService.js';
 import { authCacheKey } from '../auth/scopeSql.js';
 import { getAuthorizedSupervisionAreas } from '../services/supervisionAreasService.js';
+import { getTerritoryData } from '../services/territoryService.js';
+import { canCompareTerritories } from '../domain/territory.js';
 
 const router = Router();
 const STORE_POINTS_CACHE_MAX_ENTRIES = 120;
 const storePointsCache = new Map();
 
+router.get('/territorios-atuacao', async (req, res) => {
+  if (!canCompareTerritories(req.user)) return res.status(403).json({ message: 'Perfil sem acesso à comparação de territórios.' });
+  const filters = {};
+  for (const name of ['chaveGerenciaArea', 'chaveCoordenacao']) {
+    if (req.query[name] == null) continue;
+    const value = Number(req.query[name]);
+    if (!Number.isSafeInteger(value) || value <= 0 || Array.isArray(req.query[name])) {
+      return res.status(400).json({ message: 'Filtro de estrutura inválido.' });
+    }
+    filters[name] = value;
+  }
+  try {
+    const data = await getTerritoryData({ user: req.user, ...filters, refresh: req.query.refresh === '1' });
+    res.set('Cache-Control', 'private, no-store');
+    res.json(data);
+  } catch (error) {
+    console.error('Erro ao calcular territórios:', error);
+    res.status(503).json({ message: 'Não foi possível calcular os territórios. Tente atualizar novamente.' });
+  }
+});
+
 router.get('/areas-supervisao', async (req, res) => {
   try {
-    const featureCollection = await getAuthorizedSupervisionAreas(req.user);
-    res.set('Cache-Control', 'private, max-age=300');
+    const featureCollection = await getAuthorizedSupervisionAreas(req.user, req.query.refresh === '1');
+    res.set('Cache-Control', 'private, no-store');
     res.json(featureCollection);
   } catch (error) {
     console.error('Erro ao carregar áreas de supervisão:', error);
