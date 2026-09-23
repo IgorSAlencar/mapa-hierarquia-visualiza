@@ -85,13 +85,28 @@ test('missing period never borrows other data or builds old contours', () => {
   assert.deepEqual(data.areas.features, []);
 });
 
-test('only admin and superior roles can compare; stable colors do not depend on selection', () => {
+test('only admin and superior roles can compare', () => {
   assert.equal(canCompareTerritories(null), false);
   assert.equal(canCompareTerritories({ role: 'supervisor', isAdmin: false }), false);
   for (const role of ['gerente_area', 'coordenador']) assert.equal(canCompareTerritories({ role }), true);
   assert.equal(canCompareTerritories({ isAdmin: true }), true);
-  assert.notEqual(territoryColor(100), territoryColor(101));
-  assert.ok(['#CC092F', '#960D1F', '#D12244', '#900F15', '#BA0A29'].includes(territoryColor(100)));
+});
+
+test('territory colors distinguish managers and stay consistent between map, list and filters', () => {
+  // These keys all received the same color in the former five-red palette.
+  const keys = [100, 200, 300, 400, 500];
+  const structure = keys.map((key, index) => row(key, index + 1));
+  const stores = keys.map((key) => store(key, key, '4101002'));
+  const build = (rows) => buildTerritoryData({ period: 202608, available: true, mesh,
+    structure: rows, optionsStructure: structure, stores });
+  const data = build(structure);
+  assert.equal(new Set(data.items.map((item) => item.color)).size, keys.length);
+  for (const item of data.items) {
+    assert.equal(item.color, territoryColor(item.chaveSupervisao));
+    assert.equal(data.areas.features.find((feature) => feature.id === item.chaveSupervisao).properties.compare_color, item.color);
+    assert.equal(build(structure.filter((entry) => entry.chaveSupervisao === item.chaveSupervisao)).items[0].color, item.color);
+  }
+  assert.deepEqual(build([...structure].reverse()).items, data.items);
 });
 
 test('malformed geometries fail visibly instead of using a historical territory', () => {

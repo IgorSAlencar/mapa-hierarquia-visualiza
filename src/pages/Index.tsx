@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import MapComponent from '@/components/MapComponent';
+import { ProgramsHud } from '@/components/ProgramsHud';
 import NavigatorPanel, { type NavigatorSection } from '@/components/navigator/NavigatorPanel';
 import CompararAreasPanel from '@/components/navigator/CompararAreasPanel';
 import { canViewTerritories, type TerritoryMapState, type TerritoryFocus, type SharedTerritory } from '@/lib/territoryApi';
@@ -1280,6 +1281,7 @@ const Index = () => {
           onCompareSupervisionAreasChange={handleCompareActiveChange}
           navigatorOverlays={navigatorOverlays}
         />
+        {activeSection === null && <ProgramsHud />}
         {activeSection === 'visitas' && routeMapView && routeMapView.items.length > 0 && (
           <div
             className={cn(

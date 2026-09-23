@@ -4,7 +4,7 @@ import mapboxgl from 'mapbox-gl';
 import type { SharedTerritory, TerritoryFocus, TerritoryMapState } from '@/lib/territoryApi';
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
-const LAYERS = ['territory-fill', 'territory-shared-fill', 'territory-line', 'territory-focus-line', 'territory-store-points', 'territory-agency-points'];
+const LAYERS = ['territory-fill', 'territory-shared-fill', 'territory-line', 'territory-focus-line'];
 
 export function useTerritoryMap({ mapRef, version, state, focus, expanded, onShared, onError }: {
   mapRef: RefObject<mapboxgl.Map | null>; version: number; state: TerritoryMapState | null;
@@ -33,12 +33,11 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSha
     const write = (id: string, data: GeoJSON.FeatureCollection) => (map.getSource(id) as mapboxgl.GeoJSONSource | undefined)?.setData(data);
     if (!state) {
       write('territory-areas', EMPTY); write('territory-shared', EMPTY);
-      write('territory-stores', EMPTY); write('territory-agencies', EMPTY);
       for (const id of LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
       return;
     }
     try {
-      for (const id of ['territory-areas', 'territory-shared', 'territory-stores', 'territory-agencies']) {
+      for (const id of ['territory-areas', 'territory-shared']) {
         if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: EMPTY });
       }
       if (!map.hasImage('territory-hatch')) {
@@ -51,15 +50,12 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSha
         }
         map.addImage('territory-hatch', { width: size, height: size, data });
       }
-      const before = map.getLayer('region-overlay-agencias') ? 'region-overlay-agencias' : undefined;
-      if (!map.getLayer('territory-fill')) map.addLayer({ id: 'territory-fill', type: 'fill', source: 'territory-areas', paint: { 'fill-color': ['get', 'compare_color'], 'fill-opacity': 0.08 } }, before);
+      const before = ['region-overlay-lojas-cir', 'region-overlay-agencias-cir'].find((id) => map.getLayer(id));
+      if (!map.getLayer('territory-fill')) map.addLayer({ id: 'territory-fill', type: 'fill', source: 'territory-areas', paint: { 'fill-color': ['get', 'compare_color'], 'fill-opacity': 0.18 } }, before);
       if (!map.getLayer('territory-shared-fill')) map.addLayer({ id: 'territory-shared-fill', type: 'fill', source: 'territory-shared', paint: { 'fill-pattern': 'territory-hatch', 'fill-opacity': 0.8 } }, before);
-      if (!map.getLayer('territory-line')) map.addLayer({ id: 'territory-line', type: 'line', source: 'territory-areas', paint: { 'line-color': ['get', 'compare_color'], 'line-opacity': 0.6, 'line-width': 1.4 } }, before);
-      if (!map.getLayer('territory-focus-line')) map.addLayer({ id: 'territory-focus-line', type: 'line', source: 'territory-areas', filter: ['==', ['get', 'chave_supervisao'], -1], paint: { 'line-color': '#900F15', 'line-width': 3 } }, before);
-      if (!map.getLayer('territory-store-points')) map.addLayer({ id: 'territory-store-points', type: 'circle', source: 'territory-stores', paint: { 'circle-radius': 4.5, 'circle-color': '#CC092F', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.2 } });
-      if (!map.getLayer('territory-agency-points')) map.addLayer({ id: 'territory-agency-points', type: 'circle', source: 'territory-agencies', paint: { 'circle-radius': 6, 'circle-color': '#52525b', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.8 } });
+      if (!map.getLayer('territory-line')) map.addLayer({ id: 'territory-line', type: 'line', source: 'territory-areas', paint: { 'line-color': ['get', 'compare_color'], 'line-opacity': 0.9, 'line-width': 1.8 } }, before);
+      if (!map.getLayer('territory-focus-line')) map.addLayer({ id: 'territory-focus-line', type: 'line', source: 'territory-areas', filter: ['==', ['get', 'chave_supervisao'], -1], paint: { 'line-color': ['get', 'compare_color'], 'line-width': 3 } }, before);
       write('territory-areas', visible.areas); write('territory-shared', visible.shared);
-      write('territory-stores', visible.stores); write('territory-agencies', visible.agencies);
       for (const id of LAYERS) map.setLayoutProperty(id, 'visibility', 'visible');
       callbacks.current.onError?.(null);
     } catch (error) {
@@ -76,6 +72,10 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSha
     const map = mapRef.current;
     if (!map || !state) return;
     const click = (event: mapboxgl.MapLayerMouseEvent) => {
+      const markerLayers = ['region-overlay-lojas-cir', 'region-overlay-agencias-cir',
+        'selected-overlay-loja-cir', 'selected-overlay-agencia-cir', 'selected-overlay-agencia-badge']
+        .filter((id) => map.getLayer(id));
+      if (markerLayers.length && map.queryRenderedFeatures(event.point, { layers: markerLayers }).length) return;
       const props = event.features?.[0]?.properties;
       if (!props) return;
       const keys = typeof props.managerKeys === 'string' ? JSON.parse(props.managerKeys) : props.managerKeys;
@@ -90,39 +90,6 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSha
       map.off('click', 'territory-shared-fill', click);
       map.off('mouseenter', 'territory-shared-fill', enter);
       map.off('mouseleave', 'territory-shared-fill', leave);
-    };
-  }, [mapRef, version, state]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !state) return;
-    const popup = new mapboxgl.Popup({ closeButton: false, closeOnClick: true });
-    const layers = ['territory-store-points', 'territory-agency-points'];
-    const click = (event: mapboxgl.MapLayerMouseEvent) => {
-      const feature = event.features?.[0];
-      if (!feature || feature.geometry.type !== 'Point') return;
-      const container = document.createElement('div');
-      const title = document.createElement('strong');
-      title.textContent = feature.layer.id === 'territory-store-points' ? 'Loja ativa' : 'Agência';
-      const name = document.createElement('div');
-      name.textContent = String(feature.properties?.nome ?? '');
-      container.append(title, name);
-      popup.setLngLat(feature.geometry.coordinates as [number, number]).setDOMContent(container).addTo(map);
-    };
-    const enter = () => { map.getCanvas().style.cursor = 'pointer'; };
-    const leave = () => { map.getCanvas().style.cursor = ''; };
-    for (const layer of layers) {
-      map.on('click', layer, click);
-      map.on('mouseenter', layer, enter);
-      map.on('mouseleave', layer, leave);
-    }
-    return () => {
-      popup.remove();
-      for (const layer of layers) {
-        map.off('click', layer, click);
-        map.off('mouseenter', layer, enter);
-        map.off('mouseleave', layer, leave);
-      }
     };
   }, [mapRef, version, state]);
 

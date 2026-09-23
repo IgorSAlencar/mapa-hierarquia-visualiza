@@ -23,10 +23,26 @@ export function normalizeMunicipalityCode(value) {
   return /^\d{7}$/.test(code) && UF_CODES.has(code.slice(0, 2)) ? code : null;
 }
 
+// Categorical map colors distinguish ownership; they are independent of brand colors.
+const TERRITORY_PALETTE = [
+  '#2563EB', // Blue
+  '#EA580C', // Orange
+  '#7C3AED', // Violet
+  '#16A34A', // Green
+  '#DB2777', // Pink
+  '#0891B2', // Cyan
+  '#CA8A04', // Gold
+  '#0D9488', // Teal
+  '#92400E', // Brown
+  '#4F46E5', // Indigo
+  '#65A30D', // Lime
+  '#BE123C', // Rose
+  '#475569', // Slate
+];
+
 export function territoryColor(key) {
-  // Restrained Bradesco reds: stable per supervision, independent of list order.
-  const palette = ['#CC092F', '#960D1F', '#D12244', '#900F15', '#BA0A29'];
-  return palette[Math.abs(Number(key)) % palette.length];
+  // Stable per supervision across filters, selection and list ordering.
+  return TERRITORY_PALETTE[Math.abs(Number(key)) % TERRITORY_PALETTE.length];
 }
 
 function featureCollection(features) { return { type: 'FeatureCollection', features }; }

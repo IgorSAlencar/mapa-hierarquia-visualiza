@@ -49,6 +49,7 @@ Esses tons servem a **composições secundárias**: grafismos, tabelas, gráfico
 
 - **Cabeçalhos e chamadas:** crie um foco vermelho visível, com fundo branco e espaços livres suficientes para leitura.
 - **Gráficos:** reserve o vermelho principal para a série ou indicador prioritário; use cinzas ou neutros para o contexto. Variações de vermelho podem distinguir séries quando a leitura continuar clara.
+- **Territórios de gerentes comerciais no mapa:** por orientação do usuário, a demarcação usa uma paleta de cores variadas para distinguir os responsáveis. A cor de cada gerente deve coincidir no preenchimento, no contorno, no destaque de seleção e na lista lateral, mantendo-se estável ao filtrar.
 - **Tabelas:** mantenha base clara, texto escuro e destaque vermelho seletivo para totais, metas ou valores importantes.
 - **Botões e ícones:** tons de apoio são permitidos, mas a composição geral deve manter o vermelho principal presente.
 - **Peças Wealth/Atacado:** privilegie o vermelho escuro em áreas de destaque; mantenha o vermelho principal na peça e complemente com branco e neutros quentes.
