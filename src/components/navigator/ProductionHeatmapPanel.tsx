@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { SelectField } from '@/components/ui/select-field';
 import {
   AlertCircle,
   ArrowLeft,
@@ -470,31 +471,21 @@ const ProductionHeatmapPanel: React.FC<ProductionHeatmapPanelProps> = ({
           )}
         </div>
 
-        <label className="flex h-11 min-w-[150px] max-w-[200px] shrink items-center gap-2 rounded-xl border border-slate-200/90 bg-slate-50/85 px-2.5">
+        <label className="flex min-w-[150px] max-w-[200px] shrink items-center gap-2">
           <span className="min-w-0 flex-1">
             <span className="block text-[8px] font-semibold uppercase tracking-wide text-slate-500">
               Indicador
             </span>
-            <select
+            <SelectField
               id="production-heatmap-metric"
               value={metricSelectValue}
               disabled={optionsLoading}
-              onChange={(event) => onMetricChange(event.target.value)}
-              className="mt-0.5 w-full truncate bg-transparent text-[11px] font-bold text-slate-800 outline-none disabled:opacity-60"
-            >
-              <option value="">Selecione uma produção</option>
-              {groups.map((group) => (
-                <optgroup key={group} label={group}>
-                  {selectableMetrics
-                    .filter((item) => item.group === group)
-                    .map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.label}
-                      </option>
-                    ))}
-                </optgroup>
-              ))}
-            </select>
+              onValueChange={onMetricChange}
+              aria-label="Indicador de produção"
+              className="mt-0.5 h-8 text-[11px]"
+              options={[{ value: '', label: 'Selecione uma produção' }, ...groups.flatMap((group) => selectableMetrics
+                .filter((item) => item.group === group).map((item) => ({ value: item.id, label: item.label, group })))]}
+            />
           </span>
         </label>
 

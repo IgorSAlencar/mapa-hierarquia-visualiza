@@ -1,19 +1,22 @@
 /*
   PADE.dbo.TB_SUPERA_2026
 
-  Grão do guia: DT_DATA + IND + CHAVE + DESC_TIPO_ENTIDADE.
+  Base FICTICIA: executar somente no ambiente de demonstracao.
+  Grao: DT_DATA + IND + CHAVE + DESC_TIPO_ENTIDADE.
+  A estrutura reproduz as colunas visiveis na previa de TB_SUPERA_2026:
+  APURACAO, TIPO_ENTIDADE, GRUPO, ALVO_PADE, metas e realizados
+  individuais/de grupo, atingimentos e PESO_INICIAL.
   Chaves e descrições saem de MESU.dbo.CONS_DISTRIBUICAO_ENTIDADES.
   A view liga cada chave à sede em TESTE.dbo.TB_COORD_GA,
   TB_COORD_COORDENADOR e TB_COORD_SUP.
 
-  Colunas de valor: META e REALIZADO.
-  Para a maioria dos indicadores o número é o acumulado no ano.
-  Nos indicadores 75, 141 e 380 o snapshot já é o valor do mês.
+  Para APURACAO = 'A', META e REALIZADO sao acumulados no ano.
+  Para APURACAO = 'M', o snapshot ja e o valor do mes.
   Os números abaixo são ilustrativos. Cada coordenação e cada
   gerência recebem a soma das supervisões do mesmo indicador e período.
+  Duas GR ficticias (TIPO_ENTIDADE = 6) agregam as seis gerencias.
 
   Snapshots: 20260101 a 20260901 (dia 1 de cada mês).
-  IND 64, 171 e 172 ficam de fora: o guia não fixa o nome comercial.
 */
 
 USE PADE;
@@ -39,6 +42,39 @@ IF EXISTS (
 )
   THROW 51002, 'Supervisao vinculada a mais de uma coordenacao ou gerencia.', 1;
 
+IF (SELECT COUNT(DISTINCT CHAVE_GERENCIA_AREA) FROM MESU.dbo.CONS_DISTRIBUICAO_ENTIDADES) <> 6
+   OR (SELECT COUNT(DISTINCT CHAVE_COORDENACAO) FROM MESU.dbo.CONS_DISTRIBUICAO_ENTIDADES) <> 11
+   OR (SELECT COUNT(DISTINCT CHAVE_SUPERVISAO) FROM MESU.dbo.CONS_DISTRIBUICAO_ENTIDADES) <> 132
+   OR EXISTS (
+     SELECT 1 FROM MESU.dbo.CONS_DISTRIBUICAO_ENTIDADES
+     WHERE CHAVE_GERENCIA_AREA NOT BETWEEN 100001 AND 100006
+        OR CHAVE_COORDENACAO NOT BETWEEN 200001 AND 200011
+        OR CHAVE_SUPERVISAO NOT BETWEEN 300001 AND 300132
+   )
+  THROW 51011, 'A hierarquia nao corresponde ao ambiente ficticio; nenhuma alteracao foi feita.', 1;
+
+-- Verifica a tabela antes de qualquer migracao: uma tabela real pode ter
+-- o mesmo nome, mas nao usa necessariamente a estrutura e as chaves do mock.
+IF OBJECT_ID(N'dbo.TB_SUPERA_2026', N'U') IS NOT NULL
+BEGIN
+  IF COL_LENGTH(N'dbo.TB_SUPERA_2026', N'DESC_TIPO_ENTIDADE') IS NULL
+     OR COL_LENGTH(N'dbo.TB_SUPERA_2026', N'DESC_ENTIDADE') IS NULL
+    THROW 51006, 'A tabela existente nao corresponde a estrutura ficticia; nenhuma alteracao foi feita.', 1;
+
+  EXEC sys.sp_executesql N'
+    IF EXISTS (
+      SELECT 1 FROM dbo.TB_SUPERA_2026
+      WHERE NOT (
+        (DESC_TIPO_ENTIDADE = ''GERENCIA DE AREA'' AND CHAVE BETWEEN 100001 AND 100006)
+        OR (DESC_TIPO_ENTIDADE = ''COORDENACAO'' AND CHAVE BETWEEN 200001 AND 200011)
+        OR (DESC_TIPO_ENTIDADE = ''SUPERVISAO'' AND CHAVE BETWEEN 300001 AND 300132)
+        OR (DESC_TIPO_ENTIDADE = ''GR'' AND CHAVE IN (60001, 60002))
+      )
+    )
+      THROW 51006, ''A tabela contem chaves fora do seed ficticio; nenhuma alteracao foi feita.'', 1;
+  ';
+END;
+
 IF COL_LENGTH(N'dbo.TB_SUPERA_2026', N'META_ACUMULADO') IS NOT NULL
   EXEC sys.sp_rename N'dbo.TB_SUPERA_2026.META_ACUMULADO', N'META', N'COLUMN';
 
@@ -50,27 +86,85 @@ IF OBJECT_ID(N'dbo.TB_SUPERA_2026', N'U') IS NULL
 BEGIN
   CREATE TABLE dbo.TB_SUPERA_2026 (
     DT_DATA int NOT NULL,
+    CHAVE int NOT NULL,
     IND int NOT NULL,
     DESC_IND nvarchar(150) NOT NULL,
-    CHAVE int NOT NULL,
-    DESC_TIPO_ENTIDADE varchar(30) NOT NULL,
-    DESC_ENTIDADE varchar(100) NULL,
+    APURACAO char(1) NOT NULL,
+    TIPO_ENTIDADE tinyint NOT NULL,
+    GRUPO tinyint NOT NULL,
+    ALVO_PADE tinyint NOT NULL,
+    DESC_ALVO_PADE varchar(10) NOT NULL,
     META decimal(18, 4) NULL,
     REALIZADO decimal(18, 4) NULL,
+    META_GRUPO decimal(18, 4) NULL,
+    RLZ_GRUPO decimal(18, 4) NULL,
     ATG decimal(18, 6) NULL,
+    ATG_PADE decimal(18, 6) NULL,
+    ATG_PADE_GRUPO decimal(18, 6) NULL,
+    PESO_INICIAL decimal(18, 4) NULL,
+    -- Campos auxiliares para a hierarquia ficticia e a view abaixo.
+    DESC_TIPO_ENTIDADE varchar(30) NOT NULL,
+    DESC_ENTIDADE varchar(100) NULL,
     CONSTRAINT PK_TB_SUPERA_2026
       PRIMARY KEY CLUSTERED (DT_DATA, IND, CHAVE, DESC_TIPO_ENTIDADE),
     CONSTRAINT CK_TB_SUPERA_2026_TIPO CHECK (
-      DESC_TIPO_ENTIDADE IN ('GERENCIA DE AREA', 'COORDENACAO', 'SUPERVISAO')
+      (TIPO_ENTIDADE = 3 AND DESC_TIPO_ENTIDADE = 'SUPERVISAO')
+      OR (TIPO_ENTIDADE = 4 AND DESC_TIPO_ENTIDADE = 'COORDENACAO')
+      OR (TIPO_ENTIDADE = 5 AND DESC_TIPO_ENTIDADE = 'GERENCIA DE AREA')
+      OR (TIPO_ENTIDADE = 6 AND DESC_TIPO_ENTIDADE = 'GR')
     ),
     CONSTRAINT CK_TB_SUPERA_2026_CHAVE CHECK (
       (DESC_TIPO_ENTIDADE = 'GERENCIA DE AREA' AND CHAVE BETWEEN 100001 AND 100006)
       OR (DESC_TIPO_ENTIDADE = 'COORDENACAO' AND CHAVE BETWEEN 200001 AND 200011)
       OR (DESC_TIPO_ENTIDADE = 'SUPERVISAO' AND CHAVE BETWEEN 300001 AND 300132)
+      OR (DESC_TIPO_ENTIDADE = 'GR' AND CHAVE IN (60001, 60002))
     )
   );
-
 END;
+
+-- Permite atualizar a antiga base ficticia sem perder as chaves da hierarquia.
+IF COL_LENGTH(N'dbo.TB_SUPERA_2026', N'APURACAO') IS NULL
+  ALTER TABLE dbo.TB_SUPERA_2026 ADD APURACAO char(1) NULL;
+IF COL_LENGTH(N'dbo.TB_SUPERA_2026', N'TIPO_ENTIDADE') IS NULL
+  ALTER TABLE dbo.TB_SUPERA_2026 ADD TIPO_ENTIDADE tinyint NULL;
+IF COL_LENGTH(N'dbo.TB_SUPERA_2026', N'GRUPO') IS NULL
+  ALTER TABLE dbo.TB_SUPERA_2026 ADD GRUPO tinyint NULL;
+IF COL_LENGTH(N'dbo.TB_SUPERA_2026', N'ALVO_PADE') IS NULL
+  ALTER TABLE dbo.TB_SUPERA_2026 ADD ALVO_PADE tinyint NULL;
+IF COL_LENGTH(N'dbo.TB_SUPERA_2026', N'DESC_ALVO_PADE') IS NULL
+  ALTER TABLE dbo.TB_SUPERA_2026 ADD DESC_ALVO_PADE varchar(10) NULL;
+IF COL_LENGTH(N'dbo.TB_SUPERA_2026', N'META_GRUPO') IS NULL
+  ALTER TABLE dbo.TB_SUPERA_2026 ADD META_GRUPO decimal(18, 4) NULL;
+IF COL_LENGTH(N'dbo.TB_SUPERA_2026', N'RLZ_GRUPO') IS NULL
+  ALTER TABLE dbo.TB_SUPERA_2026 ADD RLZ_GRUPO decimal(18, 4) NULL;
+IF COL_LENGTH(N'dbo.TB_SUPERA_2026', N'ATG_PADE') IS NULL
+  ALTER TABLE dbo.TB_SUPERA_2026 ADD ATG_PADE decimal(18, 6) NULL;
+IF COL_LENGTH(N'dbo.TB_SUPERA_2026', N'ATG_PADE_GRUPO') IS NULL
+  ALTER TABLE dbo.TB_SUPERA_2026 ADD ATG_PADE_GRUPO decimal(18, 6) NULL;
+IF COL_LENGTH(N'dbo.TB_SUPERA_2026', N'PESO_INICIAL') IS NULL
+  ALTER TABLE dbo.TB_SUPERA_2026 ADD PESO_INICIAL decimal(18, 4) NULL;
+GO
+
+-- As constraints antigas nao conheciam o nivel GR.
+IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_TB_SUPERA_2026_TIPO'
+  AND parent_object_id = OBJECT_ID(N'dbo.TB_SUPERA_2026'))
+  ALTER TABLE dbo.TB_SUPERA_2026 DROP CONSTRAINT CK_TB_SUPERA_2026_TIPO;
+IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_TB_SUPERA_2026_CHAVE'
+  AND parent_object_id = OBJECT_ID(N'dbo.TB_SUPERA_2026'))
+  ALTER TABLE dbo.TB_SUPERA_2026 DROP CONSTRAINT CK_TB_SUPERA_2026_CHAVE;
+
+ALTER TABLE dbo.TB_SUPERA_2026 WITH CHECK ADD CONSTRAINT CK_TB_SUPERA_2026_TIPO CHECK (
+  (TIPO_ENTIDADE = 3 AND DESC_TIPO_ENTIDADE = 'SUPERVISAO')
+  OR (TIPO_ENTIDADE = 4 AND DESC_TIPO_ENTIDADE = 'COORDENACAO')
+  OR (TIPO_ENTIDADE = 5 AND DESC_TIPO_ENTIDADE = 'GERENCIA DE AREA')
+  OR (TIPO_ENTIDADE = 6 AND DESC_TIPO_ENTIDADE = 'GR')
+);
+ALTER TABLE dbo.TB_SUPERA_2026 WITH CHECK ADD CONSTRAINT CK_TB_SUPERA_2026_CHAVE CHECK (
+  (DESC_TIPO_ENTIDADE = 'GERENCIA DE AREA' AND CHAVE BETWEEN 100001 AND 100006)
+  OR (DESC_TIPO_ENTIDADE = 'COORDENACAO' AND CHAVE BETWEEN 200001 AND 200011)
+  OR (DESC_TIPO_ENTIDADE = 'SUPERVISAO' AND CHAVE BETWEEN 300001 AND 300132)
+  OR (DESC_TIPO_ENTIDADE = 'GR' AND CHAVE IN (60001, 60002))
+);
 
 IF EXISTS (
   SELECT 1
@@ -82,10 +176,9 @@ IF EXISTS (
 
 CREATE INDEX IX_TB_SUPERA_2026_NIVEL
   ON dbo.TB_SUPERA_2026 (DESC_TIPO_ENTIDADE, DT_DATA, IND)
-  INCLUDE (CHAVE, DESC_ENTIDADE, META, REALIZADO);
+  INCLUDE (CHAVE, DESC_ENTIDADE, META, REALIZADO, TIPO_ENTIDADE, GRUPO, ALVO_PADE);
 
-IF NOT EXISTS (SELECT 1 FROM dbo.TB_SUPERA_2026 WHERE META IS NOT NULL)
-BEGIN
+BEGIN TRANSACTION;
   DELETE FROM dbo.TB_SUPERA_2026;
 
   ;WITH SUP_H AS (
@@ -100,37 +193,40 @@ BEGIN
     GROUP BY CHAVE_SUPERVISAO
   ),
   INDICADOR AS (
-    SELECT IND, DESC_IND, ESTOQUE, ESCALA
+    SELECT IND, DESC_IND, APURACAO, GRUPO, ALVO_PADE, PESO_INICIAL, ESCALA
     FROM (VALUES
-      (75,  N'Ativos PADE', 1, 900.0),
-      (124, N'Contratação', 0, 70.0),
-      (141, N'Realizando Crédito', 1, 50.0),
-      (170, N'Adquirência - Total', 0, 180000.0),
-      (268, N'Microsseguro', 0, 15.0),
-      (270, N'Abertura de Contas', 0, 40.0),
-      (272, N'Crédito Concedido', 0, 250000.0),
-      (273, N'Antecipação TDS', 0, 40000.0),
-      (279, N'LIME / FGTS', 0, 35000.0),
-      (280, N'Consignado', 0, 90000.0),
-      (285, N'Consórcio', 0, 20000.0),
-      (290, N'Crédito na Jornada', 0, 30000.0),
-      (337, N'Cartão de Crédito', 0, 55.0),
-      (354, N'Vida Viva', 0, 12.0),
-      (355, N'Seguro Cartão de Débito', 0, 8.0),
-      (356, N'Parcelado', 0, 25000.0),
-      (358, N'Superprotegido', 0, 10.0),
-      (365, N'Sorte Expressa', 0, 9.0),
-      (370, N'Seguro Residencial', 0, 7.0),
-      (375, N'Seguro Dental', 0, 6.0),
-      (380, N'IAP (Cielo + SUB)', 1, 220.0),
-      (400, N'Seguros - Total', 0, 55.0)
-    ) AS v(IND, DESC_IND, ESTOQUE, ESCALA)
+      (64,  N'Ativos Ponto de Equilíbrio', 'M', 1, 1, NULL, 3200.0),
+      (75,  N'Ativos PADE', 'M', 1, 2, 15.6250, 900.0),
+      (124, N'Contratação', 'A', 2, 2, 10.0000, 70.0),
+      (141, N'B.Expresso realizando negócios (Completo)', 'M', 8, 2, 15.0000, 50.0),
+      (170, N'Adquirência - Total', 'A', 7, 2, 10.0000, 180000.0),
+      (171, N'TPV - Cielo', 'M', 7, 2, 10.0000, 150000000.0),
+      (172, N'Subadquirência - TDS', 'M', 7, 2, 10.0000, 16000.0),
+      (268, N'Microsseguro (Venda)', 'A', 5, 2, 15.6250, 15.0),
+      (270, N'Abertura de Contas', 'A', 2, 2, 10.0000, 5000.0),
+      (272, N'Crédito Concedido', 'A', 3, 2, 15.0000, 250000.0),
+      (273, N'Antecipação TDS', 'A', 3, 2, 15.0000, 40000.0),
+      (279, N'LIME / FGTS', 'A', 3, 2, 15.0000, 35000.0),
+      (280, N'Crédito Consignado Correspondente (POS)', 'A', 3, 2, 15.0000, 90000.0),
+      (285, N'Consórcio', 'A', 3, 2, 15.0000, 20000.0),
+      (290, N'Crédito na Jornada', 'A', 3, 1, 15.0000, 30000.0),
+      (337, N'Cartão de Crédito', 'A', 2, 2, 10.0000, 55.0),
+      (354, N'Vida Viva', 'A', 5, 2, 15.6250, 12.0),
+      (355, N'Seguro Cartão de Débito', 'A', 5, 2, 15.6250, 8.0),
+      (356, N'Parcelado', 'A', 3, 2, 15.0000, 25000.0),
+      (358, N'Superprotegido', 'A', 5, 2, 15.6250, 10.0),
+      (365, N'Sorte Expressa', 'A', 5, 2, 15.6250, 900.0),
+      (370, N'Seguro Residencial', 'M', 5, 2, 15.6250, 7.0),
+      (375, N'Seguro Dental', 'M', 5, 2, 15.6250, 6.0),
+      (380, N'IAP (Cielo + SUB)', 'M', 7, 2, 10.0000, 220.0),
+      (400, N'Seguros (Total)', 'A', 11, 2, 15.6250, 55.0)
+    ) AS v(IND, DESC_IND, APURACAO, GRUPO, ALVO_PADE, PESO_INICIAL, ESCALA)
   ),
   MES AS (
     SELECT n.N AS MES, 20260001 + n.N * 100 AS DT_DATA
     FROM (VALUES (1), (2), (3), (4), (5), (6), (7), (8), (9)) AS n(N)
   ),
-  PARCELA AS (
+  PARCELA_BASE AS (
     SELECT
       h.CHAVE_SUPERVISAO,
       h.DESC_SUPERVISAO,
@@ -140,31 +236,61 @@ BEGIN
       h.DESC_GERENCIA_AREA,
       i.IND,
       i.DESC_IND,
-      i.ESTOQUE,
+      i.APURACAO,
+      i.GRUPO,
+      CASE WHEN i.IND = 400 AND h.CHAVE_GERENCIA_AREA >= 100004
+        THEN 1 ELSE i.ALVO_PADE END AS ALVO_PADE,
+      CASE WHEN i.IND = 400 AND h.CHAVE_GERENCIA_AREA >= 100004
+        THEN CAST(NULL AS decimal(18, 4)) ELSE i.PESO_INICIAL END AS PESO_INICIAL,
       m.MES,
       m.DT_DATA,
       CAST(ROUND(
         i.ESCALA
-        * (0.80 + (ABS(CHECKSUM(h.CHAVE_SUPERVISAO, i.IND)) % 41) / 100.0)
+        * (0.80 + ((CHECKSUM(h.CHAVE_SUPERVISAO, i.IND) & 2147483647) % 41) / 100.0)
         * (1.0 + (m.MES - 1) * 0.02),
         0
       ) AS decimal(18, 4)) AS META_MES,
       CAST(ROUND(
         i.ESCALA
-        * (0.80 + (ABS(CHECKSUM(h.CHAVE_SUPERVISAO, i.IND)) % 41) / 100.0)
+        * (0.80 + ((CHECKSUM(h.CHAVE_SUPERVISAO, i.IND) & 2147483647) % 41) / 100.0)
         * (1.0 + (m.MES - 1) * 0.02)
-        * (0.62 + (ABS(CHECKSUM(h.CHAVE_SUPERVISAO, i.IND, m.MES)) % 71) / 100.0),
+        * (0.62 + ((CHECKSUM(h.CHAVE_SUPERVISAO, i.IND, m.MES) & 2147483647) % 71) / 100.0),
         0
       ) AS decimal(18, 4)) AS REAL_MES
     FROM SUP_H AS h
     CROSS JOIN INDICADOR AS i
     CROSS JOIN MES AS m
   ),
+  TOTAIS_PRODUTOS AS (
+    SELECT p.CHAVE_SUPERVISAO, p.DT_DATA, r.PAI,
+      SUM(p.META_MES) AS META_MES, SUM(p.REAL_MES) AS REAL_MES
+    FROM PARCELA_BASE AS p
+    INNER JOIN (VALUES
+      (272, 280), (272, 290), (272, 273), (272, 279), (272, 356), (272, 285),
+      (170, 171), (170, 172),
+      (400, 268), (400, 354), (400, 355), (400, 358), (400, 365), (400, 370), (400, 375)
+    ) AS r(PAI, FILHO) ON r.FILHO = p.IND
+    GROUP BY p.CHAVE_SUPERVISAO, p.DT_DATA, r.PAI
+  ),
+  PARCELA AS (
+    -- Os totais ficticios de produtos partem dos componentes mensais.
+    -- A API continua lendo o indicador pai pronto, como na base de origem.
+    SELECT p.*,
+      COALESCE(t.META_MES, p.META_MES) AS META_PRODUTO_MES,
+      COALESCE(t.REAL_MES, p.REAL_MES) AS REAL_PRODUTO_MES
+    FROM PARCELA_BASE AS p
+    LEFT JOIN TOTAIS_PRODUTOS AS t
+      ON t.CHAVE_SUPERVISAO = p.CHAVE_SUPERVISAO AND t.DT_DATA = p.DT_DATA AND t.PAI = p.IND
+  ),
   SUP AS (
     SELECT
       p.DT_DATA,
       p.IND,
       p.DESC_IND,
+      p.APURACAO,
+      p.GRUPO,
+      p.ALVO_PADE,
+      p.PESO_INICIAL,
       p.CHAVE_SUPERVISAO AS CHAVE,
       CAST('SUPERVISAO' AS varchar(30)) AS DESC_TIPO_ENTIDADE,
       p.DESC_SUPERVISAO AS DESC_ENTIDADE,
@@ -173,77 +299,100 @@ BEGIN
       p.CHAVE_GERENCIA_AREA,
       p.DESC_GERENCIA_AREA,
       CASE
-        WHEN p.ESTOQUE = 1 THEN p.META_MES
-        ELSE SUM(p.META_MES) OVER (
+        WHEN p.APURACAO = 'M' THEN p.META_PRODUTO_MES
+        ELSE SUM(p.META_PRODUTO_MES) OVER (
           PARTITION BY p.CHAVE_SUPERVISAO, p.IND
           ORDER BY p.MES
           ROWS UNBOUNDED PRECEDING
         )
       END AS META,
       CASE
-        WHEN p.ESTOQUE = 1 THEN p.REAL_MES
-        ELSE SUM(p.REAL_MES) OVER (
+        WHEN p.APURACAO = 'M' THEN p.REAL_PRODUTO_MES
+        ELSE SUM(p.REAL_PRODUTO_MES) OVER (
           PARTITION BY p.CHAVE_SUPERVISAO, p.IND
           ORDER BY p.MES
           ROWS UNBOUNDED PRECEDING
         )
       END AS REALIZADO
     FROM PARCELA AS p
+  ),
+  NIVEIS AS (
+    SELECT DT_DATA, CHAVE, IND, DESC_IND, APURACAO, GRUPO, ALVO_PADE,
+      META, REALIZADO, PESO_INICIAL, DESC_TIPO_ENTIDADE, DESC_ENTIDADE,
+      CAST(3 AS tinyint) AS TIPO_ENTIDADE
+    FROM SUP
+
+    UNION ALL
+
+    SELECT DT_DATA, CHAVE_COORDENACAO, IND, MAX(DESC_IND), MAX(APURACAO),
+      MAX(GRUPO), MAX(ALVO_PADE), SUM(META), SUM(REALIZADO),
+      MAX(PESO_INICIAL), CAST('COORDENACAO' AS varchar(30)), MAX(DESC_COORDENACAO),
+      CAST(4 AS tinyint)
+    FROM SUP
+    GROUP BY DT_DATA, IND, CHAVE_COORDENACAO
+
+    UNION ALL
+
+    SELECT DT_DATA, CHAVE_GERENCIA_AREA, IND, MAX(DESC_IND), MAX(APURACAO),
+      MAX(GRUPO), MAX(ALVO_PADE), SUM(META), SUM(REALIZADO),
+      MAX(PESO_INICIAL), CAST('GERENCIA DE AREA' AS varchar(30)), MAX(DESC_GERENCIA_AREA),
+      CAST(5 AS tinyint)
+    FROM SUP
+    GROUP BY DT_DATA, IND, CHAVE_GERENCIA_AREA
+
+    UNION ALL
+
+    SELECT DT_DATA,
+      CASE WHEN CHAVE_GERENCIA_AREA <= 100003 THEN 60001 ELSE 60002 END,
+      IND, MAX(DESC_IND), MAX(APURACAO), MAX(GRUPO), MAX(ALVO_PADE),
+      SUM(META), SUM(REALIZADO), MAX(PESO_INICIAL), CAST('GR' AS varchar(30)),
+      CAST(CASE WHEN CHAVE_GERENCIA_AREA <= 100003
+        THEN 'Gerencia Regional Ficticia 1' ELSE 'Gerencia Regional Ficticia 2' END AS varchar(100)),
+      CAST(6 AS tinyint)
+    FROM SUP
+    GROUP BY DT_DATA, IND,
+      CASE WHEN CHAVE_GERENCIA_AREA <= 100003 THEN 60001 ELSE 60002 END,
+      CASE WHEN CHAVE_GERENCIA_AREA <= 100003
+        THEN 'Gerencia Regional Ficticia 1' ELSE 'Gerencia Regional Ficticia 2' END
   )
   INSERT INTO dbo.TB_SUPERA_2026 (
-    DT_DATA,
-    IND,
-    DESC_IND,
-    CHAVE,
-    DESC_TIPO_ENTIDADE,
-    DESC_ENTIDADE,
-    META,
-    REALIZADO,
-    ATG
+    DT_DATA, CHAVE, IND, DESC_IND, APURACAO, TIPO_ENTIDADE, GRUPO,
+    ALVO_PADE, DESC_ALVO_PADE, META, REALIZADO, ATG, ATG_PADE,
+    PESO_INICIAL, DESC_TIPO_ENTIDADE, DESC_ENTIDADE
   )
   SELECT
-    DT_DATA,
-    IND,
-    DESC_IND,
-    CHAVE,
-    DESC_TIPO_ENTIDADE,
-    DESC_ENTIDADE,
-    META,
-    REALIZADO,
-    CAST(REALIZADO / NULLIF(META, 0) AS decimal(18, 6))
-  FROM SUP
+    DT_DATA, CHAVE, IND, DESC_IND, APURACAO, TIPO_ENTIDADE, GRUPO,
+    ALVO_PADE, CASE WHEN ALVO_PADE = 1 THEN 'Alvo' ELSE 'PADE' END,
+    META, REALIZADO,
+    CAST(REALIZADO / NULLIF(META, 0) AS decimal(18, 6)),
+    CASE
+      WHEN META = 0 THEN NULL
+      WHEN IND IN (290, 375) THEN CAST(0 AS decimal(18, 6))
+      WHEN REALIZADO / META > 1.5 THEN CAST(1.5 AS decimal(18, 6))
+      ELSE CAST(REALIZADO / META AS decimal(18, 6))
+    END,
+    PESO_INICIAL, DESC_TIPO_ENTIDADE, DESC_ENTIDADE
+  FROM NIVEIS;
 
-  UNION ALL
-
-  SELECT
-    DT_DATA,
-    IND,
-    MAX(DESC_IND),
-    CHAVE_COORDENACAO,
-    CAST('COORDENACAO' AS varchar(30)),
-    MAX(DESC_COORDENACAO),
-    SUM(META),
-    SUM(REALIZADO),
-    CAST(SUM(REALIZADO) / NULLIF(SUM(META), 0) AS decimal(18, 6))
-  FROM SUP
-  GROUP BY DT_DATA, IND, CHAVE_COORDENACAO
-
-  UNION ALL
-
-  SELECT
-    DT_DATA,
-    IND,
-    MAX(DESC_IND),
-    CHAVE_GERENCIA_AREA,
-    CAST('GERENCIA DE AREA' AS varchar(30)),
-    MAX(DESC_GERENCIA_AREA),
-    SUM(META),
-    SUM(REALIZADO),
-    CAST(SUM(REALIZADO) / NULLIF(SUM(META), 0) AS decimal(18, 6))
-  FROM SUP
-  GROUP BY DT_DATA, IND, CHAVE_GERENCIA_AREA;
-END;
-
+  ;WITH GRUPOS AS (
+    SELECT DT_DATA, CHAVE, TIPO_ENTIDADE, GRUPO,
+      SUM(META) AS META_GRUPO, SUM(REALIZADO) AS RLZ_GRUPO
+    FROM dbo.TB_SUPERA_2026
+    GROUP BY DT_DATA, CHAVE, TIPO_ENTIDADE, GRUPO
+  )
+  UPDATE s
+  SET META_GRUPO = g.META_GRUPO,
+      RLZ_GRUPO = g.RLZ_GRUPO,
+      ATG_PADE_GRUPO = CASE
+        WHEN g.META_GRUPO = 0 THEN NULL
+        WHEN s.IND = 290 THEN CAST(0 AS decimal(18, 6))
+        WHEN g.RLZ_GRUPO / g.META_GRUPO > 1.5 THEN CAST(1.5 AS decimal(18, 6))
+        ELSE CAST(g.RLZ_GRUPO / g.META_GRUPO AS decimal(18, 6))
+      END
+  FROM dbo.TB_SUPERA_2026 AS s
+  INNER JOIN GRUPOS AS g
+    ON g.DT_DATA = s.DT_DATA AND g.CHAVE = s.CHAVE
+   AND g.TIPO_ENTIDADE = s.TIPO_ENTIDADE AND g.GRUPO = s.GRUPO;
 IF (
   SELECT COUNT(DISTINCT CHAVE)
   FROM dbo.TB_SUPERA_2026
@@ -273,6 +422,30 @@ IF (
   FROM MESU.dbo.CONS_DISTRIBUICAO_ENTIDADES
 )
   THROW 51005, 'Quantidade de supervisoes na PADE difere da hierarquia.', 1;
+
+IF (SELECT COUNT(DISTINCT CHAVE) FROM dbo.TB_SUPERA_2026 WHERE TIPO_ENTIDADE = 6) <> 2
+  THROW 51007, 'Quantidade de GR ficticias diferente de 2.', 1;
+
+IF EXISTS (SELECT 1 FROM dbo.TB_SUPERA_2026 WHERE META_GRUPO IS NULL OR RLZ_GRUPO IS NULL)
+  THROW 51008, 'Metas ou realizados de grupo nao foram preenchidos.', 1;
+
+IF (SELECT COUNT(DISTINCT IND) FROM dbo.TB_SUPERA_2026) <> 25
+  THROW 51009, 'Quantidade de indicadores ficticios diferente de 25.', 1;
+
+IF (SELECT COUNT(DISTINCT DT_DATA) FROM dbo.TB_SUPERA_2026) <> 9
+  THROW 51010, 'Quantidade de snapshots ficticios diferente de 9.', 1;
+
+IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_TB_SUPERA_2026_CAMPOS'
+  AND parent_object_id = OBJECT_ID(N'dbo.TB_SUPERA_2026'))
+  ALTER TABLE dbo.TB_SUPERA_2026 DROP CONSTRAINT CK_TB_SUPERA_2026_CAMPOS;
+
+ALTER TABLE dbo.TB_SUPERA_2026 WITH CHECK ADD CONSTRAINT CK_TB_SUPERA_2026_CAMPOS CHECK (
+  APURACAO IS NOT NULL AND APURACAO IN ('A', 'M')
+  AND TIPO_ENTIDADE IS NOT NULL AND GRUPO IS NOT NULL
+  AND ALVO_PADE IS NOT NULL AND ALVO_PADE IN (1, 2)
+  AND DESC_ALVO_PADE IS NOT NULL
+);
+COMMIT TRANSACTION;
 GO
 
 CREATE OR ALTER VIEW dbo.VW_SUPERA_2026_HIERARQUIA
@@ -372,9 +545,19 @@ SELECT
   sede.COD_AG AS COD_AG_SEDE,
   sede.NOME_AG AS NOME_AG_SEDE,
   sede.LAT,
-  sede.LON
+  sede.LON,
+  s.APURACAO,
+  s.TIPO_ENTIDADE,
+  s.GRUPO,
+  s.ALVO_PADE,
+  s.DESC_ALVO_PADE,
+  s.META_GRUPO,
+  s.RLZ_GRUPO,
+  s.ATG_PADE,
+  s.ATG_PADE_GRUPO,
+  s.PESO_INICIAL
 FROM dbo.TB_SUPERA_2026 AS s
-INNER JOIN ENTIDADE AS e
+LEFT JOIN ENTIDADE AS e
   ON e.CHAVE = s.CHAVE
  AND e.DESC_TIPO_ENTIDADE = s.DESC_TIPO_ENTIDADE
 LEFT JOIN SEDE AS sede

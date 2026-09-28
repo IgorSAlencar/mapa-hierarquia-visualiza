@@ -3,6 +3,7 @@ import { ArrowDown, ArrowLeft, ArrowUp, Check, History, Loader2, Pencil, Plus, S
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { SelectField } from '@/components/ui/select-field';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog';
@@ -14,7 +15,6 @@ import { fetchHistoricalRecord, fetchHistoricalRecords, HistoricalApiError, save
 import { historicalDraftIssues, historicalProducts, historicalReasons, historicalResults, previousHistoricalDay, recordToDraft, type HistoricalDraft, type HistoricalDuplicate, type HistoricalRecord, type HistoricalStop } from '@/lib/historicalRecords';
 import HistoricalPeriodDatePicker from './HistoricalPeriodDatePicker';
 
-const selectClass = 'h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring';
 const labelClass = 'grid min-w-0 gap-1.5 text-xs font-medium text-slate-700';
 const dateLabel = (value: string) => value.split('-').reverse().join('/');
 const timestamp = (value: string) => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
@@ -212,8 +212,8 @@ export default function HistoricalRecordsPanel({ owners, initialCreate = false, 
           <HistoricalPeriodDatePicker label="De" value={range.from} onChange={(from) => setRange((current) => ({ ...current, from }))} />
           <HistoricalPeriodDatePicker label="Até" value={range.to} onChange={(to) => setRange((current) => ({ ...current, to }))} align="end" />
         </div>
-        <label className={labelClass}>Situação<select className={selectClass} value={status} onChange={(event) => setStatus(event.target.value)}><option value="">Todas</option><option value="REALIZADA">Realizada</option><option value="NAO_REALIZADA">Não realizada</option></select></label>
-        {!canCreate && <label className={labelClass}>Gerente comercial<select className={selectClass} value={ownerCode} onChange={(event) => setOwnerCode(event.target.value)}><option value="">Todos da minha estrutura</option>{Array.from(new Map(owners.map((owner) => [owner.funcional, owner])).values()).map((owner) => <option key={owner.funcional} value={owner.funcional}>{owner.nome}</option>)}</select></label>}
+        <label className={labelClass}>Situação<SelectField aria-label="Situação" value={status} onValueChange={setStatus} options={[{ value: '', label: 'Todas' }, { value: 'REALIZADA', label: 'Realizada' }, { value: 'NAO_REALIZADA', label: 'Não realizada' }]} /></label>
+        {!canCreate && <label className={labelClass}>Gerente comercial<SelectField aria-label="Gerente comercial" value={ownerCode} onValueChange={setOwnerCode} options={[{ value: '', label: 'Todos da minha estrutura' }, ...Array.from(new Map(owners.map((owner) => [owner.funcional, owner])).values()).map((owner) => ({ value: owner.funcional, label: owner.nome }))]} /></label>}
         {listError && <div role="alert" className="space-y-2 rounded-lg bg-red-50 p-3 text-xs text-red-800"><p>{listError}</p><Button variant="outline" size="sm" onClick={() => setReload((value) => value + 1)}>Tentar novamente</Button></div>}
         {loadingList && <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Carregando histórico...</p>}
         {list && <>
@@ -235,7 +235,7 @@ export default function HistoricalRecordsPanel({ owners, initialCreate = false, 
 
       {view === 'form' && <form onSubmit={review} className="space-y-4">
         <div><h3 className="text-lg font-semibold">{editing ? 'Corrigir registro' : 'Registrar histórico'}</h3><p className="mt-1 text-xs text-slate-500">Informe o que aconteceu. Horários e produtos são opcionais.</p></div>
-        <label className={labelClass}>Tipo de registro<select className={selectClass} value={draft.type} onChange={(event) => setDraft((current) => ({ ...current, type: event.target.value as HistoricalDraft['type'] }))}><option value="VISITA" disabled={draft.stops.length > 1}>Visita avulsa</option><option value="ROTEIRO">Roteiro passado</option></select></label>
+        <label className={labelClass}>Tipo de registro<SelectField aria-label="Tipo de registro" value={draft.type} onValueChange={(value) => setDraft((current) => ({ ...current, type: value as HistoricalDraft['type'] }))} options={[{ value: 'VISITA', label: 'Visita avulsa', disabled: draft.stops.length > 1 }, { value: 'ROTEIRO', label: 'Roteiro passado' }]} /></label>
         <label className={labelClass}>Data da visita ou roteiro<Input type="date" required max={previousHistoricalDay()} value={draft.date} onChange={(event) => setDraft((current) => ({ ...current, date: event.target.value }))} /><span className="font-normal text-slate-500">Qualquer data anterior a hoje, no horário de Brasília.</span></label>
         {draft.type === 'ROTEIRO' && <label className={labelClass}>Nome do roteiro<Input required maxLength={250} value={draft.name} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} placeholder="Ex.: Visitas da região central" /></label>}
         <section className="space-y-2 rounded-xl border bg-white p-3" aria-label="Selecionar lojas">
@@ -255,17 +255,17 @@ export default function HistoricalRecordsPanel({ owners, initialCreate = false, 
             <Button type="button" variant="ghost" size="icon" className="h-7 w-7" disabled={index === draft.stops.length - 1} aria-label={`Descer parada ${index + 1}`} onClick={() => moveStop(index, 1)}><ArrowDown className="h-3.5 w-3.5" /></Button>
             <Button type="button" variant="ghost" size="icon" className="h-7 w-7 text-red-600" aria-label={`Remover parada ${index + 1}`} onClick={() => setDraft((current) => ({ ...current, stops: current.stops.filter((_, position) => position !== index) }))}><Trash2 className="h-3.5 w-3.5" /></Button>
           </div></div>
-          <label className={labelClass}>A visita foi realizada?<select required className={selectClass} value={stop.status} onChange={(event) => updateStop(index, { status: event.target.value as HistoricalStop['status'], reason: null, justification: null, notes: '', startedAt: null, endedAt: null, products: [], commercialResult: null })}><option value="">Selecione</option><option value="REALIZADA">Sim, realizada</option><option value="NAO_REALIZADA">Não realizada</option></select></label>
+          <label className={labelClass}>A visita foi realizada?<SelectField required aria-label="A visita foi realizada?" value={stop.status} onValueChange={(value) => updateStop(index, { status: value as HistoricalStop['status'], reason: null, justification: null, notes: '', startedAt: null, endedAt: null, products: [], commercialResult: null })} options={[{ value: '', label: 'Selecione' }, { value: 'REALIZADA', label: 'Sim, realizada' }, { value: 'NAO_REALIZADA', label: 'Não realizada' }]} /></label>
           {stop.status === 'REALIZADA' && <>
             <label className={labelClass}>Relato da visita<Textarea required maxLength={2000} value={stop.notes ?? ''} onChange={(event) => updateStop(index, { notes: event.target.value })} placeholder="Descreva brevemente o que aconteceu." /></label>
             <details className="rounded-lg bg-slate-50 p-3"><summary className="cursor-pointer text-xs font-semibold text-blue-700">Horários, produtos e resultado (opcional)</summary><div className="mt-3 space-y-3">
               <div className="grid grid-cols-2 gap-2"><label className={labelClass}>Início<Input type="time" value={stop.startedAt ?? ''} onChange={(event) => updateStop(index, { startedAt: event.target.value || null })} /></label><label className={labelClass}>Término<Input type="time" value={stop.endedAt ?? ''} onChange={(event) => updateStop(index, { endedAt: event.target.value || null })} /></label></div>
               <fieldset className="space-y-2"><legend className="mb-2 text-xs font-medium">Produtos abordados</legend>{historicalProducts.map(([code, label]) => <label key={code} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={stop.products.includes(code)} onChange={(event) => updateStop(index, { products: event.target.checked ? [...stop.products, code] : stop.products.filter((value) => value !== code) })} />{label}</label>)}</fieldset>
-              <label className={labelClass}>Resultado declarado<select className={selectClass} value={stop.commercialResult ?? ''} onChange={(event) => updateStop(index, { commercialResult: event.target.value || null })}><option value="">Não informado</option>{historicalResults.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
+              <label className={labelClass}>Resultado declarado<SelectField aria-label="Resultado declarado" value={stop.commercialResult ?? ''} onValueChange={(value) => updateStop(index, { commercialResult: value || null })} options={[{ value: '', label: 'Não informado' }, ...historicalResults.map(([value, label]) => ({ value, label }))]} /></label>
             </div></details>
           </>}
           {stop.status === 'NAO_REALIZADA' && <>
-            <label className={labelClass}>Motivo<select required className={selectClass} value={stop.reason ?? ''} onChange={(event) => updateStop(index, { reason: event.target.value })}><option value="">Selecione</option>{historicalReasons.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
+            <label className={labelClass}>Motivo<SelectField required aria-label="Motivo" value={stop.reason ?? ''} onValueChange={(value) => updateStop(index, { reason: value })} options={[{ value: '', label: 'Selecione' }, ...historicalReasons.map(([value, label]) => ({ value, label }))]} /></label>
             {stop.reason === 'OUTRO' && <label className={labelClass}>Explique o motivo<Textarea required maxLength={1000} value={stop.justification ?? ''} onChange={(event) => updateStop(index, { justification: event.target.value })} /></label>}
           </>}
         </section>)}

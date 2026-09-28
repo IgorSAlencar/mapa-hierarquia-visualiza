@@ -82,6 +82,8 @@ O programa normaliza os nomes das colunas para maiúsculas e remove espaços nas
 | Atingimento informado | `ATG` | Opcional |
 | Descrição da entidade | `DESC_ENTIDADE` | Opcional / aceita aliases |
 
+Na **base fictícia** gerada por `create_table/09_pade_tb_supera_2026.sql`, a prévia visual recebida também é representada por `APURACAO`, `TIPO_ENTIDADE`, `GRUPO`, `ALVO_PADE`, `DESC_ALVO_PADE`, `META_GRUPO`, `RLZ_GRUPO`, `ATG_PADE`, `ATG_PADE_GRUPO` e `PESO_INICIAL`. `DESC_TIPO_ENTIDADE` e `DESC_ENTIDADE` permanecem como campos auxiliares para a integração com a hierarquia deste projeto. A imagem não mostra todas as colunas à direita, então o script não supõe nomes para elas.
+
 Exemplos de aliases aceitos:
 
 ```text
@@ -198,6 +200,8 @@ REAL_MES = REAL_ACUM
 do próprio período.
 
 Essa regra também vale para as séries históricas.
+
+No seed fictício ajustado à prévia, o campo `APURACAO` define a regra: `A` para acumulado e `M` para valor do próprio mês. Além dos indicadores acima, a amostra ilustrativa marca `171`, `172`, `370` e `375` como `M`, conforme os registros visíveis. Essa classificação adicional deve ser homologada antes de aplicá-la a dados reais; a lista de exceções do relatório documentada acima continua sendo a regra do código original.
 
 ---
 
@@ -730,25 +734,25 @@ Defasagem negativa → vermelho
 
 ## 25. Unidade de medida
 
-### Valores financeiros — R$ milhões
+### Valores financeiros — reais
 
 ```text
 170, 171, 172, 272, 273, 279, 280, 285, 290, 356
 ```
 
-Apresentação: `R$ MM`.
+Apresentação: valor completo em reais, com separador de milhar e sem casas decimais (exemplo: `R$ 2.173.000`).
 
-### Quantidade — milhares
+### Quantidade — unidades
 
 ```text
 75, 124, 141, 380, 270, 400, 268, 354, 355, 358, 365, 370, 375, 337
 ```
 
-Apresentação: `Mil`.
+Apresentação: quantidade completa, com separador de milhar, sem casas decimais e sem sufixo (exemplo: `2.173`).
 
 Nenhum indicador está atualmente configurado como percentual de valor-base.
 
-As unidades são regras de apresentação. O valor original permanece no formato numérico integral.
+As unidades são regras de apresentação. O arredondamento ocorre apenas na exibição; cálculos e valores originais preservam a precisão da base. Os identificadores internos `currency_millions` e `quantity_thousands` permanecem por compatibilidade, sem reduzir a escala dos valores exibidos.
 
 ---
 
@@ -893,3 +897,96 @@ GERENCIA DE AREA
 ```
 
 Essa regra evita dupla contagem e mantém o resultado aderente ao relatório oficial.
+
+---
+
+## 32. Seed fictício alinhado à prévia de `TB_SUPERA_2026`
+
+O script `create_table/09_pade_tb_supera_2026.sql` gera nove snapshots mensais, de janeiro a setembro de 2026, para 25 indicadores. Inclui os códigos `64`, `171` e `172` e usa as descrições visíveis na captura para indicadores como `141`, `268`, `280` e `400`. Os valores são determinísticos e ilustrativos; não reproduzem os números específicos da imagem.
+
+A captura mostra os campos e alguns exemplos, mas não define as fórmulas oficiais de grupos, pesos ou atingimento PADE. As regras abaixo são escolhas da base fictícia para manter os dados coerentes.
+
+| Campo | Regra da amostra fictícia |
+|---|---|
+| `TIPO_ENTIDADE` | `3` Supervisão, `4` Coordenação, `5` Gerência de Área e `6` GR |
+| `CHAVE` | Mantém as chaves da hierarquia fictícia existente; as duas GR agregadas usam `60001` e `60002` |
+| `ALVO_PADE` / `DESC_ALVO_PADE` | `1` / `Alvo` ou `2` / `PADE`; o indicador `400` aparece nas duas classes em entidades fictícias distintas |
+| `META_GRUPO` / `RLZ_GRUPO` | Soma de `META` / `REALIZADO` das linhas com a mesma data, entidade, tipo e grupo |
+| `ATG` | `REALIZADO / META`, ou nulo se a meta for zero |
+| `ATG_PADE` / `ATG_PADE_GRUPO` | Atingimento limitado a `1,5`, inclusive em linhas Alvo; a amostra usa zero em `ATG_PADE` para `290` e `375` e em `ATG_PADE_GRUPO` para `290`; com meta zero, nulo |
+| `PESO_INICIAL` | Peso ilustrativo, que pode ser nulo como em parte da prévia |
+
+As linhas de Supervisão alimentam os totais de Coordenação, Gerência de Área e GR. As GR são uma agregação fictícia para representar o tipo `6` visto na captura; elas não têm correspondência na tabela de sedes. Para o total do relatório, continua valendo o filtro de Gerência de Área da seção 6.
+
+No seed, os indicadores totais `170`, `272` e `400` são calculados a partir das parcelas mensais de seus componentes, antes de acumular os meses e consolidar a hierarquia. Assim, os totais fictícios de produto também conferem com os detalhes.
+
+Para conferir o formato após executar o seed no ambiente fictício:
+
+```sql
+SELECT TOP (20)
+  DT_DATA, CHAVE, IND, DESC_IND, APURACAO, TIPO_ENTIDADE,
+  GRUPO, ALVO_PADE, DESC_ALVO_PADE, META, REALIZADO,
+  META_GRUPO, RLZ_GRUPO, ATG, ATG_PADE, ATG_PADE_GRUPO, PESO_INICIAL
+FROM PADE..TB_SUPERA_2026
+ORDER BY DT_DATA, CHAVE, IND;
+```
+
+O script verifica primeiro a hierarquia fictícia esperada (6 Gerências de Área, 11 Coordenações e 132 Supervisões) e as chaves já existentes na tabela. Se os intervalos ou a estrutura não corresponderem ao mock, ele interrompe a execução antes de alterá-la. O seed substitui os registros fictícios e não deve ser executado sobre a `TB_SUPERA_2026` de produção.
+
+---
+
+## 33. Hub de desempenho conectado ao SQL
+
+O hub consulta `GET /api/pade/desempenho`, abre na visão **Mensal** do último mês disponível e permite alternar para **Acumulado** e escolher outro mês de 2026. Os dois resultados são retornados na mesma consulta. Meses futuros não são aceitos.
+
+O acesso é exclusivo dos perfis `gerente_area`, `coordenador` e `supervisor`. A API recupera as chaves pelo `COD_FUNC` da sessão nas tabelas `TB_COORD_GA`, `TB_COORD_COORDENADOR` ou `TB_COORD_SUP`, respectivamente, e consulta apenas o `TIPO_ENTIDADE` daquele nível (`5`, `4` ou `3`). Chaves recebidas do navegador e o filtro do mapa não ampliam esse escopo. Administradores não veem o hub e recebem `403` na API.
+
+As regras do hub resolvem a diferença entre os snapshots acumulados do guia original e os registros explicitamente mensais da amostra:
+
+| Origem do indicador | Visão mensal | Visão acumulada |
+|---|---|---|
+| Posição: `64`, `75`, `141`, `380` | Valor do período | Mesmo valor do período |
+| Demais com `APURACAO = A` | Atual menos mês anterior; janeiro usa o próprio valor | Valor acumulado recebido no período |
+| Demais com `APURACAO = M` | Valor do mês | Soma de janeiro até o mês escolhido |
+
+Duplicatas da mesma data, indicador e entidade são consolidadas antes dos cálculos. Quando o usuário possui mais de uma chave no mesmo nível, o percentual é `soma dos realizados / soma das metas`. Os níveis hierárquicos não são misturados. Os totais dos produtos vêm dos indicadores pais da base; a API não soma pais com filhos nem utiliza `META_GRUPO`, `ATG_PADE` ou seus limites para representar o atingimento do produto.
+
+Percentuais acima de 100% permanecem visíveis; apenas o desenho do anel é limitado a 100%. Meta zero não gera percentual. Falta de mês anterior, histórico mensal incompleto, valores nulos e ausência de dados são apresentados explicitamente, sem substituir por números demonstrativos. Metas, realizados e saldos são exibidos por inteiro, em reais ou unidades, sem abreviações de escala e sem casas decimais, conforme a seção 25. As cores identificam os produtos; não representam o semáforo de ritmo por dias úteis da seção 22.
+
+Arquivos principais: `server/domain/padePerformance.js`, `server/repositories/padeRepository.js`, `server/routes/padeRoutes.js`, `src/lib/padeApi.ts` e `src/components/ProgramsHud.tsx`.
+
+Validação:
+
+```text
+npm run test:pade
+npm run test:pade-sql
+npm run test:pade-ui -- [caminho opcional do playwright/index.mjs]
+```
+
+`test:pade-sql` consulta a base e compara a API com o SQL nos três níveis. Para aplicar novamente o seed fictício com todos os batches em uma única transação, use `node scripts/validate-pade-sql.mjs --apply-seed`. O teste visual usa a API e o SQL configurados e salva capturas na pasta ignorada `.pade-ui.local`.
+
+## 34. Gestão da equipe por indicador
+
+O detalhe do HUD oferece **Ver equipe** a `gerente_area` e `coordenador`, e **Meu desempenho** ao `supervisor` (Gerente Comercial). O painel lateral preserva indicador, mês e visão ao retornar ao HUD. Gerente de Gestão inicia nos Gerentes Comerciais III e pode listar todos os Gerentes Comerciais; Gerente Comercial III inicia nos Gerentes Comerciais. O Gerente Comercial vê sua própria meta, realizado, ritmo e carteira de agências/lojas, sem lista ou comparação de equipe. Sua carteira carrega ao abrir o painel.
+
+As rotas `GET /api/pade/equipe` e `GET /api/pade/carteira` validam o nível e o `COD_FUNC` da sessão no SQL, independentemente das chaves e do escopo enviados pelo cliente. Administrador recebe 403. O Gerente Comercial acessa somente suas próprias chaves de supervisão; uma entidade fora da hierarquia autorizada recebe 404.
+
+Parâmetros de equipe: `indicator` obrigatório (indicador pai ou filho do catálogo), `period` opcional (`2026-MM`), `entityType` + `entityKey` opcionais e inseparáveis, `level=direct|commercial` (padrão `direct`). Sem entidade explícita, usa as entidades próprias do usuário. A resposta inclui entidade, produto, equipe, catálogo, períodos e cobertura nas duas visões. Cada nível usa seus próprios registros PADE; vínculos por agência não multiplicam os resultados. A carteira aceita o mesmo par opcional de entidade.
+
+Prioridade inicial: maior `max(meta - realizado, 0)`, com desempate por menor atingimento e chave. As opções incluem menor atingimento, próximos da meta (apenas pendentes abaixo de 100%) e nome. Integrantes sem base válida permanecem identificados ao final. O resumo da entidade vem da própria PADE, nunca da soma dos saldos individuais. Saldos são exibidos em reais ou unidades para evitar arredondar pequenas diferenças para zero.
+
+No mês vigente, o painel consulta `MESU..TB_DIA_UTIL` para obter o maior número de dia útil do mês e o maior número já transcorrido até ontem no fuso de São Paulo. O cálculo usa sempre a visão mensal: ritmo atual = realizado mensal / dias úteis transcorridos; ritmo necessário = `max(meta mensal - realizado mensal, 0) / dias úteis restantes`. Ele destaca integrantes cujo ritmo mensal está abaixo do necessário. A data de ontem é uma referência presumida, pois a data real de atualização da produção ainda não está disponível. Meses encerrados não exibem ritmo; indicadores de posição não recebem média diária. Sem calendário ou base mensal válida, o painel informa que o ritmo está indisponível.
+
+**Carteira atual:** agências da hierarquia atual e lojas Tradicional/Ilha sem `DT_ENCERRAMENTO_BACEN`, inclusive sem produção. Agências vazias e itens sem coordenadas permanecem na lista. Metas PADE não são rateadas entre lojas/agências. A carteira é explicitamente atual mesmo quando o desempenho selecionado é histórico.
+
+A ação de localização filtra a carteira nas fontes e camadas de lojas e agências já existentes no mapa, sem criar marcadores ou camadas PADE. Reutiliza os estilos, badges, detalhes e destaques de seleção do projeto e permite selecionar agência/loja no próprio painel. Os filtros gerais não são modificados; fechar ou navegar para outra entidade restaura a visualização anterior. No celular, localizar recolhe o painel para disponibilizar o mapa.
+
+Validações específicas, sem alterações nos dados de negócio:
+
+```text
+npm run test:pade
+npm run test:pade-team-sql
+npm run test:pade-team-ui -- [caminho opcional do playwright/index.mjs]
+```
+
+O teste visual usa `Index`, `MapComponent` e SQL reais, com fundo de mapa local para não depender de tiles externos. As capturas ficam em `.pade-team-ui.local`. Mapas coloridos por desempenho, tarefas e roteiros não fazem parte desta entrega.

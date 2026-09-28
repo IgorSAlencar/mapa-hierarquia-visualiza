@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { SelectField } from '@/components/ui/select-field';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,
   ArrowUpRight,
   Building2,
   Check,
-  ChevronDown,
   ChevronRight,
   Layers3,
   Loader2,
@@ -24,17 +24,16 @@ interface Props {
   onBack: () => void;
   onClose: () => void;
   onMapChange: (state: TerritoryMapState | null) => void;
-  onFocus: (focus: TerritoryFocus) => void;
+  focus: TerritoryFocus | null;
+  onSelect: (key: number) => void;
   onExpandedChange: (expanded: boolean) => void;
   shared: SharedTerritory | null;
   mapError: string | null;
 }
 
 const format = (value: number) => value.toLocaleString('pt-BR');
-const filterSelectClass = 'h-9 w-full appearance-none border-0 border-b border-slate-300 bg-transparent px-0 pr-7 text-xs font-medium text-slate-800 outline-none transition-colors focus:border-[#CC092F]';
-const sortSelectClass = 'h-10 w-full appearance-none rounded-lg border border-slate-200 bg-white px-3 pr-9 text-xs font-medium text-slate-700 outline-none transition-colors focus:border-[#CC092F] focus:ring-2 focus:ring-red-100';
 
-export default function CompararAreasPanel({ onBack, onClose, onMapChange, onFocus, onExpandedChange, shared, mapError }: Props) {
+export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus, onSelect, onExpandedChange, shared, mapError }: Props) {
   const { user } = useAuth();
   const [minimized, setMinimized] = useState(false);
   const [ga, setGa] = useState('');
@@ -42,7 +41,6 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, onFoc
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<'storeCount' | 'municipalityCount' | 'agencyCount' | 'nome'>('storeCount');
   const [selected, setSelected] = useState<number[]>([]);
-  const [highlighted, setHighlighted] = useState<number | null>(null);
   const [calendar, setCalendar] = useState(territoryCalendarKey);
   const forceRefresh = useRef(false);
   const selectionScope = useRef('');
@@ -75,7 +73,6 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, onFoc
     if (selectionScope.current !== scopeKey) {
       selectionScope.current = scopeKey;
       setSelected(data.items.map((item) => item.chaveSupervisao));
-      setHighlighted(null);
       return;
     }
     onMapChange({ data, selectedKeys: selected });
@@ -92,10 +89,9 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, onFoc
     [data, selected]
   );
 
-  const focus = (key: number) => {
-    setHighlighted(key);
+  const selectTerritory = (key: number) => {
     setSelected((current) => current.includes(key) ? current : [...current, key]);
-    onFocus({ key, tick: Date.now() });
+    onSelect(key);
   };
   const refresh = () => { forceRefresh.current = true; void query.refetch(); };
   const periodLabel = data ? new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
@@ -137,14 +133,12 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, onFoc
       {user?.role !== 'coordenador' && <section aria-label="Filtros do território" className="border-b border-slate-200 bg-white px-4 py-3">
         <div className="grid grid-cols-2 gap-3">
         <label className="min-w-0 text-[10px] font-medium text-slate-600">Gestão
-          <span className="relative mt-0.5 block"><select aria-label="Gerente de Gestão" className={filterSelectClass} value={ga} onChange={(event) => { setGa(event.target.value); setCoord(''); }}>
-            <option value="">Todos</option>{options.gerencias.map((item) => <option key={item.chave} value={item.chave}>{item.descricao}</option>)}
-          </select><ChevronDown className="pointer-events-none absolute right-0 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" /></span>
+          <SelectField aria-label="Gerente de Gestão" className="mt-1" value={ga} onValueChange={(value) => { setGa(value); setCoord(''); }}
+            options={[{ value: '', label: 'Todos' }, ...options.gerencias.map((item) => ({ value: item.chave, label: item.descricao }))]} />
         </label>
         <label className="min-w-0 text-[10px] font-medium text-slate-600">Comercial III
-          <span className="relative mt-0.5 block"><select aria-label="Gerente Comercial III" className={filterSelectClass} value={coord} onChange={(event) => setCoord(event.target.value)}>
-            <option value="">Todos</option>{options.coordenacoes.filter((item) => !ga || item.chaveGerenciaArea === Number(ga)).map((item) => <option key={item.chave} value={item.chave}>{item.descricao}</option>)}
-          </select><ChevronDown className="pointer-events-none absolute right-0 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" /></span>
+          <SelectField aria-label="Gerente Comercial III" className="mt-1" value={coord} onValueChange={setCoord}
+            options={[{ value: '', label: 'Todos' }, ...options.coordenacoes.filter((item) => !ga || item.chaveGerenciaArea === Number(ga)).map((item) => ({ value: item.chave, label: item.descricao }))]} />
         </label>
       </div>
       </section>}
@@ -175,15 +169,16 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, onFoc
               <dd className="text-sm font-semibold tabular-nums text-slate-800">{format(data.summary.managerCount)}</dd>
             </div>
           </dl>
-          <p className="mt-2 text-[10px] leading-relaxed text-slate-500">Contagens sem duplicidade. Agências incluem vínculos atuais, mesmo sem lojas ativas.</p>
+          <p className="mt-2 text-[10px] leading-relaxed text-slate-500">Lojas ativas: Tradicional e Ilhas, sem duplicidade. Agências incluem vínculos atuais, mesmo sem lojas ativas.</p>
         </section>
         {data.summary.unmappedStoreCount > 0 && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">{format(data.summary.unmappedStoreCount)} lojas estão no total, mas não puderam compor o contorno por município inválido ou geometria ausente.</p>}
-        {shared && <section className="rounded-xl border border-slate-200 bg-white p-3 text-xs"><h3 className="font-semibold text-slate-900">Município compartilhado · {shared.municipalityCode}</h3><p className="mt-1 text-slate-600">Atendido por:</p><div className="mt-2 space-y-1">{data.items.filter((item) => shared.managerKeys.includes(item.chaveSupervisao)).map((item) => <button type="button" key={item.chaveSupervisao} onClick={() => focus(item.chaveSupervisao)} className="block text-left font-medium text-[#900F15] underline">{item.nome}</button>)}</div></section>}
+        {shared && <section className="rounded-xl border border-slate-200 bg-white p-3 text-xs"><h3 className="font-semibold text-slate-900">Município compartilhado · {shared.municipalityCode}</h3><p className="mt-1 text-slate-600">Atendido por:</p><div className="mt-2 space-y-1">{data.items.filter((item) => shared.managerKeys.includes(item.chaveSupervisao)).map((item) => <button type="button" key={item.chaveSupervisao} onClick={() => selectTerritory(item.chaveSupervisao)} aria-pressed={focus?.key === item.chaveSupervisao} className="block text-left font-medium text-[#900F15] underline">{item.nome}</button>)}</div></section>}
         <section aria-label="Comparação de gerentes" className="space-y-3 px-4 py-4">
           <div className="flex items-end justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#900F15]">Comparação</p><h3 className="mt-0.5 text-sm font-bold text-slate-950">Gerentes Comerciais</h3></div><span className="text-[11px] font-medium text-slate-500">{rows.length} resultados</span></div>
           <div className="flex gap-2">
             <div className="relative min-w-0 flex-1"><Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" /><input aria-label="Buscar gerente" placeholder="Buscar gerente…" value={search} onChange={(event) => setSearch(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-xs shadow-sm outline-none transition placeholder:text-slate-400 focus:border-[#CC092F] focus:ring-4 focus:ring-red-100" /></div>
-            <div className="relative w-[142px] shrink-0"><select aria-label="Ordenar gerentes" value={sort} onChange={(event) => setSort(event.target.value as typeof sort)} className={sortSelectClass}><option value="storeCount">Mais lojas</option><option value="municipalityCount">Mais municípios</option><option value="agencyCount">Mais agências</option><option value="nome">Nome A–Z</option></select><ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /></div>
+            <SelectField aria-label="Ordenar gerentes" value={sort} onValueChange={(value) => setSort(value as typeof sort)} className="h-10 w-[142px] shrink-0"
+              options={[{ value: 'storeCount', label: 'Mais lojas' }, { value: 'municipalityCount', label: 'Mais municípios' }, { value: 'agencyCount', label: 'Mais agências' }, { value: 'nome', label: 'Nome A–Z' }]} />
           </div>
           <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-[10px] shadow-sm">
             <span className="flex items-center gap-2 font-medium text-slate-600"><span className="flex h-5 w-5 items-center justify-center rounded-md bg-red-50 text-[#CC092F]"><Check className="h-3 w-3" /></span><strong className="text-slate-900">{selectedInScope}</strong> de {data.items.length} no mapa</span>
@@ -193,11 +188,11 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, onFoc
           <div className="space-y-2.5">
           {rows.map((item) => {
             const isSelected = selected.includes(item.chaveSupervisao);
-            const isHighlighted = highlighted === item.chaveSupervisao;
+            const isHighlighted = focus?.key === item.chaveSupervisao && isSelected;
             return <article key={item.chaveSupervisao} className={cn('group overflow-hidden rounded-lg border bg-white transition-colors', isHighlighted ? 'border-[#CC092F] ring-1 ring-red-100' : 'border-slate-200 hover:border-slate-300')}>
             <div className="flex items-start gap-3 px-3.5 py-3">
               <span className="mt-0.5 h-8 w-1 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
-              <button type="button" onClick={() => focus(item.chaveSupervisao)} aria-label={`Localizar ${item.nome} no mapa`} className="flex min-w-0 flex-1 items-start gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CC092F]">
+              <button type="button" onClick={() => selectTerritory(item.chaveSupervisao)} aria-pressed={isHighlighted} aria-label={`${isHighlighted ? 'Desselecionar' : 'Selecionar'} ${item.nome} no mapa`} className="flex min-w-0 flex-1 items-start gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CC092F]">
                 <span className="min-w-0 flex-1"><span className="block text-[13px] font-semibold leading-5 text-slate-900 transition group-hover:text-[#900F15]">{item.nome}</span><span className="mt-0.5 block text-[11px] leading-4 text-slate-500">{item.gerenteComercial || 'Gerente comercial não informado'}</span></span>
                 <ArrowUpRight aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400 transition group-hover:text-[#900F15]" />
               </button>

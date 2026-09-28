@@ -25,6 +25,7 @@ import {
   type TutorialPanelScreenEventDetail,
 } from './tutorialEvents';
 import { getTutorial, onboardingTutorial, tutorialRegistry } from './tutorialRegistry';
+import { TUTORIAL_TARGETS } from './tutorialSelectors';
 import type { TutorialDefinition, TutorialProgress } from './tutorialTypes';
 import './tutorial.css';
 
@@ -107,7 +108,23 @@ function createDriveSteps(
   definition: TutorialDefinition,
 ): DriveStep[] {
   return definition.steps.map((step) => {
+    const hasMarkerPulse = step.target === TUTORIAL_TARGETS.mapAgenciesToggle
+      || step.target === TUTORIAL_TARGETS.mapStoresToggle;
     const driveStep: DriveStep = {
+      onHighlightStarted: (element, _step, { driver: activeDriver }) => {
+        if (hasMarkerPulse) {
+          element?.setAttribute('data-tutorial-marker-pulse',
+            step.target === TUTORIAL_TARGETS.mapAgenciesToggle ? 'agency' : 'store');
+        }
+        activeDriver.setConfig({
+          ...activeDriver.getConfig(),
+          stagePadding: hasMarkerPulse ? 24 : 8,
+          stageRadius: hasMarkerPulse ? 999 : 14,
+        });
+      },
+      onDeselected: (element) => {
+        element?.removeAttribute('data-tutorial-marker-pulse');
+      },
       ...(step.target ? {
       // Driver.js usa seu alvo central quando a função retorna nulo. O cast
       // mantém a tipagem da biblioteca sem perder esse fallback nativo.
@@ -258,7 +275,9 @@ export const TutorialProvider: React.FC<React.PropsWithChildren> = ({ children }
         overlayColor: '#020617',
         overlayOpacity: 0.72,
         allowClose: true,
-        overlayClickBehavior: 'close',
+        overlayClickBehavior: () => {
+          // Cliques na área cinza mantêm o tutorial na etapa atual.
+        },
         allowKeyboardControl: true,
         stagePadding: 8,
         stageRadius: 14,
@@ -345,6 +364,9 @@ export const TutorialProvider: React.FC<React.PropsWithChildren> = ({ children }
         },
         onCloseClick: () => stopRef.current(),
         onDestroyed: () => {
+          document.querySelectorAll('[data-tutorial-marker-pulse]').forEach((element) => {
+            element.removeAttribute('data-tutorial-marker-pulse');
+          });
           if (autoAdvanceTimerRef.current != null) {
             window.clearTimeout(autoAdvanceTimerRef.current);
             autoAdvanceTimerRef.current = null;

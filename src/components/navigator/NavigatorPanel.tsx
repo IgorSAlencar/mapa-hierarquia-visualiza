@@ -2,7 +2,6 @@ import React from 'react';
 import type { CSSProperties } from 'react';
 import {
   BarChart3,
-  Building2,
   ChevronRight,
   ClipboardList,
   Layers,
@@ -17,7 +16,7 @@ import { mergeHeaderDrag } from '@/components/navigator/mergeHeaderDrag';
 import { useAuth } from '@/context/AuthContext';
 import { canViewTerritories } from '@/lib/territoryApi';
 
-export type NavigatorSection = 'visitas' | 'planejar' | 'comparar' | 'distancia' | 'heatmap';
+export type NavigatorSection = 'visitas' | 'planejar' | 'comparar' | 'distancia' | 'heatmap' | 'pade-equipe';
 
 interface ProductItem {
   id: string;
@@ -43,8 +42,6 @@ const ProductionMapIcon: React.FC<React.HTMLAttributes<HTMLSpanElement>> = ({
 );
 
 const PRODUCTS: ProductItem[] = [
-  { id: 'corbans-ativos', label: 'CorBans Ativos', icon: Building2, accent: 'text-blue-600 bg-blue-50/90 border-blue-100' },
-  { id: 'pade-adm', label: 'PADE ADM', icon: ClipboardList, accent: 'text-teal-600 bg-teal-50/90 border-teal-100' },
   { id: 'heatmap', label: 'Mapa de produção', icon: ProductionMapIcon, accent: 'text-sky-700 bg-sky-50/90 border-sky-200', section: 'heatmap' },
 ];
 
@@ -135,7 +132,7 @@ const NavigatorPanel: React.FC<NavigatorPanelProps> = ({
 
       <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
         <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Produtos</p>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-1 gap-2">
           {PRODUCTS.map((product) => (
             (() => {
               const isClickable = Boolean(product.section);

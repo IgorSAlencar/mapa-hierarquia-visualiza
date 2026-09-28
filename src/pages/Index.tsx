@@ -2,9 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom';
 import MapComponent from '@/components/MapComponent';
 import { ProgramsHud } from '@/components/ProgramsHud';
+import PadeTeamPanel from '@/components/navigator/PadeTeamPanel';
+import { canOpenPadePanel, type PadeSelection, type PadePortfolioMapState, type PadePlaceSelection } from '@/lib/padeTeam';
+import { canViewPadePerformance } from '@/lib/padePerformance';
 import NavigatorPanel, { type NavigatorSection } from '@/components/navigator/NavigatorPanel';
 import CompararAreasPanel from '@/components/navigator/CompararAreasPanel';
 import { canViewTerritories, type TerritoryMapState, type TerritoryFocus, type SharedTerritory } from '@/lib/territoryApi';
+import { toggleTerritoryFocus } from '@/lib/territorySelection';
 import VisitasRoteirosPanel from '@/components/navigator/VisitasRoteirosPanel';
 import MultiRouteMapLegend from '@/components/navigator/MultiRouteMapLegend';
 import VisitStopDetailCard from '@/components/navigator/VisitStopDetailCard';
@@ -154,6 +158,16 @@ const Index = () => {
 
   const [navigatorMinimized, setNavigatorMinimized] = useState(true);
   const [activeSection, setActiveSection] = useState<NavigatorSection | null>(null);
+  const [padeSelection, setPadeSelection] = useState<PadeSelection>({ indicator: null, view: 'monthly' });
+  const [padePortfolioState, setPadePortfolioState] = useState<PadePortfolioMapState | null>(null);
+  const [padeExpanded, setPadeExpanded] = useState(true);
+  const [padeMapError, setPadeMapError] = useState<string | null>(null);
+  const handlePadePlaceSelect = useCallback((focus: PadePlaceSelection | null) => {
+    setPadePortfolioState((current) => current ? { ...current, focus } : null);
+  }, []);
+  const handlePadeMapChange = useCallback((state: PadePortfolioMapState | null) => {
+    setPadePortfolioState(state); setPadeMapError(null);
+  }, []);
   const [visitsPanelExpanded, setVisitsPanelExpanded] = useState(true);
   const [activeRoute, setActiveRoute] = useState<VisitRoute | null>(null);
   const [routeMapView, setRouteMapView] = useState<VisitRouteMapView | null>(null);
@@ -194,9 +208,14 @@ const Index = () => {
     if (territoryDataRef.current !== (state?.data ?? null)) {
       setTerritoryShared(null);
       setTerritoryFocus(null);
+    } else {
+      setTerritoryFocus((current) => current && state?.selectedKeys.includes(current.key) ? current : null);
     }
     territoryDataRef.current = state?.data ?? null;
     setTerritoryState(state);
+  }, []);
+  const handleTerritorySelect = useCallback((key: number) => {
+    setTerritoryFocus((current) => toggleTerritoryFocus(current, key, Date.now()));
   }, []);
   const [heatmapMetrics, setHeatmapMetrics] = useState<ProductionHeatmapMetric[]>([]);
   const [heatmapPeriods, setHeatmapPeriods] = useState<number[]>([]);
@@ -562,6 +581,9 @@ const Index = () => {
   };
 
   const handleSelectSection = (section: NavigatorSection | null) => {
+    if (section === 'pade-equipe' && !canOpenPadePanel(user)) return;
+    if (section !== 'pade-equipe') { setPadePortfolioState(null); setPadeMapError(null); }
+    if (section === 'pade-equipe') { setNavigatorMinimized(true); setPadeExpanded(true); }
     if (section === 'comparar' && !canViewTerritories(user)) return;
     const leavingComparar = activeSection === 'comparar' && section !== 'comparar';
     const leavingPlanner = activeSection === 'planejar' && section !== 'planejar';
@@ -949,7 +971,7 @@ const Index = () => {
 
   const navigatorOverlays = (
     <>
-      {treatmentOpen ? treatmentRoutePanel : activeSection === 'visitas' || activeSection === 'comparar' ? null : navigatorMinimized ? (
+      {treatmentOpen ? treatmentRoutePanel : activeSection === 'visitas' || activeSection === 'comparar' || activeSection === 'pade-equipe' ? null : navigatorMinimized ? (
         <NavigatorPanel
           minimized
           onMinimize={handleNavigatorMinimize}
@@ -973,12 +995,18 @@ const Index = () => {
 
       {/* Visitas substitui o painel Navegar e reutiliza sua posição enquanto o menu fica recolhido. */}
       {!treatmentOpen && visitasRoteirosPanel}
+      {!treatmentOpen && activeSection === 'pade-equipe' && user && canOpenPadePanel(user) && (
+        <PadeTeamPanel user={user} selection={padeSelection} onSelectionChange={setPadeSelection}
+          onClose={() => handleSelectSection(null)} onExpandedChange={setPadeExpanded}
+          mapState={padePortfolioState} onMapChange={handlePadeMapChange} mapError={padeMapError} />
+      )}
       {!treatmentOpen && activeSection === 'comparar' && canViewTerritories(user) && (
         <CompararAreasPanel
           onBack={() => { handleSelectSection(null); setNavigatorMinimized(false); }}
           onClose={() => handleSelectSection(null)}
           onMapChange={handleTerritoryMapChange}
-          onFocus={setTerritoryFocus}
+          focus={territoryFocus}
+          onSelect={handleTerritorySelect}
           onExpandedChange={setTerritoryExpanded}
           shared={territoryShared}
           mapError={territoryMapError}
@@ -1265,9 +1293,13 @@ const Index = () => {
           plannerStoreClassifications={plannerStoreClassifications}
           plannerResultsPanelExpanded={plannerResultsPanelExpanded}
           treatmentPanelOpen={treatmentOpen}
-          leftManagementPanelExpanded={(activeSection === 'visitas' && visitsPanelExpanded) || (activeSection === 'comparar' && territoryExpanded)}
+          leftManagementPanelExpanded={(activeSection === 'visitas' && visitsPanelExpanded) || (activeSection === 'comparar' && territoryExpanded) || (activeSection === 'pade-equipe' && padeExpanded)}
+          padePortfolioState={activeSection === 'pade-equipe' ? padePortfolioState : null}
+          onPadePlaceSelect={handlePadePlaceSelect}
+          onPadeMapError={setPadeMapError}
           territoryState={activeSection === 'comparar' ? territoryState : null}
           territoryFocus={territoryFocus}
+          onTerritorySelect={handleTerritorySelect}
           onTerritorySharedSelect={setTerritoryShared}
           onTerritoryMapError={setTerritoryMapError}
           territoryPanelActive={activeSection === 'comparar'}
@@ -1281,7 +1313,8 @@ const Index = () => {
           onCompareSupervisionAreasChange={handleCompareActiveChange}
           navigatorOverlays={navigatorOverlays}
         />
-        {activeSection === null && <ProgramsHud />}
+        {activeSection === null && canViewPadePerformance(user) && <ProgramsHud user={user} selection={padeSelection}
+          onSelectionChange={setPadeSelection} onOpenPanel={(selection) => { setPadeSelection(selection); handleSelectSection('pade-equipe'); }} />}
         {activeSection === 'visitas' && routeMapView && routeMapView.items.length > 0 && (
           <div
             className={cn(

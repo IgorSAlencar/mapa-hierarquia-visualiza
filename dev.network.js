@@ -1,4 +1,6 @@
-const DEFAULT_DEV_BASE_URL = 'http://192.168.15.6';
+import 'dotenv/config';
+
+const DEFAULT_DEV_BASE_URL = 'http://127.0.0.1';
 
 function normalizeBaseUrl(value) {
   const raw = (value ?? '').trim();

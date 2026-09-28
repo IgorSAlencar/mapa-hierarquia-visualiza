@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { SelectField } from '@/components/ui/select-field';
 import {
   ArrowLeft,
   ArrowRightLeft,
@@ -914,26 +915,17 @@ const StoreProductionChart: React.FC<StoreProductionChartProps> = ({
             >
               Produção mensal
             </label>
-            <select
+            <SelectField
               id={`store-production-metric-${chaveLoja}`}
               value={metricSelectValue}
-              onChange={(event) =>
-                setMetricKey(event.target.value as SelectedStoreProductionMetricKey)
+              onValueChange={(value) =>
+                setMetricKey(value as SelectedStoreProductionMetricKey)
               }
-              className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 shadow-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+              className="h-8 text-[11px]"
               aria-label="Produto exibido no gráfico"
-            >
-              <option value="">Selecione</option>
-              {SELECTABLE_METRIC_GROUPS.map((group) => (
-                <optgroup key={group.label} label={group.label}>
-                  {group.metrics.map((item) => (
-                    <option key={item.key} value={item.key}>
-                      {item.productLabel || item.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
+              options={[{ value: '', label: 'Selecione' }, ...SELECTABLE_METRIC_GROUPS.flatMap((group) =>
+                group.metrics.map((item) => ({ value: item.key, label: item.productLabel || item.label, group: group.label })))]}
+            />
 
             {showMeasureToggle ? (
               <div

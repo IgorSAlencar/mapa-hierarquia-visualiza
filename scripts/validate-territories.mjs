@@ -5,7 +5,7 @@ import { pool, poolConnect } from '../server/db/sqlServer.js';
 import { requireAuth } from '../server/auth/authMiddleware.js';
 import { createSession } from '../server/auth/sessionStore.js';
 import { getTerritoryData } from '../server/services/territoryService.js';
-import { previousTerritoryPeriod } from '../server/domain/territory.js';
+import { buildTerritoryData, previousTerritoryPeriod } from '../server/domain/territory.js';
 import { fetchTerritorySnapshot } from '../server/repositories/territoryRepository.js';
 
 // Read-only integration validation against the configured SQL environment.
@@ -23,12 +23,26 @@ try {
         DECLARE @FixtureStructure TABLE(CHAVE_SUPERVISAO int, DESC_SUPERVISAO varchar(30), CHAVE_COORDENACAO int, DESC_COORDENACAO varchar(30), CHAVE_GERENCIA_AREA int, DESC_GERENCIA_AREA varchar(30), COD_AG bigint);
         INSERT @FixtureStructure VALUES(100,'GC A',10,'Coord',1,'Gestão',1),(100,'GC A',10,'Coord',1,'Gestão',1),(200,'GC B',10,'Coord',1,'Gestão',2),(300,'GC C',20,'Coord 2',1,'Gestão',3);
         DECLARE @FixtureIndicators TABLE(PERIODO bigint, CHAVE_LOJA bigint, QTD_ATIVOS bigint);
-        INSERT @FixtureIndicators VALUES(202608,1,1),(202608,1,1),(202608,2,0),(202608,3,NULL),(202608,4,-1),(202609,5,1),(202607,6,1),(202608,7,2),(202608,8,0),(202608,8,1);
-        DECLARE @FixtureStores TABLE(CHAVE_LOJA bigint, COD_AG_LOJA bigint, CD_MUNIC varchar(20));
-        INSERT @FixtureStores VALUES(1,1,'4101002'),(1,1,'4101002'),(2,1,'4101002'),(3,1,'4101002'),(4,1,'4101002'),(5,1,'4101002'),(6,1,'4101002'),(7,1,NULL),(8,2,'4101002');
+        INSERT @FixtureIndicators VALUES(202608,1,1),(202608,1,1),(202608,2,0),(202608,3,NULL),(202608,4,-1),(202609,5,1),(202607,6,1),(202608,7,2),(202608,8,0),(202608,8,1),
+          (202608,9,1),(202608,10,1),(202608,11,1),(202608,12,1),(202608,13,1);
+        DECLARE @FixtureStores TABLE(CHAVE_LOJA bigint, COD_AG_LOJA bigint, CD_MUNIC varchar(20), NOME_LOJA nvarchar(40), TIPO_POSTO nvarchar(40));
+        INSERT @FixtureStores VALUES(1,1,'4101002','Loja 1','Tradicional'),(1,1,'4101002','Loja 1','Tradicional'),
+          (2,1,'4101002','Loja 2','Tradicional'),(3,1,'4101002','Loja 3','Ilha'),(4,1,'4101002','Loja 4','Tradicional'),
+          (5,1,'4101002','Loja 5','Tradicional'),(6,1,'4101002','Loja 6','Tradicional'),(7,1,NULL,'Loja 7','Ilha'),(8,2,'4101002','Loja 8',' Tradicional '),
+          (9,1,'4101200','Rede','Gerenciada'),(10,1,'4101200','Exclusiva','Exclusivo'),(11,1,'4101200','Mesa',N'Mesa de Negócios'),
+          (12,1,'4101200','Sem tipo',NULL),(13,1,'4101200','Tipo vazio','');
+        DECLARE @FixtureSupervisors TABLE(CHAVE_SUPERVISAO int, NOME_FUNC nvarchar(40));
+        INSERT @FixtureSupervisors VALUES(100,'Gerente A'),(200,'Gerente B'),(300,'Gerente C');
+        DECLARE @FixtureStoreCoords TABLE(CHAVE_LOJA bigint, LONGITUDE float, LATITUDE float);
+        INSERT @FixtureStoreCoords SELECT DISTINCT CHAVE_LOJA,-48,-25 FROM @FixtureStores;
+        DECLARE @FixtureAgencies TABLE(COD_AG bigint, NOME_AG nvarchar(40), LONGITUDE float, LATITUDE float);
+        INSERT @FixtureAgencies VALUES(1,'Agência 1',-48,-25),(2,'Agência 2',-48,-25),(3,'Agência 3',-48,-25);
         ${query.replaceAll('MESU..CONS_DISTRIBUICAO_ENTIDADES', '@FixtureStructure')
           .replaceAll('DATAWAREHOUSE..TB_INDICADORES_BE', '@FixtureIndicators')
-          .replaceAll('DATALAKE..DL_BRADESCO_EXPRESSO', '@FixtureStores')}
+          .replaceAll('DATALAKE..DL_BRADESCO_EXPRESSO', '@FixtureStores')
+          .replaceAll('TESTE..TB_COORD_SUP', '@FixtureSupervisors')
+          .replaceAll('TESTE..TB_COORD_BE_IGOR', '@FixtureStoreCoords')
+          .replaceAll('TESTE..TB_COORD_AG_IGOR', '@FixtureAgencies')}
       `),
     };
   }
@@ -36,6 +50,15 @@ try {
   assert.equal(fixture.available, true);
   assert.deepEqual(fixture.stores.map((row) => Number(row.chaveLoja)).sort((a, b) => a - b), [1, 7, 8]);
   assert.equal(fixture.structure.length, 3, 'duplicate structure rows do not multiply counts');
+  assert.deepEqual(fixture.storePoints.map((point) => Number(point.chaveLoja)).sort((a, b) => a - b), [1, 7, 8]);
+  const fixtureData = buildTerritoryData({ ...fixture, period: 202608,
+    mesh: new Map([['4101002', { type: 'Feature', properties: {}, geometry: {
+      type: 'Polygon', coordinates: [[[-49,-26],[-48,-26],[-48,-25],[-49,-25],[-49,-26]]],
+    } }]]) });
+  assert.equal(fixtureData.summary.storeCount, 3, 'overview includes only active Tradicional and Ilha stores');
+  assert.deepEqual(fixtureData.items.map((item) => item.storeCount), [2, 1, 0], 'cards use the same store universe');
+  assert.equal(fixtureData.summary.municipalityCount, 1, 'other store types cannot add municipalities');
+  assert.equal(fixtureData.storePoints.features.length, 3, 'map markers use the same store universe');
   const absent = await fetchTerritorySnapshot({ user: admin, period: 202606 }, fixtureRequest());
   assert.equal(absent.available, false);
   assert.deepEqual(absent.stores, []);
@@ -48,12 +71,24 @@ try {
       COUNT(DISTINCT CASE WHEN LEN(LTRIM(RTRIM(s.CD_MUNIC))) = 7 THEN s.CD_MUNIC END) AS municipalities
     FROM DATALAKE..DL_BRADESCO_EXPRESSO s
     WHERE s.CHAVE_LOJA IN (SELECT CHAVE_LOJA FROM DATAWAREHOUSE..TB_INDICADORES_BE WHERE PERIODO = @period AND QTD_ATIVOS > 0)
+      AND LTRIM(RTRIM(s.TIPO_POSTO)) IN (N'Tradicional', N'Ilha')
       AND s.COD_AG_LOJA IN (SELECT COD_AG FROM MESU..CONS_DISTRIBUICAO_ENTIDADES WHERE CHAVE_SUPERVISAO > 0);
     SELECT COUNT(DISTINCT COD_AG) AS agencies FROM MESU..CONS_DISTRIBUICAO_ENTIDADES WHERE CHAVE_SUPERVISAO > 0;
+    SELECT ent.CHAVE_SUPERVISAO AS managerKey, COUNT(DISTINCT s.CHAVE_LOJA) AS stores
+    FROM MESU..CONS_DISTRIBUICAO_ENTIDADES ent
+    LEFT JOIN (
+      SELECT CHAVE_LOJA, COD_AG_LOJA FROM DATALAKE..DL_BRADESCO_EXPRESSO
+      WHERE LTRIM(RTRIM(TIPO_POSTO)) IN (N'Tradicional', N'Ilha')
+        AND CHAVE_LOJA IN (SELECT CHAVE_LOJA FROM DATAWAREHOUSE..TB_INDICADORES_BE WHERE PERIODO = @period AND QTD_ATIVOS > 0)
+    ) s ON s.COD_AG_LOJA = ent.COD_AG
+    WHERE ent.CHAVE_SUPERVISAO > 0
+    GROUP BY ent.CHAVE_SUPERVISAO;
   `);
   assert.equal(data.summary.storeCount, independent.recordsets[0][0].stores);
   assert.equal(data.summary.municipalityCount, independent.recordsets[0][0].municipalities);
   assert.equal(data.summary.agencyCount, independent.recordsets[1][0].agencies);
+  const countsByManager = new Map(independent.recordsets[2].map((row) => [Number(row.managerKey), row.stores]));
+  for (const item of data.items) assert.equal(item.storeCount, countsByManager.get(item.chaveSupervisao), `card ${item.chaveSupervisao}`);
   console.log(JSON.stringify({ role: 'admin', period, ms: Date.now() - started, ...data.summary }));
   const users = [];
   for (const [role, table, column] of [

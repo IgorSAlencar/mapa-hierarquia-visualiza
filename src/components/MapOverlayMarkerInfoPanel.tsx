@@ -315,11 +315,11 @@ function AgencySelectedInfoCard({
   const [detail, setDetail] = useState<AgencyDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [minimized, setMinimized] = useState(false);
+  const [minimized, setMinimized] = useState(true);
 
   useEffect(() => {
     const controller = new AbortController();
-    setMinimized(false);
+    setMinimized(true);
     setLoading(true);
     setError(null);
     setDetail(null);

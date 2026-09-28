@@ -149,6 +149,9 @@ import {
 import { isCompareScopeHierarchy } from '@/lib/compareAreasScope';
 import { useTerritoryMap } from '@/hooks/useTerritoryMap';
 import { useTerritoryOverlayPoints } from '@/hooks/useTerritoryOverlayPoints';
+import { usePadePortfolioMap } from '@/hooks/usePadePortfolioMap';
+import { usePadePortfolioPoints } from '@/hooks/usePadePortfolioPoints';
+import type { PadePlaceSelection, PadePortfolioMapState } from '@/lib/padeTeam';
 import type { TerritoryMapState, TerritoryFocus, SharedTerritory } from '@/lib/territoryApi';
 import {
   fetchSupervisoesForCompareScope,
@@ -2723,10 +2726,14 @@ interface MapComponentProps {
   treatmentPanelOpen?: boolean;
   /** Sidebar de gestão aberta à esquerda; desloca a busca do mapa no desktop. */
   leftManagementPanelExpanded?: boolean;
+  padePortfolioState?: PadePortfolioMapState | null;
+  onPadePlaceSelect?: (place: PadePlaceSelection | null) => void;
+  onPadeMapError?: (message: string | null) => void;
   territoryState?: TerritoryMapState | null;
   territoryFocus?: TerritoryFocus | null;
   territoryPanelActive?: boolean;
   onTerritorySharedSelect?: (shared: SharedTerritory | null) => void;
+  onTerritorySelect?: (key: number) => void;
   onTerritoryMapError?: (message: string | null) => void;
   onPlannerStoresChange?: (points: SqlMapPoint[]) => void;
   onPlannerStoresLoadingChange?: (loading: boolean) => void;
@@ -2948,10 +2955,14 @@ const MapComponent: React.FC<MapComponentProps> = ({
   plannerResultsPanelExpanded = false,
   treatmentPanelOpen = false,
   leftManagementPanelExpanded = false,
+  padePortfolioState = null,
+  onPadePlaceSelect,
+  onPadeMapError,
   territoryState = null,
   territoryFocus = null,
   territoryPanelActive = false,
   onTerritorySharedSelect,
+  onTerritorySelect,
   onTerritoryMapError,
   onPlannerStoresChange,
   onPlannerStoresLoadingChange,
@@ -3171,11 +3182,17 @@ const MapComponent: React.FC<MapComponentProps> = ({
   >([]);
   const [sqlStorePoints, setSqlStorePoints] = useState<SqlMapPoint[]>([]);
   const territoryPoints = useTerritoryOverlayPoints(territoryPanelActive ? territoryState : null, territoryFocus);
+  const padePoints = usePadePortfolioPoints(padePortfolioState);
   const [territoryMarkerVisibility, setTerritoryMarkerVisibility] = useState({ agencies: true, stores: true });
-  const agenciesOverlayVisible = territoryPanelActive
+  const [padeMarkerVisibility, setPadeMarkerVisibility] = useState({ agencies: true, stores: true });
+  const padePortfolioActive = padePortfolioState !== null;
+  const agenciesOverlayVisible = padePortfolioActive ? padeMarkerVisibility.agencies : territoryPanelActive
     ? territoryPoints.managerKey != null && territoryMarkerVisibility.agencies : overlayAgencias;
-  const storesOverlayVisible = territoryPanelActive
+  const storesOverlayVisible = padePortfolioActive ? padeMarkerVisibility.stores : territoryPanelActive
     ? territoryPoints.managerKey != null && territoryMarkerVisibility.stores : overlayLojas;
+  useEffect(() => {
+    if (padePortfolioActive) setPadeMarkerVisibility({ agencies: true, stores: true });
+  }, [padePortfolioActive]);
   /** Lojas temporárias do planejador; não altera os toggles/filtros globais do mapa. */
   const [plannerStorePoints, setPlannerStorePoints] = useState<SqlMapPoint[]>([]);
   const [plannerStoresLoading, setPlannerStoresLoading] = useState(false);
@@ -3224,6 +3241,18 @@ const MapComponent: React.FC<MapComponentProps> = ({
   /** Coordenadas da agência selecionada — badge ampliado e halo pulsante exclusivos. */
   const [selectedAgencyHighlightPoint, setSelectedAgencyHighlightPoint] =
     useState<SqlMapPoint | null>(null);
+  const activeStoreHighlightPoint = padePortfolioState
+    ? padePortfolioState.focus?.kind === 'loja'
+      ? padePoints.stores.find((point) => point.chaveLoja === padePortfolioState.focus!.id) ?? null : null
+    : selectedStoreHighlightPoint;
+  const activeAgencyHighlightPoint = padePortfolioState
+    ? padePortfolioState.focus?.kind === 'agencia'
+      ? padePoints.agencies.find((point) => point.codAg === padePortfolioState.focus!.id) ?? null : null
+    : selectedAgencyHighlightPoint;
+  // A seleção da carteira também alimenta o card completo abaixo dos controles do mapa.
+  const activeOverlayMarkerSelection = padePortfolioState
+    ? activeStoreHighlightPoint ? storePopupInfoFromPoint(activeStoreHighlightPoint) : null
+    : overlayMarkerSelection;
   const storeSelectionHydrationGenerationRef = useRef(0);
   const selectStorePointRef = useRef<
     (point: SqlMapPoint, initialInfo?: StorePopupInfo | null) => void
@@ -3367,6 +3396,10 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const mapTransitionTimerRef = useRef<number | null>(null);
   const mapTransitionStartRef = useRef<number>(Date.now());
   const [mapReadyVersion, setMapReadyVersion] = useState(0);
+  const padePortfolioRef = useRef(padePortfolioState);
+  padePortfolioRef.current = padePortfolioState;
+  usePadePortfolioMap({ mapRef: map, version: mapReadyVersion, state: padePortfolioState,
+    expanded: leftManagementPanelExpanded, onSelect: onPadePlaceSelect, onError: onPadeMapError });
   useEffect(() => {
     const mapInstance = map.current;
     if (!mapInstance || overlaySeatHierarchyRef.current?.chaveSupervisao != null) return;
@@ -3380,9 +3413,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
   }, [mapReadyVersion, overlaySeatFilterKey]);
   useTerritoryMap({ mapRef: map, version: mapReadyVersion, state: territoryState,
     focus: territoryFocus, expanded: leftManagementPanelExpanded,
-    onShared: onTerritorySharedSelect, onError: onTerritoryMapError });
+    onSelect: onTerritorySelect, onShared: onTerritorySharedSelect, onError: onTerritoryMapError });
   const territoryPanelActiveRef = useRef(territoryPanelActive);
-  territoryPanelActiveRef.current = territoryPanelActive;
+  territoryPanelActiveRef.current = territoryPanelActive || padePortfolioState !== null;
   const mapStyleSwapPreserveRef = useRef(false);
   const preservedCameraForStyleSwapRef = useRef<SavedMapCamera | null>(null);
   const [isMapTransitionLoading, setIsMapTransitionLoading] = useState(true);
@@ -3502,6 +3535,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const expressoMetrics = sqlExpressoMetrics ?? fallbackExpressoMetrics;
 
   const filteredRegionAgencias = useMemo(() => {
+    if (padePortfolioState) return padePoints.agencies;
     if (territoryPanelActive) {
       const key = normalizeCodAgKey(storeFilterCodAg);
       return key ? territoryPoints.agencies.filter((point) => normalizeCodAgKey(point.codAg) === key) : territoryPoints.agencies;
@@ -3528,6 +3562,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
     }
     return points;
   }, [
+    padePortfolioState,
+    padePoints.agencies,
     territoryPanelActive,
     territoryPoints.agencies,
     sqlAgencyPoints,
@@ -3926,6 +3962,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const seatLegendGc3Detail = seatLegendCoordenacaoFilter != null;
   const seatLegendGgDetail = seatLegendGerenciaFilter != null;
   const filteredRegionLojas = useMemo(() => {
+    if (padePortfolioState) return padePoints.stores;
     const visibleSegments = new Set(selectedStoreSegments);
     const applySegmentFilter = (points: SqlMapPoint[]) =>
       points.filter((point) => visibleSegments.has(resolveStoreSegment(point)));
@@ -3952,6 +3989,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
     }
     return points;
   }, [
+    padePortfolioState,
+    padePoints.stores,
     territoryPanelActive,
     territoryPoints.stores,
     sqlStorePoints,
@@ -5320,6 +5359,10 @@ const MapComponent: React.FC<MapComponentProps> = ({
   }, [selectedStateLabel, selectedCityLabel]);
 
   const dismissMapMarkerDock = () => {
+    if (padePortfolioState) {
+      onPadePlaceSelect?.(null);
+      return;
+    }
     if (storeFilterCodAg) {
       void clearStoreAgencyFilter();
       return;
@@ -5510,6 +5553,10 @@ const MapComponent: React.FC<MapComponentProps> = ({
   };
 
   const handleToggleAgencias = async () => {
+    if (padePortfolioState) {
+      setPadeMarkerVisibility((current) => ({ ...current, agencies: !current.agencies }));
+      return;
+    }
     if (territoryPanelActive) {
       setTerritoryMarkerVisibility((current) => ({ ...current, agencies: !current.agencies }));
       return;
@@ -5600,6 +5647,11 @@ const MapComponent: React.FC<MapComponentProps> = ({
   };
 
   const handleToggleLojas = async () => {
+    if (padePortfolioState) {
+      setPadeMarkerVisibility((current) => ({ ...current, stores: !current.stores }));
+      setStoreSegmentMenuOpen(false);
+      return;
+    }
     if (territoryPanelActive) {
       setTerritoryMarkerVisibility((current) => ({ ...current, stores: !current.stores }));
       setStoreSegmentMenuOpen(!storesOverlayVisible);
@@ -6510,6 +6562,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           lngLat: mapboxgl.LngLatLike,
           shiftKey = false
         ): boolean => {
+          if (padePortfolioRef.current) return true;
           if (shiftKey && distanceAnalysisModeRef.current) {
             const agencyFeature = pickAgencyFeatureAtPoint(m, point);
             if (agencyFeature) {
@@ -7852,6 +7905,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
         addPlannerPriorityBadgeLayers(m);
 
         const onRegionOverlayMarkerClick = (e: mapboxgl.MapLayerMouseEvent) => {
+          if (padePortfolioRef.current) return;
           e.originalEvent?.stopPropagation();
           const fallback = (e.features?.[0] as GeoJSON.Feature | undefined) ?? null;
           const f = takeVisibleHoverFeatureForClick(e, fallback);
@@ -7869,6 +7923,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
         };
 
         const onRegionAgencyOverlayClick = (e: mapboxgl.MapLayerMouseEvent) => {
+          if (padePortfolioRef.current) return;
           e.originalEvent?.stopPropagation();
           const fallback =
             (e.features?.[0] as GeoJSON.Feature | undefined) ??
@@ -8480,10 +8535,10 @@ const MapComponent: React.FC<MapComponentProps> = ({
       syncOverlayGeoJsonSource(
         'region-overlay-lojas',
         'region-overlay-lojas-cir',
-        storesOverlayVisible || (!territoryPanelActive && productionStoresOverlayActive),
-        !territoryPanelActive && productionStoresOverlayActive ? productionFocusStorePoints : filteredRegionLojas
+        storesOverlayVisible || (!territoryPanelActive && !padePortfolioState && productionStoresOverlayActive),
+        !territoryPanelActive && !padePortfolioState && productionStoresOverlayActive ? productionFocusStorePoints : filteredRegionLojas
       );
-      if (territoryPanelActive) ensureMarkerLayerStackOrder(m);
+      if (territoryPanelActive || padePortfolioState) ensureMarkerLayerStackOrder(m);
     }, {
       sources: ['region-overlay-agencias', 'region-overlay-supervisores', 'region-overlay-lojas'],
       layers: ['region-overlay-agencias-cir', 'region-overlay-agencias-badge', 'region-overlay-supervisores-cir', 'region-overlay-lojas-cir'],
@@ -8494,6 +8549,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     overlaySupervisores,
     storesOverlayVisible,
     territoryPanelActive,
+    padePortfolioState,
     filteredRegionAgencias,
     filteredRegionSupervisores,
     filteredRegionLojas,
@@ -8575,7 +8631,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     const m = map.current;
     if (!m) return;
 
-    const highlightStores = selectedStoreHighlightPoint ? [selectedStoreHighlightPoint] : [];
+    const highlightStores = activeStoreHighlightPoint ? [activeStoreHighlightPoint] : [];
     const visible = highlightStores.length > 0;
     const cancelReadySync = runWhenMapStyleReady(m, () => {
       syncOverlayGeoJsonSource(
@@ -8630,13 +8686,13 @@ const MapComponent: React.FC<MapComponentProps> = ({
       cancelReadySync();
       window.cancelAnimationFrame(rafId);
     };
-  }, [mapReadyVersion, selectedStoreHighlightPoint, syncOverlayGeoJsonSource]);
+  }, [mapReadyVersion, activeStoreHighlightPoint, syncOverlayGeoJsonSource]);
 
   useEffect(() => {
     const m = map.current;
     if (!m) return;
 
-    const highlightAgencies = selectedAgencyHighlightPoint ? [selectedAgencyHighlightPoint] : [];
+    const highlightAgencies = activeAgencyHighlightPoint ? [activeAgencyHighlightPoint] : [];
     const visible = highlightAgencies.length > 0;
     const selectedAgencyLayerIds = [
       'selected-overlay-agencia-halo',
@@ -8691,7 +8747,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
       cancelReadySync();
       window.cancelAnimationFrame(rafId);
     };
-  }, [mapReadyVersion, selectedAgencyHighlightPoint, syncOverlayGeoJsonSource]);
+  }, [mapReadyVersion, activeAgencyHighlightPoint, syncOverlayGeoJsonSource]);
 
   useEffect(() => {
     const m = map.current;
@@ -9462,6 +9518,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
       <div
         className={cn(
           'absolute top-4 z-20 w-[min(95vw,380px)] transition-[left,opacity] duration-300',
+          padePortfolioActive && activeOverlayMarkerSelection?.kind === 'loja'
+            && 'z-40 max-h-[calc(100%-2rem)] overflow-y-auto overscroll-contain lg:z-20 lg:max-h-none lg:overflow-visible',
           leftManagementPanelExpanded
             ? 'hidden lg:block lg:left-[426px]'
             : 'left-4'
@@ -9711,11 +9769,11 @@ const MapComponent: React.FC<MapComponentProps> = ({
             </button>
             ) : null}
           </div>
-          {(!(plannerMode && plannerAgencyFocus) || overlayMarkerSelection?.kind === 'loja') && (
+          {(!(plannerMode && plannerAgencyFocus) || activeOverlayMarkerSelection?.kind === 'loja') && (
             <MapOverlayMarkerInfoPanel
-              storeFilterCodAg={storeFilterCodAg}
-              storeFilterAgencyName={storeFilterAgencyName}
-              overlayMarkerSelection={overlayMarkerSelection}
+              storeFilterCodAg={padePortfolioState ? null : storeFilterCodAg}
+              storeFilterAgencyName={padePortfolioState ? null : storeFilterAgencyName}
+              overlayMarkerSelection={activeOverlayMarkerSelection}
               storeCountOnMap={linkedStoreCountForAgency}
               overlayLojasActive={storesOverlayVisible}
               onDismiss={dismissMapMarkerDock}
@@ -9878,7 +9936,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
               : 'right-4'
         )}
       >
-        {canShowCommercialTeamOverlay &&
+        {!padePortfolioState && canShowCommercialTeamOverlay &&
         !plannerResultsPanelExpanded &&
         overlaySupervisores &&
         (seatLegendCompact ||
@@ -10076,7 +10134,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           territoryStoreCount={plannerTerritoryFocus ? visiblePlannerStorePoints.length : undefined}
           selectedStoreCount={visibleSelectedPlannerStoreCount}
         /> : null}
-        {compareSupervisionAreas && compareSupervisionsList.length > 0 ? (
+        {!padePortfolioState && compareSupervisionAreas && compareSupervisionsList.length > 0 ? (
           <div className="pointer-events-auto min-w-0 w-[min(280px,60vw)] shrink rounded-xl border border-slate-200 bg-white shadow-lg shadow-slate-900/10">
             <div className="flex items-start justify-between gap-2 px-3 pt-2.5 pb-1.5">
               <div className="min-w-0">
@@ -10156,7 +10214,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
               type="button"
               size="icon"
               onClick={clearSelectedState}
-              disabled={!hasMapSelection}
+              disabled={!hasMapSelection || padePortfolioState !== null}
               title={
                 hasMapSelection
                   ? 'Limpar seleção'
@@ -10170,7 +10228,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           </div>
         </div>
       </div>
-      {mapMarkers.length > 0 && (
+      {!padePortfolioState && mapMarkers.length > 0 && (
         <div className="absolute left-4 top-[152px] z-10 max-w-[240px] rounded-lg border border-border/60 bg-map-surface p-3 shadow-lg">
           <p className="text-sm font-medium">Camada comercial</p>
           <p className="mt-1 text-xs text-muted-foreground">

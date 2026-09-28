@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { SelectField } from '@/components/ui/select-field';
 import {
   AlertCircle,
   ArrowLeft,
@@ -1145,15 +1146,13 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
 
                     <label className="mt-2.5 flex items-center justify-between gap-3 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                       Ordenar por
-                      <select
+                      <SelectField
                         value={teamSort}
-                        onChange={(event) => setTeamSort(event.target.value as TeamSort)}
-                        className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-medium normal-case tracking-normal text-slate-700 outline-none focus:border-blue-400"
-                      >
-                        <option value="attention">Requer atenção</option>
-                        <option value="name">Nome</option>
-                        <option value="visits">Mais visitas planejadas</option>
-                      </select>
+                        onValueChange={(value) => setTeamSort(value as TeamSort)}
+                        aria-label="Ordenar por"
+                        className="h-8 w-[190px] text-[11px] normal-case tracking-normal"
+                        options={[{ value: 'attention', label: 'Requer atenção' }, { value: 'name', label: 'Nome' }, { value: 'visits', label: 'Mais visitas planejadas' }]}
+                      />
                     </label>
                   </div>
 

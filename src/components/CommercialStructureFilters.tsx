@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Building2, Check, ChevronsUpDown } from 'lucide-react';
+import { Building2, Check, ChevronDown } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
@@ -189,17 +189,19 @@ function Field({
   return (
     <div className="space-y-1.5">
       <Label className="text-xs font-medium text-muted-foreground">{label}</Label>
-      <SearchableSelect value={value} onChange={onChange} options={options} disabled={disabled} />
+      <SearchableSelect label={label} value={value} onChange={onChange} options={options} disabled={disabled} />
     </div>
   );
 }
 
 function SearchableSelect({
+  label,
   value,
   onChange,
   options,
   disabled,
 }: {
+  label: string;
   value: string;
   onChange: (value: string) => void;
   options: { value: string; label: string }[];
@@ -211,24 +213,24 @@ function SearchableSelect({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" role="combobox" aria-expanded={open} disabled={disabled} className="h-9 w-full justify-between text-sm font-normal">
+        <Button variant="outline" role="combobox" aria-label={label} aria-expanded={open} disabled={disabled} className="h-9 w-full min-w-0 justify-between gap-2 rounded-lg border-slate-200 bg-white text-xs font-medium text-slate-700 shadow-sm hover:border-map-primary/50 hover:bg-white focus-visible:border-map-primary focus-visible:ring-2 focus-visible:ring-map-primary/20 data-[state=open]:border-map-primary data-[state=open]:ring-2 data-[state=open]:ring-map-primary/20">
           <span className="truncate">{currentLabel}</span>
-          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+          <ChevronDown className={cn('h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform', open && 'rotate-180')} />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
-        <Command>
-          <CommandInput placeholder="Digite para buscar..." />
-          <CommandList>
+      <PopoverContent className="z-[120] w-[--radix-popover-trigger-width] max-w-[calc(100vw-24px)] overflow-hidden rounded-xl border-slate-200 bg-white p-0 shadow-xl shadow-slate-900/15" align="start" collisionPadding={12}>
+        <Command className="bg-white text-slate-700">
+          <CommandInput placeholder="Digite para buscar..." className="h-10 text-xs" />
+          <CommandList className="p-1.5">
             <CommandEmpty>Nenhuma opção encontrada.</CommandEmpty>
-            <CommandItem value="Todos" onSelect={() => { onChange(ALL); setOpen(false); }}>
-              <Check className={cn('mr-2 h-4 w-4', value === ALL ? 'opacity-100' : 'opacity-0')} />
+            <CommandItem value="Todos" className={cn('min-h-9 rounded-lg px-3 py-2 text-xs data-[selected=true]:bg-map-primary/5 data-[selected=true]:text-slate-900', value === ALL && 'bg-map-primary/10 font-semibold text-sky-800 data-[selected=true]:bg-map-primary/10 data-[selected=true]:text-sky-800')} onSelect={() => { onChange(ALL); setOpen(false); }}>
               Todos
+              <Check className={cn('ml-auto h-3.5 w-3.5 shrink-0 text-map-primary', value === ALL ? 'opacity-100' : 'opacity-0')} />
             </CommandItem>
             {options.map((option) => (
-              <CommandItem key={option.value} value={option.label} onSelect={() => { onChange(option.value); setOpen(false); }}>
-                <Check className={cn('mr-2 h-4 w-4', value === option.value ? 'opacity-100' : 'opacity-0')} />
+              <CommandItem key={option.value} value={option.label} className={cn('min-h-9 gap-2 rounded-lg px-3 py-2 text-xs data-[selected=true]:bg-map-primary/5 data-[selected=true]:text-slate-900', value === option.value && 'bg-map-primary/10 font-semibold text-sky-800 data-[selected=true]:bg-map-primary/10 data-[selected=true]:text-sky-800')} onSelect={() => { onChange(option.value); setOpen(false); }}>
                 {option.label}
+                <Check className={cn('ml-auto h-3.5 w-3.5 shrink-0 text-map-primary', value === option.value ? 'opacity-100' : 'opacity-0')} />
               </CommandItem>
             ))}
           </CommandList>

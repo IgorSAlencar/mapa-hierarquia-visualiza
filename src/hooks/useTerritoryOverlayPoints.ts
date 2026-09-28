@@ -16,7 +16,7 @@ export function useTerritoryOverlayPoints(state: TerritoryMapState | null, focus
       const hierarchy = { chaveSupervisao: managerKey! };
       const [agencies, stores] = await Promise.all([
         fetchAgencyPoints({ hierarchy }),
-        fetchStorePoints({ hierarchy, popupReady: true }),
+        fetchStorePoints({ hierarchy, popupReady: true, segment: 'varejo' }),
       ]);
       return { agencies, stores };
     },

@@ -2,17 +2,19 @@ import { useEffect, useMemo, useRef } from 'react';
 import type { RefObject } from 'react';
 import mapboxgl from 'mapbox-gl';
 import type { SharedTerritory, TerritoryFocus, TerritoryMapState } from '@/lib/territoryApi';
+import { territoryKeyAtClick } from '@/lib/territorySelection';
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 const LAYERS = ['territory-fill', 'territory-shared-fill', 'territory-line', 'territory-focus-line'];
 
-export function useTerritoryMap({ mapRef, version, state, focus, expanded, onShared, onError }: {
+export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSelect, onShared, onError }: {
   mapRef: RefObject<mapboxgl.Map | null>; version: number; state: TerritoryMapState | null;
   focus: TerritoryFocus | null; expanded: boolean;
+  onSelect?: (key: number) => void;
   onShared?: (shared: SharedTerritory | null) => void; onError?: (message: string | null) => void;
 }) {
-  const callbacks = useRef({ onShared, onError });
-  callbacks.current = { onShared, onError };
+  const callbacks = useRef({ focus, onSelect, onShared, onError });
+  callbacks.current = { focus, onSelect, onShared, onError };
   const visible = useMemo(() => {
     const selected = new Set(state?.selectedKeys ?? []);
     return {
@@ -72,24 +74,28 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSha
     const map = mapRef.current;
     if (!map || !state) return;
     const click = (event: mapboxgl.MapLayerMouseEvent) => {
-      const markerLayers = ['region-overlay-lojas-cir', 'region-overlay-agencias-cir',
+      const markerLayers = ['region-overlay-lojas-cir', 'region-overlay-agencias-cir', 'region-overlay-agencias-badge',
+        'region-overlay-supervisores-cir', 'structure-people-circles',
         'selected-overlay-loja-cir', 'selected-overlay-agencia-cir', 'selected-overlay-agencia-badge']
         .filter((id) => map.getLayer(id));
       if (markerLayers.length && map.queryRenderedFeatures(event.point, { layers: markerLayers }).length) return;
-      const props = event.features?.[0]?.properties;
-      if (!props) return;
-      const keys = typeof props.managerKeys === 'string' ? JSON.parse(props.managerKeys) : props.managerKeys;
-      callbacks.current.onShared?.({ municipalityCode: String(props.municipalityCode), managerKeys: keys });
+      const key = territoryKeyAtClick((event.features ?? []).map((feature) => Number(feature.properties?.chave_supervisao)), callbacks.current.focus);
+      if (key == null) return;
+      const shared = map.getLayer('territory-shared-fill')
+        ? map.queryRenderedFeatures(event.point, { layers: ['territory-shared-fill'] })[0]?.properties : null;
+      const keys = shared ? (typeof shared.managerKeys === 'string' ? JSON.parse(shared.managerKeys) : shared.managerKeys) : [];
+      callbacks.current.onShared?.(shared ? { municipalityCode: String(shared.municipalityCode), managerKeys: keys } : null);
+      callbacks.current.onSelect?.(key);
     };
     const enter = () => { map.getCanvas().style.cursor = 'pointer'; };
     const leave = () => { map.getCanvas().style.cursor = ''; };
-    map.on('click', 'territory-shared-fill', click);
-    map.on('mouseenter', 'territory-shared-fill', enter);
-    map.on('mouseleave', 'territory-shared-fill', leave);
+    map.on('click', 'territory-fill', click);
+    map.on('mouseenter', 'territory-fill', enter);
+    map.on('mouseleave', 'territory-fill', leave);
     return () => {
-      map.off('click', 'territory-shared-fill', click);
-      map.off('mouseenter', 'territory-shared-fill', enter);
-      map.off('mouseleave', 'territory-shared-fill', leave);
+      map.off('click', 'territory-fill', click);
+      map.off('mouseenter', 'territory-fill', enter);
+      map.off('mouseleave', 'territory-fill', leave);
     };
   }, [mapRef, version, state]);
 
@@ -100,8 +106,14 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSha
     const fit = () => {
     if (!map.getLayer('territory-focus-line')) return;
     map.setFilter('territory-focus-line', ['==', ['get', 'chave_supervisao'], focus?.key ?? -1]);
-    const fitKey = `${version}:${state.data?.generatedAt}:${focus?.tick ?? 0}`;
+    const fitScope = `${version}:${state.data?.generatedAt}:`;
+    const fitKey = `${fitScope}${focus?.tick ?? 0}`;
     if (fitKey === lastFit.current) return;
+    // Clearing selection removes the highlight and markers without moving the map.
+    if (!focus && lastFit.current.startsWith(fitScope)) {
+      lastFit.current = fitKey;
+      return;
+    }
     const features = focus ? visible.areas.features.filter((f) => Number(f.properties?.chave_supervisao) === focus.key) : visible.areas.features;
     if (!features.length && !focus) return;
     const bounds = new mapboxgl.LngLatBounds();

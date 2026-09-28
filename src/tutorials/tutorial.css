@@ -45,6 +45,56 @@ html.mapa-tutorial--repositioning .driver-active-element * {
   z-index: var(--tutorial-target-z) !important;
 }
 
+@property --tutorial-marker-pulse-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+/* Mesma onda senoidal, cores e opacidades dos halos selected-overlay do mapa.
+   Só o raio base se adapta ao tamanho dos botões; o botão permanece imóvel. */
+[data-tutorial-marker-pulse='agency'] {
+  --tutorial-marker-color: 220 38 38;
+  --tutorial-marker-radius: 15px;
+  --tutorial-marker-expansion: 13px;
+  --tutorial-marker-opacity: 0.42;
+  --tutorial-marker-fade: 0.24;
+  --tutorial-marker-blur: 0.42;
+}
+
+[data-tutorial-marker-pulse='store'] {
+  --tutorial-marker-color: 245 158 11;
+  --tutorial-marker-radius: 12px;
+  --tutorial-marker-expansion: 10px;
+  --tutorial-marker-opacity: 0.38;
+  --tutorial-marker-fade: 0.2;
+  --tutorial-marker-blur: 0.4;
+}
+
+/* Driver recorta o pai do alvo por padrão; o halo precisa ultrapassar o botão. */
+.driver-active :has(> [data-tutorial-marker-pulse]) {
+  overflow: visible !important;
+}
+
+html:not(.mapa-tutorial--repositioning) [data-tutorial-marker-pulse] {
+  position: relative;
+  z-index: var(--tutorial-target-z) !important;
+  pointer-events: auto !important;
+  --tutorial-marker-wave: calc(0.5 + 0.5 * sin(var(--tutorial-marker-pulse-angle)));
+  box-shadow: 0 0
+    calc((var(--tutorial-marker-radius) + var(--tutorial-marker-wave) * var(--tutorial-marker-expansion)) * var(--tutorial-marker-blur))
+    calc(3px + var(--tutorial-marker-wave) * var(--tutorial-marker-expansion))
+    rgb(var(--tutorial-marker-color) / calc(var(--tutorial-marker-opacity) - var(--tutorial-marker-wave) * var(--tutorial-marker-fade)));
+  /* Mantém a sinalização pulsante como os markers do mapa, inclusive quando
+     as transições decorativas do tutorial são reduzidas. */
+  animation: tutorial-marker-pulse 1.2s linear infinite !important;
+}
+
+@keyframes tutorial-marker-pulse {
+  from { --tutorial-marker-pulse-angle: 0deg; }
+  to { --tutorial-marker-pulse-angle: 360deg; }
+}
+
 /* Painel do roteiro precisa receber clique nas ChoiceRows/buscas. */
 .driver-active .route-planning-journey.driver-active-element,
 .driver-active .route-planning-journey.driver-active-element *,
@@ -102,6 +152,9 @@ html.mapa-tutorial--repositioning .driver-active-element * {
 }
 
 .mapa-tutorial-popover .driver-popover-progress-text {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  text-align: left;
   color: #64748b;
   font-size: 10px;
   font-weight: 700;
@@ -110,14 +163,23 @@ html.mapa-tutorial--repositioning .driver-active-element * {
 }
 
 .mapa-tutorial-popover .driver-popover-footer {
+  display: grid;
+  grid-template-columns: auto 1fr;
   margin-top: 16px;
   gap: 8px;
 }
 
 .mapa-tutorial-popover .driver-popover-navigation-btns {
+  grid-column: 2;
+  grid-row: 2;
   gap: 7px;
 }
 
+.mapa-tutorial-popover .driver-popover-navigation-btns button + button {
+  margin-left: 0;
+}
+
+.mapa-tutorial-popover .mapa-tutorial-skip,
 .mapa-tutorial-popover .driver-popover-prev-btn,
 .mapa-tutorial-popover .driver-popover-next-btn {
   min-height: 36px;
@@ -127,8 +189,11 @@ html.mapa-tutorial--repositioning .driver-active-element * {
   background: #fff;
   color: #334155;
   text-shadow: none;
+  text-decoration: none;
   font-size: 11px;
   font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
 }
 
 .mapa-tutorial-popover .driver-popover-next-btn {
@@ -137,11 +202,12 @@ html.mapa-tutorial--repositioning .driver-active-element * {
   color: #fff;
 }
 
-.mapa-tutorial-popover .driver-popover-prev-btn:hover {
+.mapa-tutorial-popover .mapa-tutorial-skip:is(:hover, :focus),
+.mapa-tutorial-popover .driver-popover-prev-btn:is(:hover, :focus) {
   background: #f1f5f9;
 }
 
-.mapa-tutorial-popover .driver-popover-next-btn:hover {
+.mapa-tutorial-popover .driver-popover-next-btn:is(:hover, :focus) {
   background: #1d4ed8;
 }
 
@@ -160,20 +226,9 @@ html.mapa-tutorial--repositioning .driver-active-element * {
   color: #0f172a;
 }
 
-.mapa-tutorial-skip {
-  min-height: 34px;
-  border-radius: 9px;
-  padding: 6px 8px;
-  color: #64748b;
-  font-size: 10px;
-  font-weight: 700;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.mapa-tutorial-skip:hover {
-  background: #f1f5f9;
-  color: #334155;
+.mapa-tutorial-popover .mapa-tutorial-skip {
+  grid-column: 1;
+  grid-row: 2;
 }
 
 .mapa-tutorial-popover button:focus-visible {
@@ -477,10 +532,6 @@ html.mapa-tutorial--repositioning .driver-active-element * {
 
   .mapa-tutorial-popover .driver-popover-arrow {
     display: none;
-  }
-
-  .mapa-tutorial-popover .driver-popover-footer {
-    flex-wrap: wrap;
   }
 
   .tutorial-store-hud-label {

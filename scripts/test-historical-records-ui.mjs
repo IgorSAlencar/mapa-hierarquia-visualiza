@@ -1,6 +1,7 @@
 // UI smoke test with simulated API responses; never connects to SQL or writes real visits.
 // Optional argument: absolute path to playwright/index.mjs when using a bundled runtime.
 import assert from 'node:assert/strict';
+import { chooseSelectValue } from './ui-select.mjs';
 import { mkdir, writeFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -89,7 +90,7 @@ try {
   await click('Registrar histórico');
   await page.getByLabel('Data da visita ou roteiro').fill('2020-02-29');
   await addStore('Loja Centro');
-  await page.getByLabel('A visita foi realizada?').selectOption('REALIZADA');
+  await chooseSelectValue(page, page.getByLabel('A visita foi realizada?'), 'REALIZADA');
   await page.getByLabel('Relato da visita').fill('Apresentei produtos e esclareci dúvidas.');
   await click('Revisar registro');
   await page.getByText('Revise antes de salvar').waitFor();
@@ -109,15 +110,15 @@ try {
   await click('Voltar para os registros');
   await page.getByText('1 registro(s) no período · contagens conforme os filtros').waitFor();
   await click('Registrar histórico');
-  await page.getByRole('combobox', { name: 'Tipo de registro', exact: true }).selectOption('ROTEIRO');
+  await chooseSelectValue(page, page.getByRole('combobox', { name: 'Tipo de registro', exact: true }), 'ROTEIRO');
   await page.getByLabel('Nome do roteiro').fill('Roteiro da região central');
   await page.getByLabel('Data da visita ou roteiro').fill('2020-02-29');
   await addStore('Loja Centro'); await addStore('Loja Bairro');
   await click('Descer parada 1');
-  await page.getByRole('region', { name: 'Parada 1', exact: true }).getByLabel('A visita foi realizada?').selectOption('NAO_REALIZADA');
-  await page.getByRole('combobox', { name: 'Motivo', exact: true }).selectOption('OUTRO');
+  await chooseSelectValue(page, page.getByRole('region', { name: 'Parada 1', exact: true }).getByLabel('A visita foi realizada?'), 'NAO_REALIZADA');
+  await chooseSelectValue(page, page.getByRole('combobox', { name: 'Motivo', exact: true }), 'OUTRO');
   await page.getByLabel('Explique o motivo').fill('Via interditada por alagamento.');
-  await page.getByRole('region', { name: 'Parada 2', exact: true }).getByLabel('A visita foi realizada?').selectOption('REALIZADA');
+  await chooseSelectValue(page, page.getByRole('region', { name: 'Parada 2', exact: true }).getByLabel('A visita foi realizada?'), 'REALIZADA');
   await page.getByLabel('Relato da visita').fill('Retorno para conversar sobre a proposta.');
   await page.setViewportSize({ width: 375, height: 812 });
   await page.locator('[data-visits-sidebar]').screenshot({ path: path.join(directory, 'mobile-form.png') });
