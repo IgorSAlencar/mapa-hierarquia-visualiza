@@ -50,24 +50,13 @@ export const TEAM_NOW_COLORS: Record<TeamNowStatus, string> = {
   seat: '#2563eb', visit: '#059669', travel: '#d97706', unavailable: '#64748b',
 };
 
-/** Exact co-location stays selectable even after map clustering stops at high zoom. */
-export function teamNowGeoJson(items: TeamNowItem[]): GeoJSON.FeatureCollection<GeoJSON.Point> {
-  const groups = new Map<string, TeamNowItem[]>();
-  for (const item of items) {
-    if (!item.position) continue;
-    const key = item.position.join(',');
-    const group = groups.get(key) ?? [];
-    group.push(item);
-    groups.set(key, group);
-  }
+/** One existing-style GC marker per manager, even when positions coincide. */
+export function teamNowGeoJson(items: TeamNowItem[], markerColors: ReadonlyMap<string, string> = new Map()): GeoJSON.FeatureCollection<GeoJSON.Point> {
   return {
-    type: 'FeatureCollection', features: [...groups.values()].map((group) => {
-      const initials = group[0].owner.nome.trim().split(/\s+/).filter(Boolean);
-      return { type: 'Feature', geometry: { type: 'Point', coordinates: group[0].position! }, properties: {
-        ids: JSON.stringify(group.map(({ id }) => id)), count: group.length,
-        label: group.length > 1 ? String(group.length) : `${initials[0]?.[0] ?? ''}${initials.length > 1 ? initials.at(-1)?.[0] ?? '' : ''}`,
-        color: TEAM_NOW_COLORS[group[0].status],
-      } };
-    }),
+    type: 'FeatureCollection', features: items.filter((item) => item.position).map((item) => ({
+      type: 'Feature', geometry: { type: 'Point', coordinates: item.position! }, properties: {
+        id: item.id, name: item.owner.nome, color: markerColors.get(item.id) ?? '#7c3aed',
+      },
+    })),
   };
 }

@@ -16,8 +16,9 @@ A localização é uma **previsão pela agenda**, atualizada a cada 60 segundos,
   que os dados estão desatualizados.
 - Filtros de gerência, coordenação, busca de gerente/supervisão e situação atualizam
   a lista e o mapa. Os contadores respeitam a hierarquia e a busca; cada contador filtra sua situação.
-- Clique no marcador ou na lista para abrir detalhes e acessar o roteiro. Pontos
-  coincidentes oferecem todos os gerentes naquele local; grupos do mapa expandem com zoom.
+- Cada GC usa o mesmo estilo de marcador da estrutura comercial, sem bolhas de agrupamento.
+  Clique no marcador ou na lista para abrir detalhes e acessar o roteiro. Pontos
+  coincidentes oferecem todos os gerentes naquele local.
 - Minimizar mantém o acompanhamento ativo; mudar de aba ou fechar interrompe as consultas.
 
 ## API e dados
@@ -45,7 +46,7 @@ Não há migração de banco, nova tabela, worker ou cadastro de polos.
 - `npm run test:team-now-sql`: somente leitura do banco configurado, valida os três
   perfis gestores, autenticação HTTP, filtros, modo legado e tratativas.
 - `npm run test:team-now-ui -- <caminho-opcional-playwright/index.mjs>`: navegador com
-  API simulada e camada Mapbox real, incluindo seleção de pontos coincidentes,
+  API simulada e camada Mapbox real, incluindo marcadores sem cluster e seleção de pontos coincidentes,
   atualização automática, falhas, cancelamento de requisições e troca de abas.
 - `npm test` inclui os testes unitários da feature; `npm run build` verifica o bundle.
 

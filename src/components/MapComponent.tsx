@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { useTeamNowMap, TEAM_NOW_LAYERS } from '@/hooks/useTeamNowMap';
 import type { TeamNowMapView } from '@/lib/teamNow';
+import { MANAGER_MARKER_RADIUS } from '@/lib/managerMarkerStyle';
 import mapboxgl, { type FilterSpecification } from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import {
@@ -1451,19 +1452,7 @@ function ensureMarkerLayerStackOrder(m: mapboxgl.Map): void {
 }
 
 /** Raio dinâmico (agência / gerentes): zoom 3→4px … 14→11px, linear entre stops. */
-const MARKER_CIRCLE_RADIUS: mapboxgl.ExpressionSpecification = [
-  'interpolate',
-  ['linear'],
-  ['zoom'],
-  3,
-  4,
-  6,
-  6,
-  10,
-  8,
-  14,
-  11,
-];
+const MARKER_CIRCLE_RADIUS = MANAGER_MARKER_RADIUS;
 
 const MARKER_CIRCLE_RADIUS_HIGHLIGHT: mapboxgl.ExpressionSpecification = [
   'interpolate',
@@ -3611,6 +3600,15 @@ const MapComponent: React.FC<MapComponentProps> = ({
    */
   const varySupervisorSeatColorByCoord =
     activeSeatScope.ga != null || activeSeatScope.coord != null || activeSeatScope.sup != null;
+
+  const teamNowMarkerColors = useMemo(() => new Map((teamNowView?.items ?? []).map(({ id, owner }) => [
+    id,
+    seatColorByLevel(
+      owner.chaveGerenciaArea, 'supervisor', owner.chaveCoordenacao,
+      seatCoordColorIndex.get(`${owner.chaveGerenciaArea}:${owner.chaveCoordenacao}`) ?? null,
+      { varySupervisorByCoord: varySupervisorSeatColorByCoord }
+    ),
+  ])), [teamNowView?.items, seatCoordColorIndex, varySupervisorSeatColorByCoord]);
 
   const filteredRegionSupervisores = useMemo(
     () => {
@@ -9348,7 +9346,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   ]);
 
   /** Coleção comparativa: várias rotas do dia ou histórico do mesmo gerente. */
-  useTeamNowMap(map.current, mapReadyVersion, teamNowView, selectedTeamNowIds, onTeamNowSelect);
+  useTeamNowMap(map.current, mapReadyVersion, teamNowView, selectedTeamNowIds, onTeamNowSelect, teamNowMarkerColors);
 
   useEffect(() => {
     const m = map.current;

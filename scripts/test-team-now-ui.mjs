@@ -70,15 +70,13 @@ try {
   await page.getByRole('button', { name: 'Equipe', exact: true }).click();
   await page.getByText('4 gerentes no filtro').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Equipe', exact: true }).getAttribute('aria-pressed'), 'true');
-  await page.waitForFunction(() => window.teamMap?.getSource('team-now')?._data?.features?.length === 2 && window.teamMap?.loaded() && !window.teamMap?.isMoving());
+  await page.waitForFunction(() => window.teamMap?.getSource('team-now')?._data?.features?.length === 3 && window.teamMap?.loaded() && !window.teamMap?.isMoving());
   assert.equal(await page.evaluate(() => window.teamView.items.length), 4);
-  await page.evaluate(() => window.teamMap.jumpTo({ center: [-47, -23], zoom: 1 }));
-  await page.waitForFunction(() => window.teamMap.loaded() && window.teamMap.queryRenderedFeatures({ layers: ['team-now-clusters'] }).some((feature) => feature.properties.managerCount === 3));
-  const cluster = await page.evaluate(() => { const feature = window.teamMap.queryRenderedFeatures({ layers: ['team-now-clusters'] })[0]; const p = window.teamMap.project(feature.geometry.coordinates); return { x: p.x, y: p.y }; });
-  await page.mouse.click(cluster.x, cluster.y);
-  await page.waitForFunction(() => window.teamMap.getZoom() > 1 && !window.teamMap.isMoving());
+  assert.equal(await page.evaluate(() => window.teamMap.getLayer('team-now-clusters')), undefined);
+  assert.equal(await page.evaluate(() => window.teamMap.getLayer('team-now-labels')), undefined);
+  assert.equal(await page.evaluate(() => window.teamMap.getSource('team-now').serialize().cluster), undefined);
   await page.evaluate(() => window.teamMap.setStyle({ version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#e5edf5' } }] }));
-  await page.waitForFunction(() => window.teamMap?.getSource('team-now')?._data?.features?.length === 2 && window.teamMap.loaded());
+  await page.waitForFunction(() => window.teamMap?.getSource('team-now')?._data?.features?.length === 3 && window.teamMap.loaded());
   await page.getByRole('button', { name: /Bruno Costa/ }).click();
   await page.getByText('Visita atual: Loja Centro · 09:00–09:40').waitFor();
   await page.getByRole('button', { name: 'Abrir roteiro', exact: true }).click();
@@ -153,11 +151,11 @@ try {
   await page.getByText('4 gerentes no filtro').waitFor();
   await page.screenshot({ path: path.join(directory, 'mobile.png'), animations: 'disabled' });
   assert.deepEqual(errors, []);
-  console.log('Equipe agora UI OK: perfis, filtros, marcadores coincidentes, detalhes, roteiro, polling, atualização local, falhas, cancelamento e regressão das abas.');
+  console.log('Equipe agora UI OK: perfis, filtros, marcadores GC sem cluster, pontos coincidentes, detalhes, roteiro, polling, atualização local, falhas, cancelamento e regressão das abas.');
 } catch (error) {
   if (page) {
     await page.screenshot({ path: path.join(directory, 'failure.png'), animations: 'disabled' });
-    console.log(await page.evaluate(() => ({ errors: [...document.querySelectorAll('[role=alert]')].map((node) => node.textContent), view: window.teamView?.items?.length, details: document.querySelectorAll('[data-team-now-detail]').length, features: window.teamMap?.queryRenderedFeatures({layers:['team-now-points','team-now-clusters']}).map((feature) => feature.properties), source: window.teamMap?.getSource('team-now')?._data, center: window.teamMap?.getCenter(), zoom: window.teamMap?.getZoom(), bounds: window.teamMap?.getContainer().getBoundingClientRect().toJSON(), projected: window.teamMap?.project([-46,-23]), canvases: [...document.querySelectorAll('canvas')].map((node) => node.getBoundingClientRect().toJSON()) })));
+    console.log(await page.evaluate(() => ({ errors: [...document.querySelectorAll('[role=alert]')].map((node) => node.textContent), view: window.teamView?.items?.length, details: document.querySelectorAll('[data-team-now-detail]').length, features: window.teamMap?.queryRenderedFeatures({layers:['team-now-points']}).map((feature) => feature.properties), source: window.teamMap?.getSource('team-now')?._data, center: window.teamMap?.getCenter(), zoom: window.teamMap?.getZoom(), bounds: window.teamMap?.getContainer().getBoundingClientRect().toJSON(), projected: window.teamMap?.project([-46,-23]), canvases: [...document.querySelectorAll('canvas')].map((node) => node.getBoundingClientRect().toJSON()) })));
   }
   throw error;
 } finally {
