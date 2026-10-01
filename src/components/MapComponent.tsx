@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useTeamNowMap, TEAM_NOW_LAYERS } from '@/hooks/useTeamNowMap';
+import type { TeamNowMapView } from '@/lib/teamNow';
 import mapboxgl, { type FilterSpecification } from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import {
@@ -2674,6 +2676,9 @@ interface MapComponentProps {
   selectedVisitRouteStopKey?: string | null;
   onVisitRouteMapFeatureSelect?: (feature: VisitRouteMapFeatureClick) => void;
   visitRouteMapFitTick?: number;
+  teamNowView?: TeamNowMapView | null;
+  selectedTeamNowIds?: string[];
+  onTeamNowSelect?: (ids: string[]) => void;
   /** Comando de foco da câmera: `stopId` null enquadra o roteiro inteiro. */
   visitFocus?: { tick: number; stopId: number | null } | null;
   /** Modo "Comparar áreas das supervisões" (controlado pelo pai, ex. painel Navegar). */
@@ -2937,6 +2942,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
   selectedVisitRouteStopKey = null,
   onVisitRouteMapFeatureSelect,
   visitRouteMapFitTick = 0,
+  teamNowView = null,
+  selectedTeamNowIds = [],
+  onTeamNowSelect,
   visitFocus = null,
   compareSupervisionAreas: compareSupervisionAreasProp = false,
   onCompareSupervisionAreasChange,
@@ -3660,6 +3668,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
       };
 
       const filteredByLevel = sqlSeatPoints
+        .filter((point) => !teamNowView || point.commercialLevel !== 'supervisor')
         .filter((point) => !point.commercialLevel || visibleLevels.has(point.commercialLevel))
         .filter(inActiveScope)
         .map((point) => {
@@ -3681,6 +3690,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     },
     [
       sqlSeatPoints,
+      teamNowView,
       selectedMunicipalityFeature,
       selectedStateFeature,
       selectedCommercialTeamLevels,
@@ -6563,6 +6573,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
           shiftKey = false
         ): boolean => {
           if (padePortfolioRef.current) return true;
+          const teamLayers = TEAM_NOW_LAYERS.filter((id) => m.getLayer(id));
+          if (teamLayers.length && m.queryRenderedFeatures(point, { layers: teamLayers }).length) return true;
           if (shiftKey && distanceAnalysisModeRef.current) {
             const agencyFeature = pickAgencyFeatureAtPoint(m, point);
             if (agencyFeature) {
@@ -9336,6 +9348,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
   ]);
 
   /** Coleção comparativa: várias rotas do dia ou histórico do mesmo gerente. */
+  useTeamNowMap(map.current, mapReadyVersion, teamNowView, selectedTeamNowIds, onTeamNowSelect);
+
   useEffect(() => {
     const m = map.current;
     if (!m) return;

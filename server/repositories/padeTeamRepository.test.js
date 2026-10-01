@@ -1,0 +1,118 @@
+import test, { mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildPadePrograms } from '../domain/padePerformance.js';
+
+const structure = [
+  { CHAVE_GERENCIA_AREA: 1, CHAVE_COORDENACAO: 2, CHAVE_SUPERVISAO: 2 },
+  { CHAVE_GERENCIA_AREA: 1, CHAVE_COORDENACAO: 2, CHAVE_SUPERVISAO: 3 },
+  { CHAVE_GERENCIA_AREA: 1, CHAVE_COORDENACAO: 4, CHAVE_SUPERVISAO: 5 },
+];
+let calls;
+let ownKeys;
+let periods;
+let calendarFails;
+mock.module('../db/sqlServer.js', { namedExports: {
+  sql: { Int: 'int', MAX: -1, NVarChar: () => 'nvarchar', VarChar: () => 'varchar' },
+  pool: { request() {
+    const params = {};
+    return {
+      input(name, _type, value) { params[name] = value; return this; },
+      async query(text) {
+        calls.push({ text, params });
+        if ('maxSnapshot' in params) return { recordsets: [ownKeys.map((entityKey) => ({ entityKey })), structure, periods] };
+        if ('periodStart' in params) {
+          if (calendarFails) throw new Error('Calendario indisponivel');
+          return { recordset: [{ totalBusinessDays: 22, elapsedBusinessDays: 20 }] };
+        }
+        assert.ok(params.entities, 'Nenhuma leitura de valores sem lista de entidades autorizadas');
+        assert.match(text, /entity\.entityType = s\.TIPO_ENTIDADE AND entity\.entityKey = s\.CHAVE/);
+        assert.match(text, /s\.IND = @indicator/);
+        return { recordset: JSON.parse(params.entities).flatMap(({ entityType, entityKey }) => [
+          { TIPO_ENTIDADE: entityType, CHAVE: entityKey, IND: params.indicator, DT_DATA: 20260801, APURACAO: 'A', META: 80, REALIZADO: 60 },
+          { TIPO_ENTIDADE: entityType, CHAVE: entityKey, IND: params.indicator, DT_DATA: 20260901, APURACAO: 'A', META: 100, REALIZADO: 90 },
+        ]) };
+      },
+    };
+  } },
+} });
+const { getPadeTeam } = await import('./padeTeamRepository.js');
+const now = new Date('2026-10-15T12:00:00Z');
+const ga = { role: 'gerente_area', funcional: '10', scope: { gerenciasArea: [999] } };
+const query = { indicator: '272', period: '2026-09' };
+test.beforeEach(() => { calls = []; ownKeys = [1]; periods = [{ DT_DATA: 20260901 }, { DT_DATA: 20260801 }]; calendarFails = false; });
+const loaded = () => JSON.parse(calls.find((call) => call.params.entities).params.entities);
+
+test('abertura da gestao le somente resumo e coordenacoes, sem recalcular o HUD', async () => {
+  const result = await getPadeTeam(ga, query, now);
+  assert.equal(calls.length, 2, 'Um lote de contexto e uma leitura do indicador');
+  assert.doesNotMatch(calls[0].text, /h\.COD_AG/);
+  assert.deepEqual(loaded(), [{ entityType: 5, entityKey: 1 }, { entityType: 4, entityKey: 2 }, { entityType: 4, entityKey: 4 }]);
+  assert.equal(result.product.monthly.delivered, 30);
+  assert.equal(result.coverage.monthly.total, 2);
+  const catalog = buildPadePrograms([], '2026-09', []).flatMap((program) => [
+    { indicator: program.indicator, label: program.title },
+    ...program.items.map((item) => ({ indicator: item.indicator, label: `${program.title} · ${item.label}` })),
+  ]);
+  assert.deepEqual(result.indicators, catalog);
+});
+
+test('visao comercial e navegacao restringem as chaves e mantem niveis separados', async () => {
+  await getPadeTeam(ga, { ...query, level: 'commercial' }, now);
+  assert.deepEqual(loaded(), [{ entityType: 5, entityKey: 1 }, ...[2, 3, 5].map((entityKey) => ({ entityType: 3, entityKey }))]);
+  calls = [];
+  const result = await getPadeTeam(ga, { ...query, entityType: '4', entityKey: '2' }, now);
+  assert.deepEqual(loaded(), [{ entityType: 4, entityKey: 2 }, { entityType: 3, entityKey: 2 }, { entityType: 3, entityKey: 3 }]);
+  assert.equal(calls[0].params.entityKey, 2);
+  assert.match(calls[0].text, /h\.CHAVE_COORDENACAO = @entityKey/);
+  assert.equal(result.product.monthly.target, 20);
+  calls = [];
+  await getPadeTeam(ga, { ...query, indicator: '280', entityType: '3', entityKey: '3' }, now);
+  assert.deepEqual(loaded(), [{ entityType: 3, entityKey: 3 }]);
+  assert.equal(calls[1].params.indicator, 280);
+});
+
+test('comercial III consulta somente a propria coordenacao e seus comerciais', async () => {
+  ownKeys = [2];
+  await getPadeTeam({ role: 'coordenador', funcional: '20' }, { ...query, entityType: '4', entityKey: '2' }, now);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(loaded(), [{ entityType: 4, entityKey: 2 }, { entityType: 3, entityKey: 2 }, { entityType: 3, entityKey: 3 }]);
+  assert.match(calls[0].text, /own\.entityKey = h\.CHAVE_COORDENACAO/);
+});
+
+test('chaves externas, perfil indevido e periodos invalidos nao consultam valores', async () => {
+  await assert.rejects(getPadeTeam(ga, { ...query, entityType: '3', entityKey: '999' }, now), { code: 'PADE_ENTITY_NOT_FOUND' });
+  assert.equal(calls.length, 1);
+  calls = [];
+  await assert.rejects(getPadeTeam({ ...ga, isAdmin: true }, query, now), { code: 'PADE_FORBIDDEN' });
+  await assert.rejects(getPadeTeam(ga, { ...query, period: '2026-11' }, now), { code: 'PADE_INVALID_PERIOD' });
+  assert.equal(calls.length, 0);
+  ownKeys = [];
+  await assert.rejects(getPadeTeam(ga, query, now), { code: 'PADE_NO_SCOPE' });
+  assert.equal(calls.length, 1);
+});
+
+test('mes ausente nao consulta valores; sem periodo usa o ultimo disponivel', async () => {
+  await assert.rejects(getPadeTeam(ga, { ...query, period: '2026-07' }, now), { code: 'PADE_PERIOD_NOT_FOUND' });
+  assert.equal(calls.length, 1);
+  calls = [];
+  assert.equal((await getPadeTeam(ga, { indicator: '272' }, now)).period, '2026-09');
+  assert.equal(calls[1].params.snapshot, 20260901);
+  calls = []; periods = [];
+  const empty = await getPadeTeam(ga, { indicator: '272' }, now);
+  assert.equal(empty.period, null);
+  assert.deepEqual(empty.indicators, []);
+  assert.equal(calls.length, 1);
+});
+
+test('falha no calendario nao impede os resultados da equipe', async () => {
+  calendarFails = true;
+  const log = mock.method(console, 'error', () => {});
+  try {
+    const result = await getPadeTeam(ga, query, new Date('2026-09-28T12:00:00Z'));
+    assert.equal(calls.length, 3);
+    assert.equal(result.paceApplicable, true);
+    assert.equal(result.paceCalendar, null);
+    assert.equal(result.product.monthly.delivered, 30);
+    assert.equal(log.mock.callCount(), 1);
+  } finally { log.mock.restore(); }
+});

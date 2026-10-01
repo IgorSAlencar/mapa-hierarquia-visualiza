@@ -16,8 +16,16 @@ import {
 } from '../services/visitRoutesService.js';
 import { FEATURES, requireFeature } from '../config/features.js';
 import { executeIdempotent } from '../services/idempotencyService.js';
+import { getTeamNow } from '../services/teamNowService.js';
 
 const router = Router();
+
+router.get('/equipe-agora', async (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    res.json(await getTeamNow(req.user, req.query));
+  } catch (error) { handleError(res, error, 'Erro ao consultar equipe agora:'); }
+});
 
 function handleError(res, error, context) {
   const status = error instanceof VisitRouteError || Number.isInteger(error?.status)

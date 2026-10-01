@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import MapComponent from '@/components/MapComponent';
+import type { TeamNowMapView } from '@/lib/teamNow';
 import { ProgramsHud } from '@/components/ProgramsHud';
 import PadeTeamPanel from '@/components/navigator/PadeTeamPanel';
 import { canOpenPadePanel, type PadeSelection, type PadePortfolioMapState, type PadePlaceSelection } from '@/lib/padeTeam';
@@ -171,6 +172,8 @@ const Index = () => {
   const [visitsPanelExpanded, setVisitsPanelExpanded] = useState(true);
   const [activeRoute, setActiveRoute] = useState<VisitRoute | null>(null);
   const [routeMapView, setRouteMapView] = useState<VisitRouteMapView | null>(null);
+  const [teamNowView, setTeamNowView] = useState<TeamNowMapView | null>(null);
+  const [selectedTeamNowIds, setSelectedTeamNowIds] = useState<string[]>([]);
   const [selectedMapRouteId, setSelectedMapRouteId] = useState<string | null>(null);
   const [selectedMapStopKey, setSelectedMapStopKey] = useState<string | null>(null);
   const [isolatedMapRouteId, setIsolatedMapRouteId] = useState<string | null>(null);
@@ -561,6 +564,8 @@ const Index = () => {
   }, []);
 
   const clearVisitState = () => {
+    setTeamNowView(null);
+    setSelectedTeamNowIds([]);
     activeRouteIdRef.current = null;
     setActiveRoute(null);
     setRouteMapView(null);
@@ -926,6 +931,9 @@ const Index = () => {
 
   const visitasRoteirosPanel = activeSection === 'visitas' ? (
     <VisitasRoteirosPanel
+      onTeamNowChange={setTeamNowView}
+      selectedTeamNowIds={selectedTeamNowIds}
+      onTeamNowSelect={setSelectedTeamNowIds}
       onBack={() => {
         handleSelectSection(null);
         setNavigatorMinimized(false);
@@ -1239,6 +1247,9 @@ const Index = () => {
         className="relative isolate h-[calc(100vh-81px)] overflow-hidden bg-slate-100"
       >
         <MapComponent
+          teamNowView={activeSection === 'visitas' ? teamNowView : null}
+          selectedTeamNowIds={selectedTeamNowIds}
+          onTeamNowSelect={setSelectedTeamNowIds}
           mapMarkers={mapMarkers}
           storeStatusBadgesVisible={storeStatusBadgesVisible}
           hierarchyFilter={buildSqlHierarchyFilterFromUi(filters)}
@@ -1313,6 +1324,10 @@ const Index = () => {
           onCompareSupervisionAreasChange={handleCompareActiveChange}
           navigatorOverlays={navigatorOverlays}
         />
+        {activeSection === 'visitas' && teamNowView && <div className={`pointer-events-none absolute bottom-4 right-4 z-20 max-w-[240px] rounded-xl border bg-white/95 px-3 py-2 text-[11px] shadow ${teamNowView.stale ? 'border-amber-300 text-amber-900' : 'border-blue-100 text-blue-900'}`}>
+          <strong className="block">Localização prevista pela agenda</strong>
+          <span>{teamNowView.stale ? 'Dados desatualizados · ' : ''}{teamNowView.generatedAt ? `Atualizado ${new Intl.DateTimeFormat('pt-BR', { timeStyle: 'medium', timeZone: 'America/Sao_Paulo' }).format(new Date(teamNowView.generatedAt))}` : 'Carregando equipe…'}</span>
+        </div>}
         {activeSection === null && canViewPadePerformance(user) && <ProgramsHud user={user} selection={padeSelection}
           onSelectionChange={setPadeSelection} onOpenPanel={(selection) => { setPadeSelection(selection); handleSelectSection('pade-equipe'); }} />}
         {activeSection === 'visitas' && routeMapView && routeMapView.items.length > 0 && (

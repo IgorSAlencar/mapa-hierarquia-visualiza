@@ -6,7 +6,7 @@ const FINANCIAL_INDICATORS = new Set([170, 171, 172, 272, 273, 279, 280, 285, 29
 
 export const PADE_PROGRAMS = [
   { id: 'credito', label: 'Crédito Concedido', title: 'Crédito concedido', indicator: 272, color: '#f04464', children: [280, 290, 279, 356, 285, 273] },
-  { id: 'pade', label: 'PADE', title: 'Ativos PADE', indicator: 75, color: '#19ad81', children: [] },
+  { id: 'pade', label: 'Ativos P.E.', title: 'Ativos P.E.', indicator: 75, color: '#19ad81', children: [] },
   { id: 'adquirencia', label: 'Adquirência', title: 'Adquirência · Total', indicator: 170, color: '#f0a609', children: [171, 172] },
   { id: 'iap', label: 'IAP', title: 'IAP (Cielo + SUB)', indicator: 380, color: '#508ca9', children: [] },
   { id: 'contratacao', label: 'Contratação', title: 'Contratação', indicator: 124, color: '#617bba', children: [] },
@@ -22,6 +22,11 @@ const PRODUCT_LABELS = new Map([
   [171, 'TPV Cielo'], [172, 'Subadquirência TDS'], [268, 'Microsseguro'],
   [354, 'Vida Viva'], [355, 'Seguro Cartão de Débito'], [358, 'Superprotegido'],
   [365, 'Sorte Expressa'], [370, 'Seguro Residencial'], [375, 'Seguro Dental'],
+]);
+
+export const PADE_INDICATORS = PADE_PROGRAMS.flatMap((program) => [
+  { indicator: program.indicator, label: program.title },
+  ...program.children.map((indicator) => ({ indicator, label: `${program.title} · ${PRODUCT_LABELS.get(indicator) ?? indicator}` })),
 ]);
 
 const SCOPE_CONFIG = {

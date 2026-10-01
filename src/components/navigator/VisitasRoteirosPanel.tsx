@@ -56,6 +56,8 @@ import HistoricalPeriodDatePicker from './HistoricalPeriodDatePicker';
 import RegionOverviewCards from './RegionOverviewCards';
 import VisitRouteHistoricalAnalysis from './VisitRouteHistoricalAnalysis';
 import HistoricalRecordsPanel from './HistoricalRecordsPanel';
+import TeamNowPanel from './TeamNowPanel';
+import type { TeamNowMapView } from '@/lib/teamNow';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -68,6 +70,9 @@ import {
 } from '@/components/ui/alert-dialog';
 
 interface VisitasRoteirosPanelProps {
+  onTeamNowChange?: (view: TeamNowMapView | null) => void;
+  selectedTeamNowIds?: string[];
+  onTeamNowSelect?: (ids: string[]) => void;
   onBack: () => void;
   onClose: () => void;
   activeRoute: VisitRoute | null;
@@ -122,7 +127,9 @@ function inclusiveDayCount(from: string, to: string): number {
 
 type TeamFilter = 'all' | 'with_route' | 'without_route';
 type TeamSort = 'attention' | 'name' | 'visits';
-type VisitsJourneyMode = 'daily' | 'historical';
+type VisitsJourneyMode = 'now' | 'daily' | 'historical';
+const EMPTY_TEAM_SELECTION: string[] = [];
+const ignoreTeamNow = () => {};
 
 const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
   onBack,
@@ -132,6 +139,9 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
   routeMapView,
   onRouteMapViewChange,
   onExpandedChange,
+  onTeamNowChange = ignoreTeamNow,
+  selectedTeamNowIds = EMPTY_TEAM_SELECTION,
+  onTeamNowSelect = ignoreTeamNow,
 }) => {
   const { user } = useAuth();
   const [retroactiveView, setRetroactiveView] = useState<'list' | 'create' | null>(null);
@@ -159,7 +169,7 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
   const [teamQuery, setTeamQuery] = useState('');
   const [teamFilter, setTeamFilter] = useState<TeamFilter>('all');
   const [teamSort, setTeamSort] = useState<TeamSort>('attention');
-  const [journeyMode, setJourneyMode] = useState<VisitsJourneyMode>('daily');
+  const [journeyMode, setJourneyMode] = useState<VisitsJourneyMode>(() => user?.role === 'supervisor' ? 'historical' : 'daily');
   const [selectedSupervisionKeys, setSelectedSupervisionKeys] = useState<number[]>([]);
   const [loadingDailyMap, setLoadingDailyMap] = useState(false);
   const [mapLoadError, setMapLoadError] = useState<string | null>(null);
@@ -169,6 +179,10 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
   const historicalRequestRef = useRef(0);
   const dailyAbortRef = useRef<AbortController | null>(null);
   const historicalAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (selectedTeamNowIds.length) setMinimized(false);
+  }, [selectedTeamNowIds]);
 
   useEffect(() => {
     onExpandedChange?.(!minimized);
@@ -612,8 +626,7 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
       onBack={() => setRetroactiveView(null)} onClose={onClose} />;
   }
 
-  if (minimized) {
-    return (
+  const minimizedRail = (
       <button
         type="button"
         onClick={() => setMinimized(false)}
@@ -632,10 +645,12 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
         <ChevronRight className="h-4 w-4 text-blue-600" aria-hidden />
       </button>
     );
-  }
 
   return (
+    <>
+    {minimized && minimizedRail}
     <aside
+      style={minimized ? { display: 'none' } : undefined}
       data-visits-sidebar
       data-tutorial="visits-panel"
       className="pointer-events-auto absolute inset-y-0 left-0 z-30 flex w-[min(94vw,410px)] flex-col overflow-hidden border-r border-slate-200 bg-white shadow-2xl shadow-slate-950/20"
@@ -699,16 +714,22 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
         }}>Registrar histórico</button>
       </div>}
 
-      <div className="shrink-0 border-b border-slate-200 bg-white px-4 py-3">
+      {journeyMode !== 'now' && <div className="shrink-0 border-b border-slate-200 bg-white px-4 py-3">
         <HierarchyBreadcrumb steps={breadcrumbSteps} />
-      </div>
+      </div>}
 
       {user?.role !== 'supervisor' && (
-        <nav data-tutorial="visits-filters" className="grid shrink-0 grid-cols-2 gap-1 border-b border-slate-200 bg-white px-3 py-2" aria-label="Modo de gestão de rotas">
+        <nav data-tutorial="visits-filters" className="grid shrink-0 grid-cols-3 gap-1 border-b border-slate-200 bg-white px-3 py-2" aria-label="Modo de gestão de rotas">
+          <button type="button" aria-pressed={journeyMode === 'now'} onClick={() => {
+            setJourneyMode('now'); setOwnerSel(null); onRouteChange(null); onRouteMapViewChange(null);
+          }} className={cn('flex h-9 items-center justify-center gap-1 rounded-lg text-[11px] font-bold', journeyMode === 'now' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100')}>
+            <Users className="h-3.5 w-3.5" />Equipe
+          </button>
           <button
             type="button"
             onClick={() => {
               setJourneyMode('daily');
+              if (journeyMode === 'now') onRouteChange(null);
               setOwnerSel(null);
               setMapLoadError(null);
               onRouteMapViewChange(null);
@@ -722,12 +743,13 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
             )}
           >
             <Layers3 className="h-3.5 w-3.5" />
-            Operação do dia
+            Do dia
           </button>
           <button
             type="button"
             onClick={() => {
               setJourneyMode('historical');
+              if (journeyMode === 'now') onRouteChange(null);
               setOwnerSel(null);
               setMapLoadError(null);
               onRouteMapViewChange(null);
@@ -741,13 +763,16 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
             )}
           >
             <BarChart3 className="h-3.5 w-3.5" />
-            Análise histórica
+            Histórico
           </button>
         </nav>
       )}
 
       <div data-tutorial="visits-list" className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-slate-50">
-        {ownerSel ? (
+        {journeyMode === 'now' && user?.role !== 'supervisor' ? (
+          <TeamNowPanel key={user?.funcional} onMapChange={onTeamNowChange} selectedIds={selectedTeamNowIds}
+            onSelect={onTeamNowSelect} onRouteChange={onRouteChange} />
+        ) : ownerSel ? (
           <div>
             <section className="border-b border-slate-200 bg-white px-4 py-4">
               <div className="flex items-center gap-3">
@@ -1354,6 +1379,7 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
         </AlertDialogContent>
       </AlertDialog>
     </aside>
+    </>
   );
 };
 

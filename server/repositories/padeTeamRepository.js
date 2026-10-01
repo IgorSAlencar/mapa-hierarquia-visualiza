@@ -1,8 +1,7 @@
 import { pool, sql } from '../db/sqlServer.js';
-import { createPadeProductReader, PADE_PROGRAMS, periodToSnapshot } from '../domain/padePerformance.js';
+import { createPadeProductReader, PADE_INDICATORS, currentPadePeriod, parsePadePeriod, periodToSnapshot, snapshotToPeriod } from '../domain/padePerformance.js';
 import { TEAM_LEVELS, padeTeamScope, padePaceReference, parseTeamQuery, teamEntities, selectTeamStructure, teamCoverage, buildPadePortfolio } from '../domain/padeTeam.js';
 import { ApiError } from '../domain/apiError.js';
-import { getPadePerformance } from './padeRepository.js';
 
 function assignment(scope, alias = 'h') {
   return `EXISTS (SELECT 1 FROM TESTE..${scope.table} assigned WHERE assigned.COD_FUNC = @funcional AND assigned.${scope.key} = ${alias}.${scope.key})`;
@@ -34,31 +33,71 @@ async function readPadeBusinessDays(reference) {
     remainingBusinessDays: totalBusinessDays - elapsedBusinessDays };
 }
 
-async function context(user, query, portfolio = false) {
+async function context(user, query, { portfolio = false, maxSnapshot } = {}) {
   const scope = padeTeamScope(user);
   const selection = parseTeamQuery(query, { portfolio });
-  const result = await request(scope).query(`
-    SELECT DISTINCT ${scope.key} AS entityKey FROM TESTE..${scope.table} WHERE COD_FUNC = @funcional;
+  const req = request(scope);
+  if (!portfolio) req.input('maxSnapshot', sql.Int, maxSnapshot);
+  const selectionSql = selection.entityType === null ? '' : `AND h.${TEAM_LEVELS[selection.entityType].key} = @entityKey`;
+  if (selection.entityType !== null) req.input('entityKey', sql.Int, selection.entityKey);
+  const result = await req.query(`
+    SELECT DISTINCT ${scope.key} AS entityKey INTO #PadeOwnEntities
+    FROM TESTE..${scope.table} WHERE COD_FUNC = @funcional;
+
+    -- Reduz a hierarquia antes de buscar os nomes; desempenho nao precisa de agencias.
     SELECT DISTINCT h.CHAVE_GERENCIA_AREA, h.DESC_GERENCIA_AREA, h.CHAVE_COORDENACAO, h.DESC_COORDENACAO,
-      h.CHAVE_SUPERVISAO, h.DESC_SUPERVISAO, h.COD_AG,
-      ga.NOME_FUNC AS gaName, coord.NOME_FUNC AS coordName, sup.NOME_FUNC AS supName
+      h.CHAVE_SUPERVISAO, h.DESC_SUPERVISAO${portfolio ? ', h.COD_AG' : ''}
+    INTO #PadeStructure
     FROM MESU..CONS_DISTRIBUICAO_ENTIDADES h
-    LEFT JOIN TESTE..TB_COORD_GA ga ON ga.CHAVE_GERENCIA_AREA = h.CHAVE_GERENCIA_AREA
-    LEFT JOIN TESTE..TB_COORD_COORDENADOR coord ON coord.CHAVE_COORDENACAO = h.CHAVE_COORDENACAO
-    LEFT JOIN TESTE..TB_COORD_SUP sup ON sup.CHAVE_SUPERVISAO = h.CHAVE_SUPERVISAO
-    WHERE ${assignment(scope)}
+    WHERE EXISTS (SELECT 1 FROM #PadeOwnEntities own WHERE own.entityKey = h.${scope.key}) ${selectionSql};
+
+    SELECT entityKey FROM #PadeOwnEntities;
+    WITH ga AS (
+      SELECT CHAVE_GERENCIA_AREA, MIN(NOME_FUNC) AS name FROM TESTE..TB_COORD_GA n
+      WHERE EXISTS (SELECT 1 FROM #PadeStructure h WHERE h.CHAVE_GERENCIA_AREA = n.CHAVE_GERENCIA_AREA)
+      GROUP BY CHAVE_GERENCIA_AREA
+    ), coord AS (
+      SELECT CHAVE_COORDENACAO, MIN(NOME_FUNC) AS name FROM TESTE..TB_COORD_COORDENADOR n
+      WHERE EXISTS (SELECT 1 FROM #PadeStructure h WHERE h.CHAVE_COORDENACAO = n.CHAVE_COORDENACAO)
+      GROUP BY CHAVE_COORDENACAO
+    ), sup AS (
+      SELECT CHAVE_SUPERVISAO, MIN(NOME_FUNC) AS name FROM TESTE..TB_COORD_SUP n
+      WHERE EXISTS (SELECT 1 FROM #PadeStructure h WHERE h.CHAVE_SUPERVISAO = n.CHAVE_SUPERVISAO)
+      GROUP BY CHAVE_SUPERVISAO
+    )
+    SELECT h.*, ga.name AS gaName, coord.name AS coordName, sup.name AS supName
+    FROM #PadeStructure h
+    LEFT JOIN ga ON ga.CHAVE_GERENCIA_AREA = h.CHAVE_GERENCIA_AREA
+    LEFT JOIN coord ON coord.CHAVE_COORDENACAO = h.CHAVE_COORDENACAO
+    LEFT JOIN sup ON sup.CHAVE_SUPERVISAO = h.CHAVE_SUPERVISAO
     ORDER BY h.CHAVE_GERENCIA_AREA, h.CHAVE_COORDENACAO, h.CHAVE_SUPERVISAO;
+
+    ${portfolio ? '' : `
+    -- Somente os periodos: o catalogo de indicadores nao depende de ler os valores do HUD.
+    SELECT DISTINCT s.DT_DATA FROM PADE..TB_SUPERA_2026 s
+    WHERE s.TIPO_ENTIDADE = ${scope.type}
+      AND EXISTS (SELECT 1 FROM #PadeOwnEntities own WHERE own.entityKey = s.CHAVE)
+      AND s.DT_DATA BETWEEN 20260101 AND @maxSnapshot AND s.DT_DATA % 100 = 1
+    ORDER BY s.DT_DATA DESC;`}
   `);
   const ownKeys = result.recordsets[0].map((row) => Number(row.entityKey));
   if (!ownKeys.length) throw new ApiError('Nenhuma entidade está vinculada ao seu perfil.', { status: 403, code: 'PADE_NO_SCOPE' });
   const structure = result.recordsets[1];
   const selected = selectTeamStructure(structure, ownKeys, scope, selection);
-  return { scope, selection, ownKeys, structure, selected };
+  return { scope, selection, ownKeys, selected,
+    availablePeriods: portfolio ? [] : result.recordsets[2].map((row) => snapshotToPeriod(row.DT_DATA)) };
 }
 
 export async function getPadeTeam(user, query, now = new Date()) {
-  const { scope, selection, ownKeys, selected } = await context(user, query);
-  const ownPerformance = await getPadePerformance(user, query.period, now);
+  const currentPeriod = currentPadePeriod(now);
+  const chosenPeriod = parsePadePeriod(query.period, currentPeriod);
+  const { scope, selection, ownKeys, selected, availablePeriods } = await context(user, query, {
+    maxSnapshot: Math.min(20261201, periodToSnapshot(currentPeriod)),
+  });
+  const period = chosenPeriod ?? availablePeriods[0] ?? null;
+  if (chosenPeriod && !availablePeriods.includes(chosenPeriod)) {
+    throw new ApiError('Não há dados de desempenho para o mês selecionado.', { status: 404, code: 'PADE_PERIOD_NOT_FOUND' });
+  }
   const type = selection.entityType ?? scope.type;
   const keys = selection.entityKey ? [selection.entityKey] : ownKeys;
   const nodes = teamEntities(selected, type).filter((node) => keys.includes(node.entityKey));
@@ -67,30 +106,31 @@ export async function getPadeTeam(user, query, now = new Date()) {
     : { entityType: type, entityKey: null, label: `${scope.type === 3 ? 'Minhas regiões' : scope.type === 4 ? 'Gerentes Comerciais III' : 'Minhas gerências'} (${keys.length})`, name: '', roleLabel: TEAM_LEVELS[type].label };
   const childType = type === 5 && selection.level !== 'commercial' ? 4 : type > 3 ? 3 : null;
   const children = childType ? teamEntities(selected, childType) : [];
-  const period = ownPerformance.period;
   const paceReference = period ? padePaceReference(period, now) : null;
-  const result = { period, availablePeriods: ownPerformance.availablePeriods, entity, product: null, items: [],
+  const result = { period, availablePeriods, entity, product: null, items: [],
     paceApplicable: Boolean(paceReference), paceCalendar: null,
     coordinations: type === 5 ? teamEntities(selected, 4) : [],
-    indicators: PADE_PROGRAMS.flatMap((program) => {
-      const data = ownPerformance.programs.find((item) => item.indicator === program.indicator);
-      return data ? [{ indicator: data.indicator, label: data.title }, ...data.items.map((item) => ({ indicator: item.indicator, label: `${data.title} · ${item.label}` }))] : [];
-    }), coverage: { monthly: teamCoverage([], 'monthly'), accumulated: teamCoverage([], 'accumulated') } };
+    indicators: period ? PADE_INDICATORS : [],
+    coverage: { monthly: teamCoverage([], 'monthly'), accumulated: teamCoverage([], 'accumulated') } };
   if (!period) return result;
   const calendarPromise = paceReference ? readPadeBusinessDays(paceReference).catch((error) => {
     console.error('Erro ao consultar dias úteis PADE:', error);
     return null;
   }) : Promise.resolve(null);
-  // Leitura PADE usa EXISTS, nunca JOIN com agencias, para nao multiplicar resultados.
-  const data = await request(scope).input('snapshot', sql.Int, periodToSnapshot(period)).input('indicator', sql.Int, selection.indicator).query(`
-    SELECT s.TIPO_ENTIDADE, s.CHAVE, s.IND, s.DESC_IND, s.DT_DATA, s.APURACAO, s.META, s.REALIZADO
+  // Chaves exclusivamente do contexto autorizado, limitadas ao resumo e aos filhos exibidos.
+  // A PK impede multiplicacao por agencias/vinculos e fornece estatisticas ao otimizador.
+  const entities = [...keys.map((entityKey) => ({ entityType: type, entityKey })), ...children];
+  const data = await pool.request()
+    .input('entities', sql.NVarChar(sql.MAX), JSON.stringify(entities.map(({ entityType, entityKey }) => ({ entityType, entityKey }))))
+    .input('snapshot', sql.Int, periodToSnapshot(period)).input('indicator', sql.Int, selection.indicator).query(`
+    CREATE TABLE #PadeEntities (entityType int NOT NULL, entityKey int NOT NULL, PRIMARY KEY (entityType, entityKey));
+    INSERT INTO #PadeEntities (entityType, entityKey)
+    SELECT DISTINCT entityType, entityKey FROM OPENJSON(@entities) WITH (entityType int, entityKey int);
+
+    SELECT s.TIPO_ENTIDADE, s.CHAVE, s.IND, s.DT_DATA, s.APURACAO, s.META, s.REALIZADO
     FROM PADE..TB_SUPERA_2026 s
-    WHERE s.IND = @indicator AND s.DT_DATA BETWEEN 20260101 AND @snapshot AND s.DT_DATA % 100 = 1
-      AND ((s.TIPO_ENTIDADE = ${scope.type} AND EXISTS (SELECT 1 FROM TESTE..${scope.table} assigned WHERE assigned.COD_FUNC = @funcional AND assigned.${scope.key} = s.CHAVE))
-      OR (s.TIPO_ENTIDADE < ${scope.type} AND s.TIPO_ENTIDADE IN (3,4) AND EXISTS (
-        SELECT 1 FROM MESU..CONS_DISTRIBUICAO_ENTIDADES h WHERE ${assignment(scope)}
-          AND ((s.TIPO_ENTIDADE = 3 AND h.CHAVE_SUPERVISAO = s.CHAVE) OR (s.TIPO_ENTIDADE = 4 AND h.CHAVE_COORDENACAO = s.CHAVE))
-      )));
+    INNER JOIN #PadeEntities entity ON entity.entityType = s.TIPO_ENTIDADE AND entity.entityKey = s.CHAVE
+    WHERE s.IND = @indicator AND s.DT_DATA BETWEEN 20260101 AND @snapshot AND s.DT_DATA % 100 = 1;
   `);
   const readers = new Map([3, 4, 5].map((level) => [level, createPadeProductReader(data.recordset.filter((row) => row.TIPO_ENTIDADE === level), period)]));
   result.product = readers.get(type)(selection.indicator, keys);
@@ -101,7 +141,7 @@ export async function getPadeTeam(user, query, now = new Date()) {
 }
 
 export async function getPadePortfolio(user, query) {
-  const { scope, selection, selected } = await context(user, query, true);
+  const { scope, selection, selected } = await context(user, query, { portfolio: true });
   const req = request(scope);
   let selectionSql = '';
   if (selection.entityType !== null) {
