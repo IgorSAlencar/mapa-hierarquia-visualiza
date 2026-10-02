@@ -1372,6 +1372,9 @@ const MARKER_LAYER_STACK_BOTTOM_TO_TOP = [
   'selected-overlay-agencia-halo',
   'selected-overlay-agencia-cir',
   'selected-overlay-agencia-badge',
+  // A ordem do roteiro deve continuar legível durante hover e seleção.
+  'visit-route-stops',
+  'visit-route-stop-numbers',
 ] as const;
 
 /** circle-sort-key: maior = desenhado por cima (dentro da mesma layer). */

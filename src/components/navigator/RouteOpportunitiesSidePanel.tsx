@@ -73,6 +73,7 @@ interface Props {
   selectedOnly?: boolean;
   onShowAllStores?: () => void;
   minimized: boolean;
+  emphasizeRestore?: boolean;
   stores: RouteOpportunityPanelItem[];
   loading: boolean;
   selectedIds: string[];
@@ -131,6 +132,7 @@ const RouteOpportunitiesSidePanel: React.FC<Props> = ({
   selectedOnly = false,
   onShowAllStores,
   minimized,
+  emphasizeRestore = false,
   stores,
   loading,
   selectedIds,
@@ -184,7 +186,7 @@ const RouteOpportunitiesSidePanel: React.FC<Props> = ({
       <button
         type="button"
         onClick={onRestore}
-        className="pointer-events-auto absolute right-0 top-[62%] z-30 flex -translate-y-1/2 items-center gap-2 rounded-l-xl border border-r-0 border-violet-200 bg-white py-3 pl-3 pr-2.5 text-slate-700 shadow-lg shadow-slate-900/10 transition-colors hover:bg-violet-50"
+        className={cn('pointer-events-auto absolute right-0 top-[62%] z-30 isolate flex -translate-y-1/2 items-center gap-2 overflow-hidden rounded-l-xl border border-r-0 border-violet-200 bg-white py-3 pl-3 pr-2.5 text-slate-700 shadow-lg shadow-slate-900/10 transition-colors hover:bg-violet-50', emphasizeRestore && 'route-intro-restore')}
         aria-label="Reabrir oportunidades do roteiro"
         title="Reabrir oportunidades do roteiro"
       >

@@ -34,6 +34,7 @@ import type { DeviceLocation } from '@/lib/deviceGeolocation';
 import RouteOpportunitiesSidePanel from './RouteOpportunitiesSidePanel';
 import RouteOpportunityFilterRail from './RouteOpportunityFilterRail';
 import RouteSuggestionCard from './RouteSuggestionCard';
+import './routePlannerIntro.css';
 import { fetchDrivingRoute } from '@/lib/mapboxDirections';
 import {
   suggestRoute,
@@ -460,7 +461,8 @@ const RoutePlannerPanel: React.FC<Props> = ({
   const [agencies, setAgencies] = useState<RegionMapPoint[]>([]);
   const [journeyComplete, setJourneyComplete] = useState(false);
   const [journeyStartScreen, setJourneyStartScreen] = useState<RoutePlanningScreen>(0);
-  const [resultsMinimized, setResultsMinimized] = useState(false);
+  const [resultsMinimized, setResultsMinimized] = useState(true);
+  const [entryEmphasis, setEntryEmphasis] = useState<'suggestion' | 'restore' | null>(null);
   const [planningPriority, setPlanningPriority] = useState<PlanningPriority>('inteligente');
   const [planningIntention, setPlanningIntention] = useState('rotina');
   const [territoryRadiusKm, setTerritoryRadiusKm] = useState<number | null>(null);
@@ -585,6 +587,19 @@ const RoutePlannerPanel: React.FC<Props> = ({
     onResultsPanelExpandedChange?.(journeyComplete && !resultsMinimized && !routeReviewOpen);
     return () => onResultsPanelExpandedChange?.(false);
   }, [journeyComplete, onResultsPanelExpandedChange, resultsMinimized, routeReviewOpen]);
+
+  useEffect(() => {
+    if (!journeyComplete) return;
+    setEntryEmphasis('suggestion');
+    const restoreTimer = window.setTimeout(() => {
+      setEntryEmphasis(current => current === 'suggestion' ? 'restore' : null);
+    }, 2000);
+    const finishTimer = window.setTimeout(() => setEntryEmphasis(null), 3400);
+    return () => {
+      window.clearTimeout(restoreTimer);
+      window.clearTimeout(finishTimer);
+    };
+  }, [journeyComplete]);
 
   useEffect(() => () => {
     optimizationRequestRef.current += 1;
@@ -952,6 +967,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
       : [...current, band]);
   };
   const editJourney = (screen: RoutePlanningScreen) => {
+    setEntryEmphasis(null);
     if (initialSuggestionRequestedRef.current) markSuggestionAdjusted();
     routeReviewOpenRef.current = false;
     onRouteReviewOpenChange(false);
@@ -1257,6 +1273,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
   );
   const floatingSuggestion = resultsMinimized || viewportWidth >= 1024;
   const suggestionCard = <RouteSuggestionCard
+    emphasize={entryEmphasis === 'suggestion'}
     compact={!floatingSuggestion}
     result={suggestionResult}
     busy={suggestionBusy || plannerStoresLoading}
@@ -1275,6 +1292,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
     onMaxDetourChange={value => { if (value !== maxDetourMinutes) { markSuggestionAdjusted(); setMaxDetourMinutes(value); } }}
     onRegenerate={regenerateSuggestion}
     onViewStores={() => {
+      setEntryEmphasis(null);
       setQuery('');
       setSelectedRegionKeys([]);
       setSelectedOpportunityFilters([]);
@@ -1332,6 +1350,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
       setPlanningIntention(result.intention);
       setTerritoryRadiusKm(result.territoryRadiusKm);
       setJourneyStartScreen(0);
+      setResultsMinimized(true);
       setJourneyComplete(true);
     }} /></div>;
   }
@@ -1340,6 +1359,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
   return (
     <>
     {!routeReviewOpen && <RouteOpportunitiesSidePanel
+      emphasizeRestore={entryEmphasis === 'restore'}
       minimized={resultsMinimized}
       stores={showSelectedOnly ? selected : suggestions}
       suggestionCard={!floatingSuggestion ? suggestionCard : undefined}
@@ -1390,7 +1410,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
       onStartTimeChange={updateStartTime}
       onOptimize={optimize}
       onMinimize={() => setResultsMinimized(true)}
-      onRestore={() => setResultsMinimized(false)}
+      onRestore={() => { setEntryEmphasis(null); setResultsMinimized(false); }}
       onClose={onClose}
     />}
     {showLegacyResults && <section

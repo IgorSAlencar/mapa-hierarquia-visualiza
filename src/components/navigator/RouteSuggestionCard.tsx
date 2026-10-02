@@ -25,6 +25,7 @@ interface Props {
   onViewStores: () => void;
   className?: string;
   compact?: boolean;
+  emphasize?: boolean;
 }
 
 const HOURS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0'));
@@ -34,7 +35,7 @@ const duration = (value: number) => `${Math.floor(value / 60)}h${String(value % 
 export default function RouteSuggestionCard({
   result, busy, adjusted, selectedCount, agendaMinutes, metricsLoading, metricsApproximate,
   exceedsLimit, focus, startTime, endTime, maxDetourMinutes, hasDestination,
-  onEndTimeChange, onMaxDetourChange, onRegenerate, onViewStores, className, compact = false,
+  onEndTimeChange, onMaxDetourChange, onRegenerate, onViewStores, className, compact = false, emphasize = false,
 }: Props) {
   const [collapsed, setCollapsed] = useState(compact);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -47,7 +48,7 @@ export default function RouteSuggestionCard({
   const subtitle = busy ? 'Calculando visitas e percurso...' : adjusted ? 'Sua seleção foi preservada' : ready ? 'Você pode ajustar a seleção' : pending ? 'Aguardando as oportunidades...' : 'Revise os critérios da sugestão';
 
   return (
-    <section data-route-suggestion aria-label="Roteiro sugerido" className={cn('pointer-events-auto rounded-2xl border border-slate-200 bg-white p-3.5 font-sans text-slate-700 shadow-lg shadow-slate-900/10', className)}>
+    <section data-route-suggestion aria-label="Roteiro sugerido" className={cn('pointer-events-auto relative isolate overflow-hidden rounded-2xl border border-slate-200 bg-white p-3.5 font-sans text-slate-700 shadow-lg shadow-slate-900/10', emphasize && 'route-intro-suggestion', className)}>
       <div className="flex items-start gap-2.5">
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-600">
           {pending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}

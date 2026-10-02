@@ -100,6 +100,7 @@ function buildRouteFeatures(
   useRouteColorForStops = false
 ): GeoJSON.Feature[] {
   const isDistanceAnalysis = route.id.startsWith('analise-distancia-');
+  const isPlannerRoute = !route.saved && route.id.startsWith('planejado-');
   const commonProperties = {
     routeId: route.id,
     chaveSupervisao: route.chaveSupervisao,
@@ -127,7 +128,9 @@ function buildRouteFeatures(
       stopKey: `${route.id}:${stop.id}`,
       ordem: String(stop.ordem),
       status: stop.status,
-      markerColor: useRouteColorForStops ? normalizedRouteColor(color) : null,
+      markerColor: useRouteColorForStops
+        ? normalizedRouteColor(color)
+        : isPlannerRoute ? '#f97316' : null,
     },
   }));
   if (route.origin) {
@@ -259,7 +262,11 @@ function ensureLayers(m: mapboxgl.Map): void {
       layout: {
         'text-field': ['get', 'ordem'],
         'text-size': 11,
+        'text-anchor': 'center',
+        'text-offset': [0, 0],
+        'text-padding': 0,
         'text-allow-overlap': true,
+        'text-ignore-placement': true,
         'text-font': ['DIN Offc Pro Bold', 'Arial Unicode MS Bold'],
       },
       paint: {

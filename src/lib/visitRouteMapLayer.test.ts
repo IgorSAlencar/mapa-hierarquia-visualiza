@@ -278,3 +278,31 @@ test('mantém callback numérico da API single-route', () => {
     ['match', ['get', 'kind'], 'route-origin', 12, 'route-destination', 12, 10],
   ]);
 });
+
+test('paradas do planejamento mantêm a numeração atual após reordenar o mesmo roteiro', () => {
+  const route = makeRoute('planejado-2026-10-02', 303, '2026-10-02');
+  route.saved = undefined;
+  route.stops = Array.from({ length: 12 }, (_, index) => ({
+    ...route.stops[0],
+    id: 100 + index,
+    ordem: index + 1,
+    lng: -47.75 + index * 0.01,
+  }));
+  const mock = createMapMock();
+  const stopProperties = () => mock.sources.get('visit-route')!.data.features
+    .filter(feature => feature.properties?.kind === 'route-stop')
+    .map(feature => feature.properties!);
+
+  layer.syncVisitRouteOnMap(mock.map, route, null, () => undefined);
+  assert.deepEqual(stopProperties().map(stop => stop.ordem),
+    Array.from({ length: 12 }, (_, index) => String(index + 1)));
+  assert.ok(stopProperties().every(stop => stop.markerColor === '#f97316'));
+
+  const reordered = {
+    ...route,
+    stops: [...route.stops].reverse().map((stop, index) => ({ ...stop, ordem: index + 1 })),
+  };
+  layer.syncVisitRouteOnMap(mock.map, reordered, 111, () => undefined);
+  assert.equal(stopProperties().find(stop => stop.stopId === 111)?.ordem, '1');
+  assert.equal(stopProperties().find(stop => stop.stopId === 100)?.ordem, '12');
+});
