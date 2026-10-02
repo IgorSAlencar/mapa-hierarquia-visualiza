@@ -785,7 +785,7 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
                   </p>
                   <h3 className="mt-0.5 truncate text-sm font-bold text-slate-950">{ownerSel.nome}</h3>
                   <p className="mt-0.5 truncate text-xs text-slate-500">
-                    {ownerSel.descricaoSupervisao ?? `Supervisão ${ownerSel.chaveSupervisao}`}
+                    {ownerSel.descricaoSupervisao ?? `Ger. Comercial ${ownerSel.chaveSupervisao}`}
                   </p>
                 </div>
               </div>
@@ -1092,7 +1092,7 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
                   <div className="mb-2.5">
                     <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-blue-600">Estrutura comercial</p>
                     <h3 className="mt-0.5 text-sm font-bold text-slate-950">Selecione um Gerente Comercial III</h3>
-                    <p className="mt-1 text-xs text-slate-500">Veja a cobertura dos gerentes sob essa coordenação.</p>
+                    <p className="mt-1 text-xs text-slate-500">Veja a cobertura dos Ger. Comerciais sob esse Ger. Comercial III.</p>
                   </div>
                   <HierarchyLevelCards
                     options={coordenacaoCards}

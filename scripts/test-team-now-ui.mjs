@@ -69,6 +69,8 @@ try {
   assert.equal(await page.getByRole('button', { name: 'Do dia', exact: true }).getAttribute('aria-pressed'), 'true');
   await page.getByRole('button', { name: 'Equipe', exact: true }).click();
   await page.getByText('4 gerentes no filtro').waitFor();
+  await page.getByText(/^Atualizado às \d{2}:\d{2} · horário de Brasília$/).waitFor();
+  await page.getByText('Todos os Ger. Comercial III').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Equipe', exact: true }).getAttribute('aria-pressed'), 'true');
   await page.waitForFunction(() => window.teamMap?.getSource('team-now')?._data?.features?.length === 3 && window.teamMap?.getLayer('team-now-visit-halo') && window.teamMap?.loaded() && !window.teamMap?.isMoving());
   assert.equal(await page.evaluate(() => window.teamView.items.length), 4);
@@ -100,10 +102,10 @@ try {
   await page.screenshot({ path: path.join(directory, 'desktop.png'), animations: 'disabled' });
   await chooseSelectValue(page, page.getByRole('combobox', { name: 'Gerência da equipe' }), '20');
   await page.getByText('2 gerentes no filtro').waitFor();
-  await page.getByLabel('Buscar gerente').fill('Carla');
+  await page.getByLabel('Buscar Ger. Comercial').fill('Carla');
   await page.getByText('1 gerente no filtro').waitFor();
   assert.equal(await page.evaluate(() => window.teamView.items[0].owner.nome), 'Carla Souza');
-  await page.getByLabel('Buscar gerente').fill('');
+  await page.getByLabel('Buscar Ger. Comercial').fill('');
   await chooseSelectValue(page, page.getByRole('combobox', { name: 'Gerência da equipe' }), '');
   await page.getByRole('button', { name: '1 Indisponível', exact: true }).click();
   await page.getByText('1 gerente no filtro').waitFor();

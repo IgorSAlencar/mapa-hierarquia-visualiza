@@ -78,7 +78,7 @@ export default function TeamNowPanel({ onMapChange, selectedIds, onSelect, onRou
         <p className="text-xs font-bold text-blue-900">Localização prevista pela agenda</p>
         <button type="button" onClick={refresh} disabled={loading} aria-label="Atualizar equipe" className="rounded-lg p-2 text-blue-700 hover:bg-blue-100 disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></button>
       </div>
-      <p className="mt-1 text-[11px] text-blue-700">{data ? `Atualizado às ${new Intl.DateTimeFormat('pt-BR', { timeStyle: 'medium', timeZone: data.timeZone }).format(new Date(data.generatedAt))} · horário de Brasília` : 'Consultando a agenda da equipe…'}</p>
+      <p className="mt-1 text-[11px] text-blue-700">{data ? `Atualizado às ${new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: data.timeZone }).format(new Date(data.generatedAt))} · horário de Brasília` : 'Consultando a agenda da equipe…'}</p>
     </div>
     {error && <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><AlertCircle className="mr-1 inline h-4 w-4" />{data ? 'Dados desatualizados. ' : ''}{error}<button type="button" className="mt-2 block font-bold underline" onClick={refresh}>Tentar novamente</button></div>}
     <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-label="Panorama da equipe">
@@ -127,8 +127,8 @@ export default function TeamNowPanel({ onMapChange, selectedIds, onSelect, onRou
     </div>
     <div className="space-y-2">
       <SelectField aria-label="Gerência da equipe" value={gerencia} onValueChange={(value) => { clearSelection(); setGerencia(value); setCoordenacao(''); }} options={[{ value: '', label: 'Todas as gerências' }, ...gerencias]} />
-      <SelectField aria-label="Coordenação da equipe" value={coordenacao} onValueChange={(value) => { clearSelection(); setCoordenacao(value); }} options={[{ value: '', label: 'Todas as coordenações' }, ...coordenacoes]} />
-      <label className="relative block"><Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" /><input aria-label="Buscar gerente" value={query} onChange={(event) => { clearSelection(); setQuery(event.target.value); }} placeholder="Buscar gerente ou supervisão" className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs" /></label>
+      <SelectField aria-label="Ger. Comercial III da equipe" value={coordenacao} onValueChange={(value) => { clearSelection(); setCoordenacao(value); }} options={[{ value: '', label: 'Todos os Ger. Comercial III' }, ...coordenacoes]} />
+      <label className="relative block"><Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" /><input aria-label="Buscar Ger. Comercial" value={query} onChange={(event) => { clearSelection(); setQuery(event.target.value); }} placeholder="Buscar Ger. Comercial" className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs" /></label>
       {status && <button type="button" onClick={() => { clearSelection(); setStatus(''); }} className="text-xs font-semibold text-blue-700">Mostrar todas as situações</button>}
     </div>
     {selected.length > 1 && <p className="text-xs font-medium text-slate-600">{selected.length} gerentes neste ponto. Selecione um abaixo.</p>}

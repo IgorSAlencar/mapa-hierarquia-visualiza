@@ -14,7 +14,7 @@ A localização é uma **previsão pela agenda**, atualizada a cada 60 segundos,
 - Agenda sobreposta, horário inválido ou coordenadas ausentes aparecem como posição
   indisponível na lista. Falhas na atualização preservam o último resultado e mostram
   que os dados estão desatualizados.
-- Filtros de gerência, coordenação, busca de gerente/supervisão e situação atualizam
+- Filtros de gerência, Ger. Comercial III, busca de Ger. Comercial e situação atualizam
   a lista e o mapa. Os contadores respeitam a hierarquia e a busca; cada contador filtra sua situação.
 - Cada GC usa o mesmo estilo de marcador da estrutura comercial, sem bolhas de agrupamento.
   GCs em visita recebem aro verde no mapa. O panorama lista as gerências com visitas
