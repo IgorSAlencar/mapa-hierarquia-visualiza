@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { teamNowGeoJson, type TeamNowItem } from './teamNow.ts';
+import { formatTeamNowUpdatedAt, teamNowGeoJson, type TeamNowItem } from './teamNow.ts';
 
 function item(id: string, position: [number, number] | null): TeamNowItem {
   return { id, position, status: 'seat', owner: { nome: 'Maria Silva' } } as TeamNowItem;
@@ -16,4 +16,8 @@ test('cada gerente mantém seu marcador, sem bolha numérica, mesmo na mesma pos
 });
 test('equipe sem posição não gera marcador inventado', () => {
   assert.deepEqual(teamNowGeoJson([item('1', null)]).features, []);
+});
+
+test('atualização mostra apenas hora e minuto em Brasília', () => {
+  assert.equal(formatTeamNowUpdatedAt('2026-10-02T00:14:13.000Z'), '21:14');
 });

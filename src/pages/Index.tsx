@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import MapComponent from '@/components/MapComponent';
-import type { TeamNowMapView } from '@/lib/teamNow';
+import { formatTeamNowUpdatedAt, type TeamNowMapView } from '@/lib/teamNow';
 import { ProgramsHud } from '@/components/ProgramsHud';
 import PadeTeamPanel from '@/components/navigator/PadeTeamPanel';
 import { canOpenPadePanel, type PadeSelection, type PadePortfolioMapState, type PadePlaceSelection } from '@/lib/padeTeam';
@@ -1324,9 +1324,13 @@ const Index = () => {
           onCompareSupervisionAreasChange={handleCompareActiveChange}
           navigatorOverlays={navigatorOverlays}
         />
-        {activeSection === 'visitas' && teamNowView && <div className={`pointer-events-none absolute bottom-4 right-4 z-20 max-w-[240px] rounded-xl border bg-white/95 px-3 py-2 text-[11px] shadow ${teamNowView.stale ? 'border-amber-300 text-amber-900' : 'border-blue-100 text-blue-900'}`}>
+        {activeSection === 'visitas' && teamNowView && <div className={cn(
+          'pointer-events-none absolute bottom-4 z-20 max-w-[220px] rounded-xl border bg-white/95 px-3 py-2 text-[11px] shadow transition-[left] duration-300',
+          visitsPanelExpanded ? 'hidden md:block md:left-[426px]' : 'left-4',
+          teamNowView.stale ? 'border-amber-300 text-amber-900' : 'border-blue-100 text-blue-900'
+        )}>
           <strong className="block">Localização prevista pela agenda</strong>
-          <span>{teamNowView.stale ? 'Dados desatualizados · ' : ''}{teamNowView.generatedAt ? `Atualizado ${new Intl.DateTimeFormat('pt-BR', { timeStyle: 'medium', timeZone: 'America/Sao_Paulo' }).format(new Date(teamNowView.generatedAt))}` : 'Carregando equipe…'}</span>
+          <span>{teamNowView.stale ? 'Dados desatualizados · ' : ''}{teamNowView.generatedAt ? `Atualizado às ${formatTeamNowUpdatedAt(teamNowView.generatedAt)}` : 'Carregando equipe…'}</span>
         </div>}
         {activeSection === null && canViewPadePerformance(user) && <ProgramsHud user={user} selection={padeSelection}
           onSelectionChange={setPadeSelection} onOpenPanel={(selection) => { setPadeSelection(selection); handleSelectSection('pade-equipe'); }} />}

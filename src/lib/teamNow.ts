@@ -50,6 +50,12 @@ export const TEAM_NOW_COLORS: Record<TeamNowStatus, string> = {
   seat: '#2563eb', visit: '#059669', travel: '#d97706', unavailable: '#64748b',
 };
 
+export function formatTeamNowUpdatedAt(generatedAt: string, timeZone = 'America/Sao_Paulo'): string {
+  return new Intl.DateTimeFormat('pt-BR', {
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone,
+  }).format(new Date(generatedAt));
+}
+
 /** One existing-style GC marker per manager, even when positions coincide. */
 export function teamNowGeoJson(items: TeamNowItem[], markerColors: ReadonlyMap<string, string> = new Map()): GeoJSON.FeatureCollection<GeoJSON.Point> {
   return {

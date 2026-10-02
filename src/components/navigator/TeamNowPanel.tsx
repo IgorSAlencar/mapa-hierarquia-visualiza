@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Building2, ChevronRight, Loader2, MapPin, RefreshCw, Route, Search, Users } from 'lucide-react';
 import { SelectField } from '@/components/ui/select-field';
 import { useTeamNow } from '@/hooks/useTeamNow';
-import { TEAM_NOW_COLORS, TEAM_NOW_LABELS, type TeamNowMapView, type TeamNowItem, type TeamNowStatus } from '@/lib/teamNow';
+import { formatTeamNowUpdatedAt, TEAM_NOW_COLORS, TEAM_NOW_LABELS, type TeamNowMapView, type TeamNowItem, type TeamNowStatus } from '@/lib/teamNow';
 import { fetchSavedRoute } from '@/lib/visitRoutesApi';
 import type { VisitRoute } from '@/data/visitRoutes';
 
@@ -78,7 +78,7 @@ export default function TeamNowPanel({ onMapChange, selectedIds, onSelect, onRou
         <p className="text-xs font-bold text-blue-900">Localização prevista pela agenda</p>
         <button type="button" onClick={refresh} disabled={loading} aria-label="Atualizar equipe" className="rounded-lg p-2 text-blue-700 hover:bg-blue-100 disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></button>
       </div>
-      <p className="mt-1 text-[11px] text-blue-700">{data ? `Atualizado às ${new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: data.timeZone }).format(new Date(data.generatedAt))} · horário de Brasília` : 'Consultando a agenda da equipe…'}</p>
+      <p className="mt-1 text-[11px] text-blue-700">{data ? `Atualizado às ${formatTeamNowUpdatedAt(data.generatedAt, data.timeZone)} · horário de Brasília` : 'Consultando a agenda da equipe…'}</p>
     </div>
     {error && <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><AlertCircle className="mr-1 inline h-4 w-4" />{data ? 'Dados desatualizados. ' : ''}{error}<button type="button" className="mt-2 block font-bold underline" onClick={refresh}>Tentar novamente</button></div>}
     <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-label="Panorama da equipe">
