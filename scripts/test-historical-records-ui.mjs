@@ -82,16 +82,68 @@ try {
   });
   const url = `http://127.0.0.1:${address.port}/.historical-ui.local/index.html`;
   const click = async (name) => page.getByRole('button', { name, exact: true }).click();
+  const shellLayout = () => page.locator('[data-visits-sidebar]').evaluate((panel) => {
+    const header = panel.querySelector('header');
+    const nav = panel.querySelector('nav');
+    const headerStyle = getComputedStyle(header);
+    const panelStyle = getComputedStyle(panel);
+    return {
+      width: panel.getBoundingClientRect().width,
+      height: panel.getBoundingClientRect().height,
+      shadow: panelStyle.boxShadow,
+      headerHeight: header.getBoundingClientRect().height,
+      background: headerStyle.backgroundImage,
+      padding: headerStyle.padding,
+      navHeight: nav.getBoundingClientRect().height,
+      buttons: [...header.querySelectorAll('button')].map((button) => button.getAttribute('title')),
+    };
+  });
   const addStore = async (name) => {
     await page.getByPlaceholder('Nome ou código (mínimo 2 caracteres)').fill(name);
     await page.getByRole('button', { name: new RegExp(name) }).click();
   };
+  const visitDateButton = () => page.getByRole('button', { name: /^Data da visita ou roteiro:/ });
+  const visitCalendar = () => page.getByRole('dialog', { name: 'Calendário: Data da visita ou roteiro', exact: true });
+  const selectVisitDate = async (date) => {
+    const [year, month, day] = date.split('-').map(Number);
+    const current = (await visitDateButton().getAttribute('aria-label')).match(/(\d{2})\/(\d{2})\/(\d{4})/);
+    const difference = (year - Number(current[3])) * 12 + month - Number(current[2]);
+    await visitDateButton().click();
+    for (let step = 0; step < Math.abs(difference); step++) {
+      await visitCalendar().locator(`button[name="${difference < 0 ? 'previous' : 'next'}-month"]`).click();
+    }
+    await visitCalendar().locator('button[name="day"]:not(.opacity-55)').filter({ hasText: new RegExp(`^${day}$`) }).click();
+    await visitCalendar().waitFor({ state: 'hidden' });
+    assert.ok((await visitDateButton().getAttribute('aria-label')).endsWith(date.split('-').reverse().join('/')));
+  };
   await page.goto(url);
+  await page.getByRole('heading', { name: 'Visitas e roteiros', exact: true }).waitFor();
+  const operationalLayout = await shellLayout();
+  await page.locator('[data-visits-sidebar]').screenshot({ path: path.join(directory, 'desktop-operational.png') });
+  await click('Registros retroativos');
+  await page.getByRole('heading', { name: 'Registros lançados', exact: true }).waitFor();
+  assert.deepEqual(await shellLayout(), operationalLayout);
+  assert.equal(await page.getByRole('button', { name: 'Registros retroativos', exact: true }).getAttribute('aria-pressed'), 'true');
+  await page.locator('[data-visits-sidebar]').screenshot({ path: path.join(directory, 'desktop-retroactive.png') });
+  await click('Roteiros operacionais');
   await click('Registrar histórico');
-  await page.getByLabel('Data da visita ou roteiro').fill('2020-02-29');
+  await visitDateButton().click();
+  assert.ok(await visitCalendar().locator('button[name="day"][disabled]').count() > 0);
+  assert.ok(await visitCalendar().locator('button[name="next-month"]').isDisabled());
+  assert.equal(await visitCalendar().getByRole('button', { name: 'Ir para hoje', exact: true }).count(), 0);
+  await page.screenshot({ path: path.join(directory, 'desktop-visit-calendar.png'), animations: 'disabled' });
+  await click('Ir para ontem');
+  await selectVisitDate('2020-02-29');
   await addStore('Loja Centro');
   await chooseSelectValue(page, page.getByLabel('A visita foi realizada?'), 'REALIZADA');
   await page.getByLabel('Relato da visita').fill('Apresentei produtos e esclareci dúvidas.');
+  await click('Minimizar gestão de visitas');
+  await page.locator('[data-visits-sidebar]').waitFor({ state: 'hidden' });
+  await click('Reabrir gestão de visitas e roteiros');
+  assert.equal(await page.getByLabel('Relato da visita').inputValue(), 'Apresentei produtos e esclareci dúvidas.');
+  await click('Roteiros operacionais');
+  await page.getByText('Descartar alterações não salvas?').waitFor();
+  await click('Continuar preenchendo');
   await click('Revisar registro');
   await page.getByText('Revise antes de salvar').waitFor();
   await page.locator('[data-visits-sidebar]').screenshot({ path: path.join(directory, 'desktop-review.png') });
@@ -112,7 +164,7 @@ try {
   await click('Registrar histórico');
   await chooseSelectValue(page, page.getByRole('combobox', { name: 'Tipo de registro', exact: true }), 'ROTEIRO');
   await page.getByLabel('Nome do roteiro').fill('Roteiro da região central');
-  await page.getByLabel('Data da visita ou roteiro').fill('2020-02-29');
+  await selectVisitDate('2020-02-29');
   await addStore('Loja Centro'); await addStore('Loja Bairro');
   await click('Descer parada 1');
   await chooseSelectValue(page, page.getByRole('region', { name: 'Parada 1', exact: true }).getByLabel('A visita foi realizada?'), 'NAO_REALIZADA');
@@ -121,6 +173,12 @@ try {
   await chooseSelectValue(page, page.getByRole('region', { name: 'Parada 2', exact: true }).getByLabel('A visita foi realizada?'), 'REALIZADA');
   await page.getByLabel('Relato da visita').fill('Retorno para conversar sobre a proposta.');
   await page.setViewportSize({ width: 375, height: 812 });
+  await visitDateButton().click();
+  await page.screenshot({ path: path.join(directory, 'mobile-visit-calendar.png'), animations: 'disabled' });
+  const calendarBounds = await visitCalendar().boundingBox();
+  assert.ok(calendarBounds.x >= 0 && calendarBounds.x + calendarBounds.width <= 375);
+  await page.keyboard.press('Escape');
+  await visitCalendar().waitFor({ state: 'hidden' });
   await page.locator('[data-visits-sidebar]').screenshot({ path: path.join(directory, 'mobile-form.png') });
   assert.ok(await page.locator('[data-visits-sidebar]').evaluate((element) => element.scrollWidth <= element.clientWidth));
   await click('Revisar registro');
@@ -128,6 +186,7 @@ try {
   await click('Salvar registro');
   await click('Ver registro encontrado');
   await page.getByText('Registro já existente. Seu lançamento em edição permanece aberto.').waitFor();
+  await page.getByRole('button', { name: 'Close', exact: true }).focus();
   await page.keyboard.press('Escape');
   await page.getByText('Registro já existente. Seu lançamento em edição permanece aberto.').waitFor({ state: 'hidden' });
   await page.getByText('Confira possíveis duplicidades').waitFor();
@@ -137,6 +196,7 @@ try {
   assert.equal(records.length, 2);
   assert.equal(records[1].stops[0].storeKey, '2');
   assert.equal(records[1].stops[0].status, 'NAO_REALIZADA');
+  assert.equal(records[1].date, '2020-02-29');
   assert.equal(writes.at(-1).body.confirmedDuplicates, true);
   await click('Corrigir registro');
   await click('Revisar registro');
@@ -149,12 +209,16 @@ try {
   role = 'coordenador';
   page.once('dialog', (dialog) => dialog.accept());
   await page.reload();
+  await page.getByRole('heading', { name: 'Visitas e roteiros', exact: true }).waitFor();
+  const mobileOperationalLayout = await shellLayout();
   await click('Registros retroativos');
   await page.getByRole('combobox', { name: 'Gerente comercial', exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Registrar histórico', exact: true }).count(), 0);
+  assert.deepEqual(await shellLayout(), mobileOperationalLayout);
+  assert.ok(await page.locator('[data-visits-sidebar]').evaluate((element) => element.scrollWidth <= element.clientWidth));
   await page.locator('[data-visits-sidebar]').screenshot({ path: path.join(directory, 'mobile-superior.png') });
   assert.deepEqual(errors, []);
-  console.log('UI OK: desktop/mobile, visita avulsa, roteiro misto, ordenação, correção, auditoria, duplicidade, conflito e consulta de superior.');
+  console.log('UI OK: layout compartilhado desktop/mobile, minimizar sem perder formulário, confirmação ao trocar aba, visita avulsa, roteiro misto, ordenação, correção, auditoria, duplicidade, conflito e consulta de superior.');
   console.log(`Capturas: ${directory}`);
 } catch (error) {
   if (page) {

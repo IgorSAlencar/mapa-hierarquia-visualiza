@@ -21,7 +21,7 @@ export type DrivingRouteResult = TravelRouteResult;
 const routeCache = new Map<string, TravelRouteResult>();
 const pendingRequests = new Map<string, Promise<TravelRouteResult | null>>();
 
-/** Roteiros sem rota de carro possível — não tenta a mesma chave novamente. */
+/** Falhas ficam em cache até uma nova tentativa explicitamente solicitada. */
 const failedKeys = new Set<string>();
 
 // A Directions API aceita no máximo 25 coordenadas por requisição.
@@ -36,7 +36,7 @@ async function requestDirectionsSegment(
     `https://api.mapbox.com/directions/v5/mapbox/${mode}/${coordsParam}` +
     `?geometries=geojson&overview=full&access_token=${MAPBOX_CONFIG.accessToken}`;
 
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
   if (!response.ok) return null;
 
   const data = (await response.json()) as {
@@ -100,8 +100,10 @@ export function getCachedDrivingGeometry(cacheKey: string): LngLat[] | null {
 
 export async function fetchDrivingRoute(
   cacheKey: string,
-  coordinates: LngLat[]
+  coordinates: LngLat[],
+  options: { retryFailed?: boolean } = {},
 ): Promise<TravelRouteResult | null> {
+  if (options.retryFailed) failedKeys.delete(cacheKey);
   return fetchTravelRoute(cacheKey, coordinates, 'driving');
 }
 

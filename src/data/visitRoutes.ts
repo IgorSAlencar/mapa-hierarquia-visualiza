@@ -77,6 +77,8 @@ export interface VisitRoute {
   nome: string;
   data: string;
   plannedDate?: string;
+  /** Horário de saída da origem durante o planejamento (HH:mm). */
+  startTime?: string;
   distanciaKm: number;
   distanceMeters?: number;
   duracaoEstimada: string;

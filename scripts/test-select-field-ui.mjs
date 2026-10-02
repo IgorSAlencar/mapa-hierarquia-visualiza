@@ -19,6 +19,7 @@ try {
     import { SelectField } from '../src/components/ui/select-field'; import '../src/index.css';
     function App() {
       const [value, setValue] = useState(''); const [reason, setReason] = useState('');
+      const [indicator, setIndicator] = useState('credito');
       return <main className="min-h-screen bg-slate-50 p-4"><form className="w-full max-w-sm space-y-4 rounded-xl border bg-white p-4" onSubmit={(event) => { event.preventDefault(); window.submissions = (window.submissions || 0) + 1; }}>
         <label className="grid gap-2 text-xs text-slate-600">Produto<SelectField aria-label="Produto" value={value} onValueChange={setValue} options={[
           { value: '', label: 'Todos os produtos' }, { value: 'credito', label: 'Crédito concedido', group: 'Crédito' },
@@ -27,6 +28,9 @@ try {
         <label className="grid gap-2 text-xs text-slate-600">Motivo<SelectField required aria-label="Motivo" value={reason} onValueChange={setReason} options={[
           { value: '', label: 'Selecione' }, { value: 'ok', label: 'Confirmado' }]} /></label>
         <SelectField disabled aria-label="Aguardando dados" value="" onValueChange={() => {}} options={[]} placeholder="Carregando…" />
+        <SelectField aria-label="Indicador" value={indicator} onValueChange={setIndicator} options={[
+          { value: 'credito', label: 'Crédito concedido', children: [{ value: 'consignado', label: 'Consignado', indented: true }] },
+          { value: 'seguros', label: 'Seguros', children: [{ value: 'vida', label: 'Vida Viva', indented: true }] }]} />
         <button className="rounded-lg bg-slate-900 px-4 py-2 text-white" type="submit">Continuar</button>
       </form></main>;
     } createRoot(document.getElementById('root')).render(<App />);
@@ -61,6 +65,41 @@ try {
   await page.getByRole('button', { name: 'Continuar', exact: true }).click();
   assert.equal(await page.evaluate(() => window.submissions), 1);
   assert.equal(await page.getByRole('combobox', { name: 'Aguardando dados', exact: true }).isDisabled(), true);
+  const indicator = page.getByRole('combobox', { name: 'Indicador', exact: true, includeHidden: true });
+  await indicator.click();
+  assert.equal(await page.getByRole('option', { name: 'Consignado', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('option', { name: 'Vida Viva', exact: true }).count(), 0);
+  await page.getByRole('button', { name: 'Expandir Crédito concedido', exact: true }).click();
+  await page.getByRole('option', { name: 'Consignado', exact: true }).waitFor();
+  assert.equal(await indicator.getAttribute('data-select-value'), 'credito');
+  await page.getByRole('button', { name: 'Recolher Crédito concedido', exact: true }).click();
+  assert.equal(await page.getByRole('option', { name: 'Consignado', exact: true }).count(), 0);
+  await page.getByRole('option', { name: 'Crédito concedido', exact: true }).focus();
+  await page.keyboard.press('ArrowRight');
+  await page.getByRole('option', { name: 'Consignado', exact: true }).waitFor();
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await page.getByRole('option', { name: 'Consignado', exact: true }).count(), 0);
+  await page.keyboard.press('Enter');
+  await page.getByRole('listbox').waitFor({ state: 'detached' });
+  assert.equal(await indicator.getAttribute('data-select-value'), 'credito');
+  await indicator.click();
+  await page.getByRole('button', { name: 'Expandir Crédito concedido', exact: true }).click();
+  await page.getByRole('option', { name: 'Consignado', exact: true }).click();
+  assert.equal(await indicator.getAttribute('data-select-value'), 'consignado');
+  await indicator.click();
+  await page.getByRole('button', { name: 'Recolher Crédito concedido', exact: true }).click();
+  await page.keyboard.press('Escape');
+  assert.match(await indicator.innerText(), /Consignado/);
+  await indicator.click();
+  await page.getByRole('button', { name: 'Expandir Seguros', exact: true }).click();
+  await page.getByRole('option', { name: 'Vida Viva', exact: true }).waitFor();
+  await page.screenshot({ path: path.join(directory, 'mobile-indicadores-expansiveis.png'), animations: 'disabled' });
+  await page.getByRole('option', { name: 'Seguros', exact: true }).click();
+  assert.equal(await indicator.getAttribute('data-select-value'), 'seguros');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await indicator.click();
+  await page.getByRole('option', { name: 'Vida Viva', exact: true }).click();
+  assert.equal(await indicator.getAttribute('data-select-value'), 'vida');
   assert.deepEqual(errors, []);
   console.log('Seletores OK: grupos, teclado, Escape/foco, filtro vazio, obrigatoriedade, opções desabilitadas e largura mobile.');
 } catch (error) {

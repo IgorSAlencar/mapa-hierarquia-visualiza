@@ -26,7 +26,7 @@ export function ProgramsHud(props: ProgramsHudProps) {
 }
 
 function ProgramsHudContent({ user, selection: controlled, onSelectionChange, onOpenPanel }: ProgramsHudProps) {
-  const [localSelection, setLocalSelection] = useState<PadeSelection>({ indicator: null, view: 'monthly' });
+  const [localSelection, setLocalSelection] = useState<PadeSelection>({ indicator: null, view: 'accumulated' });
   const selection = controlled ?? localSelection;
   const { view, period } = selection;
   const updateSelection = (patch: Partial<PadeSelection>) => {

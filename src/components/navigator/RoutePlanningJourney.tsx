@@ -63,6 +63,7 @@ interface Props {
   destination: string;
   initialScreen?: RoutePlanningScreen;
   initialPriority?: PlanningPriority;
+  initialIntention?: string;
   initialDestinationLocation?: DeviceLocation | null;
   onBack: () => void;
   onClose: () => void;
@@ -108,7 +109,7 @@ const ROUTE_PLANNER_HERO_EDGE_FADE: React.CSSProperties = {
   WebkitMaskComposite: 'source-in',
 };
 
-const RoutePlanningJourney: React.FC<Props> = ({ agencies, originId, destination, initialScreen = 0, initialPriority = 'inteligente', initialOriginStore = null, initialOriginLocation = null, initialDestinationLocation = null, onBack, onClose, onComplete, onOriginAgencySelect, onOriginStoreSelect, onOriginLocationSelect, onDestinationAgencySelect, onDestinationLocationSelect, onDestinationClear, onTerritoryRadiusSelect, headerDragProps }) => {
+const RoutePlanningJourney: React.FC<Props> = ({ agencies, originId, destination, initialScreen = 0, initialPriority = 'inteligente', initialIntention = 'rotina', initialOriginStore = null, initialOriginLocation = null, initialDestinationLocation = null, onBack, onClose, onComplete, onOriginAgencySelect, onOriginStoreSelect, onOriginLocationSelect, onDestinationAgencySelect, onDestinationLocationSelect, onDestinationClear, onTerritoryRadiusSelect, headerDragProps }) => {
   const eligibleInitialOriginStore = isStoreOpenForRoute(initialOriginStore)
     ? initialOriginStore
     : null;
@@ -120,7 +121,7 @@ const RoutePlanningJourney: React.FC<Props> = ({ agencies, originId, destination
     ? Number(initialTerritoryRadius.replace(',', '.'))
     : null;
   const [screen, setScreen] = useState<RoutePlanningScreen>(initialScreen);
-  const [intention, setIntention] = useState('rotina');
+  const [intention, setIntention] = useState(initialIntention);
   const [originType, setOriginType] = useState<OriginType>(eligibleInitialOriginStore ? 'loja' : initialOriginLocation ? 'endereco' : 'agencia');
   const [selectedOriginId, setSelectedOriginId] = useState(originId);
   const [selectedOriginStore, setSelectedOriginStore] = useState<SqlMapPoint | null>(eligibleInitialOriginStore);

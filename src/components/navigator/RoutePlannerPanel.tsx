@@ -17,7 +17,6 @@ import {
   Sparkles,
   TriangleAlert,
   UsersRound,
-  History,
   LayoutGrid,
   Table2,
   X,
@@ -33,7 +32,16 @@ import { fetchAgencyPoints, type ChecklistStatus, type SqlMapPoint } from '@/lib
 import type { RegionMapPoint } from '@/data/regionMapPointsMock';
 import type { DeviceLocation } from '@/lib/deviceGeolocation';
 import RouteOpportunitiesSidePanel from './RouteOpportunitiesSidePanel';
+import RouteOpportunityFilterRail from './RouteOpportunityFilterRail';
+import RouteSuggestionCard from './RouteSuggestionCard';
 import { fetchDrivingRoute } from '@/lib/mapboxDirections';
+import {
+  suggestRoute,
+  suggestionTimeMinutes,
+  SUGGESTION_MARGIN_MINUTES,
+  type RouteSuggestionInput,
+  type RouteSuggestionResult,
+} from '@/lib/routeSuggestion';
 import { isStoreOpenForRoute } from '@/lib/routeStoreEligibility';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import RouteDateTimePicker from './RouteDateTimePicker';
@@ -108,6 +116,7 @@ interface PlannerOpportunity extends OpportunitySnapshot {
   codAg: string;
   nomeAg: string;
   dataPending: boolean;
+  dataComplete: boolean;
   statusTablet: string;
   checklist: ChecklistStatus | null;
   endereco: string;
@@ -116,8 +125,8 @@ interface PlannerOpportunity extends OpportunitySnapshot {
   lngLat: [number, number];
   routeRole: SqlMapPoint['routeRole'];
   potential: number;
-  daysWithoutVisit: number;
-  alerts: number;
+  daysWithoutVisit: number | null;
+  commercialScore: number;
   detourKm: number;
   deviationMinutes: number;
   cieloHadPreviousProduction: boolean;
@@ -137,15 +146,6 @@ function formatAgencyLabel(agency: RegionMapPoint | undefined): string {
   if (!agency) return '';
   const codAg = String(agency.codAg ?? '').trim();
   return codAg ? `${codAg} - ${agency.nome}` : agency.nome;
-}
-
-function stableMetric(seed: string, salt: string, min: number, max: number): number {
-  let hash = 2166136261;
-  for (const char of `${seed}|${salt}`) {
-    hash ^= char.charCodeAt(0);
-    hash = Math.imul(hash, 16777619);
-  }
-  return min + ((hash >>> 0) % (max - min + 1));
 }
 
 function sqlStoreLocation(point: SqlMapPoint): { municipio: string; uf: string } {
@@ -168,7 +168,7 @@ function toPlannerOpportunity(
   const seed = `${point.id}|${point.chaveLoja ?? ''}|${point.lngLat.join(',')}`;
   const opportunities = opportunitySnapshotFromStoreFlags(point);
   const detourKm = computeRouteDetourKm(point.lngLat, originCoordinates, destinationCoordinates);
-  const suggestion = scoreRouteOpportunity({
+  const scoreInput = {
     ...opportunities,
     detourKm,
     cieloM0: point.cieloM0,
@@ -180,7 +180,9 @@ function toPlannerOpportunity(
     negocioM0: point.negocioM0,
     negocioHistorico: point.negocioHistorico,
     negocioHistoricoMeses: point.negocioHistoricoMeses,
-  });
+  };
+  const suggestion = scoreRouteOpportunity(scoreInput);
+  const commercialScore = scoreRouteOpportunity({ ...scoreInput, detourKm: 0 }).score - 35;
   return {
     id: point.id || seed,
     chaveLoja: String(point.chaveLoja ?? '').trim(),
@@ -188,6 +190,7 @@ function toPlannerOpportunity(
     codAg: String(point.codAg ?? '').trim(),
     nomeAg: String(point.nomeAg ?? '').trim(),
     dataPending: point.plannerDataPending === true,
+    dataComplete: point.plannerDataPending !== true && [point.cieloM0, point.creditoM0, point.negocioM0, point.ativoPadeM0, point.propostaValor].every(value => typeof value === 'boolean'),
     statusTablet: String(point.statusTablet ?? '').trim(),
     checklist: point.checklist ?? null,
     endereco: String(point.enderecoFormatado ?? '').trim(),
@@ -195,14 +198,9 @@ function toPlannerOpportunity(
     uf: location.uf,
     lngLat: point.lngLat,
     routeRole: point.routeRole,
-    potential: Math.min(
-      100,
-      stableMetric(seed, 'potential', 35, 92) +
-        (point.cieloM0 ? 4 : 0) +
-        (point.checklist === 'OK' ? 4 : 0)
-    ),
-    daysWithoutVisit: stableMetric(seed, 'days-without-visit', 4, 95),
-    alerts: stableMetric(seed, 'alerts', 0, 3),
+    potential: commercialScore,
+    daysWithoutVisit: null,
+    commercialScore,
     detourKm,
     deviationMinutes: detourKmToMinutes(detourKm),
     cieloHadPreviousProduction: point.cieloM0 === false && point.cieloHistorico === true,
@@ -216,8 +214,8 @@ function toPlannerOpportunity(
 }
 
 function priorityScore(store: PlannerOpportunity, priority: PlanningPriority): number {
-  const visitScore = Math.min(100, store.daysWithoutVisit);
-  const alertScore = Math.min(100, store.alerts * 30 + 10);
+  const visitScore = Math.min(100, store.daysWithoutVisit ?? 0);
+  const alertScore = priorityBand(store) === 'alta' ? 100 : priorityBand(store) === 'media' ? 50 : 0;
   const distanceScore = Math.max(0, 100 - store.deviationMinutes * 3);
   if (priority === 'inteligente') return store.suggestionScore;
   if (priority === 'converter_cielo') {
@@ -348,7 +346,7 @@ function createSqlSuggestedRoute({
   stores: PlannerOpportunity[];
 }): VisitRoute | null {
   if (stores.length === 0) return null;
-  const ordered = orderStoresByNearestNeighbor(originCoordinates, stores);
+  const ordered = stores;
   const linePoints = [
     originCoordinates,
     ...ordered.map((store) => store.lngLat),
@@ -390,10 +388,8 @@ function createSqlSuggestedRoute({
     oportunidades: opportunities,
     focos: focus.labels,
     produtoFoco: focus.text,
-    ultimaVisita: `Há ${store.daysWithoutVisit} dias`,
-    proximaAcao: store.alerts > 0
-      ? `Verificar ${store.alerts} alerta${store.alerts === 1 ? '' : 's'} e desenvolver ${focus.text}.`
-      : `Desenvolver ${focus.text} e registrar a visita.`,
+    ultimaVisita: store.daysWithoutVisit === null ? 'Histórico de visitas indisponível' : `Há ${store.daysWithoutVisit} dias`,
+    proximaAcao: `Desenvolver ${focus.text} e registrar a visita.`,
     lat: store.lngLat[1],
     lng: store.lngLat[0],
   };
@@ -407,6 +403,7 @@ function createSqlSuggestedRoute({
   return {
     id: drivingRouteCacheKey(date, linePoints),
     plannedDate: date,
+    startTime: formatClockMinutes(startMinutes),
     chaveSupervisao: 0,
     gerenteComercial: 'Meu roteiro',
     nome: `${originName} → ${destinationName}`,
@@ -465,6 +462,18 @@ const RoutePlannerPanel: React.FC<Props> = ({
   const [journeyStartScreen, setJourneyStartScreen] = useState<RoutePlanningScreen>(0);
   const [resultsMinimized, setResultsMinimized] = useState(false);
   const [planningPriority, setPlanningPriority] = useState<PlanningPriority>('inteligente');
+  const [planningIntention, setPlanningIntention] = useState('rotina');
+  const [territoryRadiusKm, setTerritoryRadiusKm] = useState<number | null>(null);
+  const [endTime, setEndTime] = useState('18:00');
+  const [maxDetourMinutes, setMaxDetourMinutes] = useState(45);
+  const [suggestionRun, setSuggestionRun] = useState(0);
+  const [suggestionResult, setSuggestionResult] = useState<RouteSuggestionResult | null>(null);
+  const [suggestionBusy, setSuggestionBusy] = useState(false);
+  const [suggestionAdjusted, setSuggestionAdjusted] = useState(false);
+  const [showSelectedOnly, setShowSelectedOnly] = useState(false);
+  const initialSuggestionRequestedRef = useRef(false);
+  const manualSelectionRef = useRef(false);
+  const suggestionRequestRef = useRef(0);
   const [originId, setOriginId] = useState('');
   const [destination, setDestination] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -658,7 +667,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
     return [...unique.values()];
   }, [destinationCoordinates, originCoordinates, plannerStores]);
   const opportunityClassifications = useMemo(() => Object.fromEntries(
-    sqlOpportunities.map((store) => [store.id, priorityBand(store)])
+    sqlOpportunities.filter(store => store.dataComplete).map((store) => [store.id, priorityBand(store)])
   ) as Record<string, PriorityBand>, [sqlOpportunities]);
   useEffect(() => {
     onOpportunityClassificationsChange?.(opportunityClassifications);
@@ -668,11 +677,14 @@ const RoutePlannerPanel: React.FC<Props> = ({
   }, [onOpportunityClassificationsChange]);
   useEffect(() => {
     const visibleIds = new Set(sqlOpportunities.map((store) => store.id));
-    setSelectedIds((current) => {
-      const next = current.filter((id) => visibleIds.has(id));
-      return next.length === current.length ? current : next;
-    });
-  }, [sqlOpportunities]);
+    const next = selectedIds.filter(id => visibleIds.has(id));
+    if (next.length === selectedIds.length) return;
+    suggestionRequestRef.current += 1;
+    manualSelectionRef.current = true;
+    setSuggestionBusy(false);
+    setSuggestionAdjusted(true);
+    setSelectedIds(next);
+  }, [selectedIds, sqlOpportunities]);
   useEffect(() => {
     onOpportunitySelectionChange?.(selectedIds);
   }, [onOpportunitySelectionChange, selectedIds]);
@@ -721,11 +733,76 @@ const RoutePlannerPanel: React.FC<Props> = ({
     );
   }, [regionFilteredSuggestions, selectedOpportunityFilters]);
   const suggestions = useMemo(() => opportunityFilteredSuggestions.filter((store) => {
-    if (selectedPriorityBands.length > 0 && !selectedPriorityBands.includes(priorityBand(store))) {
+    if (selectedPriorityBands.length > 0 && (!store.dataComplete || !selectedPriorityBands.includes(priorityBand(store)))) {
       return false;
     }
-    return !onlyWithoutVisit || store.daysWithoutVisit > 30;
+    return !onlyWithoutVisit || (store.daysWithoutVisit !== null && store.daysWithoutVisit > 30);
   }), [onlyWithoutVisit, opportunityFilteredSuggestions, selectedPriorityBands]);
+  const suggestionInputRef = useRef<{ input: RouteSuggestionInput; date: string } | null>(null);
+  suggestionInputRef.current = {
+    date,
+    input: {
+      origin: originCoordinates,
+      destination: destinationCoordinates,
+      territoryRadiusKm,
+      priority: planningPriority,
+      intention: planningIntention,
+      startTime,
+      endTime,
+      maxDetourMinutes,
+      candidates: suggestions.map(store => ({
+        id: store.id, name: store.nome, coordinates: store.lngLat,
+        dataComplete: store.dataComplete, band: priorityBand(store), commercialScore: store.commercialScore,
+        hasCielo: store.oportunidadeCielo, reactivateCielo: store.cieloHadPreviousProduction,
+        reactivateCredito: store.creditoHadPreviousProduction, reactivateNegocio: store.negocioHadPreviousProduction,
+        creditWithCielo: !store.oportunidadeCredito && (store.oportunidadeCielo || store.cieloHadPreviousProduction),
+      })),
+    },
+  };
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
+  const eligibleSuggestionIdsRef = useRef(new Set<string>());
+  eligibleSuggestionIdsRef.current = new Set(sqlOpportunities.filter(store => store.dataComplete).map(store => store.id));
+  useEffect(() => {
+    if (!journeyComplete || plannerStoresLoading || !originCoordinates || sqlOpportunities.some(store => store.dataPending) || initialSuggestionRequestedRef.current || manualSelectionRef.current) return;
+    const timer = window.setTimeout(() => {
+      if (manualSelectionRef.current) return;
+      initialSuggestionRequestedRef.current = true;
+      setSuggestionRun(value => value + 1);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [journeyComplete, originCoordinates, plannerStoresLoading, sqlOpportunities]);
+  useEffect(() => {
+    if (suggestionRun === 0 || manualSelectionRef.current || !suggestionInputRef.current) return;
+    const snapshot = suggestionInputRef.current;
+    const requestId = ++suggestionRequestRef.current;
+    setSuggestionBusy(true);
+    const retriedKeys = new Set<string>();
+    void suggestRoute(snapshot.input, coordinates => {
+      const key = drivingRouteCacheKey(snapshot.date, coordinates);
+      const retryFailed = suggestionRun > 1 && !retriedKeys.has(key);
+      retriedKeys.add(key);
+      return fetchDrivingRoute(key, coordinates, { retryFailed });
+    }, () => suggestionRequestRef.current === requestId)
+      .then(result => {
+        if (suggestionRequestRef.current !== requestId || result.status === 'cancelled') return;
+        const resolved: RouteSuggestionResult = result.ids.every(id => eligibleSuggestionIdsRef.current.has(id)) ? result : {
+          status: 'empty', ids: [], reasons: {}, travelMinutes: 0, detourMinutes: 0, agendaMinutes: 0,
+          message: 'As oportunidades deste recorte mudaram. Refazer sugestão usa os dados atualizados.',
+        };
+        setSuggestionResult(resolved);
+        if (resolved.status === 'ready' || resolved.status === 'empty') {
+          setSelectedIds(resolved.ids);
+          setSuggestionAdjusted(false);
+        } else {
+          setSuggestionAdjusted(selectedIdsRef.current.length > 0);
+        }
+      })
+      .finally(() => {
+        if (suggestionRequestRef.current === requestId) setSuggestionBusy(false);
+      });
+    return () => { suggestionRequestRef.current += 1; };
+  }, [suggestionRun]);
   const mapVisibleStoreIds = useMemo(() => {
     const hasActiveFilter = selectedRegionKeys.length > 0 ||
       selectedOpportunityFilters.length > 0 ||
@@ -738,8 +815,8 @@ const RoutePlannerPanel: React.FC<Props> = ({
       .filter((store) => selectedOpportunityFilters.length === 0 ||
         selectedOpportunityFilters.every((filter) => storeHasMissingOpportunity(store, filter)))
       .filter((store) => selectedPriorityBands.length === 0 ||
-        selectedPriorityBands.includes(priorityBand(store)))
-      .filter((store) => !onlyWithoutVisit || store.daysWithoutVisit > 30)
+        (store.dataComplete && selectedPriorityBands.includes(priorityBand(store))))
+      .filter((store) => !onlyWithoutVisit || (store.daysWithoutVisit !== null && store.daysWithoutVisit > 30))
       .map((store) => store.id);
   }, [onlyWithoutVisit, selectedOpportunityFilters, selectedPriorityBands, selectedRegionKeys, sqlOpportunities]);
   useEffect(() => {
@@ -756,14 +833,17 @@ const RoutePlannerPanel: React.FC<Props> = ({
     () => sqlOpportunities.filter((store) => selectedIds.includes(store.id)),
     [selectedIds, sqlOpportunities]
   );
-  const totalDaysWithoutVisit = opportunityFilteredSuggestions.filter((store) => store.daysWithoutVisit > 30).length;
-  const alertPriorityCount = opportunityFilteredSuggestions.filter((store) => priorityBand(store) === 'alta').length;
-  const attentionPriorityCount = opportunityFilteredSuggestions.filter((store) => priorityBand(store) === 'media').length;
-  const optimalPriorityCount = opportunityFilteredSuggestions.filter((store) => priorityBand(store) === 'baixa').length;
-  const orderedSelected = useMemo(
-    () => originCoordinates ? orderStoresByNearestNeighbor(originCoordinates, selected) : selected,
-    [originCoordinates, selected]
-  );
+  const totalDaysWithoutVisit = opportunityFilteredSuggestions.filter((store) => store.daysWithoutVisit !== null && store.daysWithoutVisit > 30).length;
+  const alertPriorityCount = opportunityFilteredSuggestions.filter((store) => store.dataComplete && priorityBand(store) === 'alta').length;
+  const attentionPriorityCount = opportunityFilteredSuggestions.filter((store) => store.dataComplete && priorityBand(store) === 'media').length;
+  const optimalPriorityCount = opportunityFilteredSuggestions.filter((store) => store.dataComplete && priorityBand(store) === 'baixa').length;
+  const orderedSelected = useMemo(() => {
+    if (suggestionResult?.status === 'ready' && selected.every(store => suggestionResult.ids.includes(store.id))) {
+      const byId = new Map(selected.map(store => [store.id, store]));
+      return suggestionResult.ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
+    }
+    return originCoordinates ? orderStoresByNearestNeighbor(originCoordinates, selected) : selected;
+  }, [originCoordinates, selected, suggestionResult]);
   const routePoints = useMemo<[number, number][]>(() => {
     if (!originCoordinates || orderedSelected.length === 0) return [];
     return [
@@ -821,7 +901,30 @@ const RoutePlannerPanel: React.FC<Props> = ({
   const routeTravelValue = routeMetricsLoading
     ? '…'
     : `${routeMetricsApproximate ? '≈ ' : ''}${formatDurationMinutes(travelMinutes)}`;
+  const markSuggestionAdjusted = () => {
+    suggestionRequestRef.current += 1;
+    manualSelectionRef.current = true;
+    setSuggestionBusy(false);
+    setSuggestionAdjusted(true);
+  };
+  const updateDate = (value: string) => {
+    if (value === date) return;
+    if (initialSuggestionRequestedRef.current) markSuggestionAdjusted();
+    setDate(value);
+  };
+  const updateStartTime = (value: string) => {
+    if (value === startTime) return;
+    if (initialSuggestionRequestedRef.current) markSuggestionAdjusted();
+    setStartTime(value);
+  };
+  const regenerateSuggestion = () => {
+    if (plannerStoresLoading || sqlOpportunities.some(store => store.dataPending)) return;
+    manualSelectionRef.current = false;
+    initialSuggestionRequestedRef.current = true;
+    setSuggestionRun(value => value + 1);
+  };
   const toggle = (store: PlannerOpportunity) => {
+    markSuggestionAdjusted();
     const selecting = !selectedIds.includes(store.id);
     setSelectedIds((items) => items.includes(store.id)
       ? items.filter((item) => item !== store.id)
@@ -849,6 +952,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
       : [...current, band]);
   };
   const editJourney = (screen: RoutePlanningScreen) => {
+    if (initialSuggestionRequestedRef.current) markSuggestionAdjusted();
     routeReviewOpenRef.current = false;
     onRouteReviewOpenChange(false);
     onRouteChange(null);
@@ -864,7 +968,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
       originCoordinates,
       destinationName: destination,
       destinationCoordinates,
-      stores: selected,
+      stores: orderedSelected,
     });
     if (!route) return;
     const initialRoute = drivingMetrics.status === 'idle' || drivingMetrics.status === 'loading'
@@ -942,87 +1046,29 @@ const RoutePlannerPanel: React.FC<Props> = ({
     );
   });
   const opportunitySummaryDock = (
-    <aside
-      data-route-planner-opportunity-summary
-      aria-label="Resumo das oportunidades"
-      className="pointer-events-auto absolute left-3 top-1/2 z-20 w-[180px] -translate-y-1/2 overflow-hidden rounded-2xl border border-slate-200 bg-white font-sans text-slate-700 shadow-xl shadow-slate-900/15"
-    >
-      <button
-        type="button"
-        onClick={() => {
-          setSelectedPriorityBands([]);
-          setOnlyWithoutVisit(false);
-        }}
-        title="Mostrar todas as classificações"
-        className="block w-full border-b border-blue-100/80 bg-gradient-to-br from-blue-50/85 to-violet-50/80 px-3 py-3 text-left transition-colors hover:from-blue-100/90 hover:to-violet-100/85"
-      >
-        <p className="text-xs font-bold text-slate-900">Resumo do recorte</p>
-        <div className="mt-2 flex items-center gap-2.5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-md shadow-blue-200">
-            <ShoppingCart className="h-4 w-4" />
-          </span>
-          <span>
-            <span className="block text-lg font-bold leading-none text-slate-900">{suggestions.length}</span>
-            <span className="mt-1 block text-[10px] font-medium text-slate-500">Oportunidades</span>
-          </span>
-        </div>
-      </button>
-
-      <div className="px-2.5 py-2.5">
-        <p className="mb-1.5 px-1 text-[9px] font-semibold uppercase tracking-wide text-slate-500">Classificação</p>
-        {[
-          { band: 'alta' as const, Icon: TriangleAlert, iconClass: 'bg-rose-100 text-rose-600', badgeClass: 'bg-rose-50 text-rose-700', value: alertPriorityCount, label: 'Alerta', tooltip: 'Está em 2 ou menos pilares.' },
-          { band: 'media' as const, Icon: TriangleAlert, iconClass: 'bg-amber-100 text-amber-600', badgeClass: 'bg-amber-50 text-amber-700', value: attentionPriorityCount, label: 'Atenção', tooltip: 'Está em 3 ou 4 pilares.' },
-          { band: 'baixa' as const, Icon: Check, iconClass: 'bg-emerald-100 text-emerald-600', badgeClass: 'bg-emerald-50 text-emerald-700', value: optimalPriorityCount, label: 'Ótimo', tooltip: 'Está nos 5 pilares: todos os indicadores estão como Sim.' },
-        ].map(({ band, Icon, iconClass, badgeClass, value, label, tooltip }) => {
-          const active = selectedPriorityBands.includes(band);
-          return <Tooltip key={label}>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                onClick={() => togglePriorityBand(band)}
-                aria-pressed={active}
-                className={cn('flex w-full items-center gap-2 rounded-lg border px-1 py-1.5 text-left transition-all', active ? 'border-violet-200 bg-violet-50/90 shadow-sm' : 'border-transparent hover:bg-white/70')}
-              >
-                <span className={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded-full', iconClass)}>
-                  <Icon className="h-3.5 w-3.5" />
-                </span>
-                <span className="text-[10px] font-medium text-slate-600">{label}</span>
-                <span className={cn('ml-auto min-w-7 rounded-full px-1.5 py-0.5 text-center text-[10px] font-bold', badgeClass)}>{value}</span>
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="right" sideOffset={12} className="max-w-[240px] text-xs leading-relaxed">{tooltip}</TooltipContent>
-          </Tooltip>;
-        })}
-
-        <div className="my-2 border-t border-slate-100" />
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              onClick={() => setOnlyWithoutVisit((current) => !current)}
-              aria-pressed={onlyWithoutVisit}
-              className={cn('flex w-full items-center gap-2 rounded-lg border px-1 py-1.5 text-left transition-all', onlyWithoutVisit ? 'border-violet-200 bg-violet-50/90 shadow-sm' : 'border-transparent hover:bg-white/70')}
-            >
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-violet-100 text-violet-600"><History className="h-3.5 w-3.5" /></span>
-              <span className="text-[10px] font-medium text-slate-600">Sem visita</span>
-              <span className="ml-auto min-w-7 rounded-full bg-slate-100 px-1.5 py-0.5 text-center text-[10px] font-bold text-slate-700">{totalDaysWithoutVisit}</span>
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="right" sideOffset={12} className="max-w-[240px] text-xs leading-relaxed">Lojas sem visita há mais de 30 dias.</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <div tabIndex={0} className="flex items-center gap-2 rounded-lg border border-transparent px-1 py-1.5">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sky-100 text-sky-600"><UsersRound className="h-3.5 w-3.5" /></span>
-              <span className="text-[10px] font-medium text-slate-600">Regiões</span>
-              <span className="ml-auto min-w-7 rounded-full bg-slate-100 px-1.5 py-0.5 text-center text-[10px] font-bold text-slate-700">{nearbyGroups.length}</span>
-            </div>
-          </TooltipTrigger>
-          <TooltipContent side="right" sideOffset={12} className="max-w-[240px] text-xs leading-relaxed">Quantidade de regiões com lojas no recorte atual.</TooltipContent>
-        </Tooltip>
-      </div>
-    </aside>
+    <RouteOpportunityFilterRail
+      opportunities={suggestions.length}
+      alert={alertPriorityCount}
+      attention={attentionPriorityCount}
+      optimal={optimalPriorityCount}
+      withoutVisit={totalDaysWithoutVisit}
+      regions={nearbyGroups}
+      selectedPriorityBands={selectedPriorityBands}
+      onlyWithoutVisit={onlyWithoutVisit}
+      selectedRegionKeys={selectedRegionKeys}
+      onClearSummaryFilters={() => {
+        setSelectedPriorityBands([]);
+        setOnlyWithoutVisit(false);
+      }}
+      onTogglePriorityBand={togglePriorityBand}
+      onToggleWithoutVisit={() => setOnlyWithoutVisit((current) => !current)}
+      onClearRegions={() => setSelectedRegionKeys([])}
+      onToggleRegion={toggleRegion}
+      className={cn(
+        'absolute top-[calc(50%+2rem)] z-20 -translate-y-1/2 transition-[right] duration-500 ease-out',
+        resultsMinimized ? 'right-4' : 'right-[calc(min(96vw,480px)+0.75rem)] hidden md:flex'
+      )}
+    />
   );
   const bottomDock = (
     <section
@@ -1109,9 +1155,9 @@ const RoutePlannerPanel: React.FC<Props> = ({
         <Metric label="Deslocamento" value={routeTravelValue} title={routeMetricsApproximate ? 'Tempo aproximado enquanto a rota viária está indisponível.' : 'Tempo de direção calculado pela rota.'} />
         <Metric label="Visitas estim." value={formatDurationMinutes(visitMinutes)} title={`Estimativa operacional de ${VISIT_DURATION_MINUTES} minutos por loja selecionada.`} />
         <Metric label="Término previsto" value={routeMetricsLoading ? '…' : finish} />
-        <button type="button" disabled={!selected.length || optimizing || routeMetricsLoading} onClick={optimize} className="ml-auto flex min-h-10 shrink-0 items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-xs font-bold text-white shadow-md shadow-violet-300/40 transition-colors hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50">
+        <button type="button" disabled={!selected.length || optimizing || routeMetricsLoading || suggestionBusy} onClick={optimize} className="ml-auto flex min-h-10 shrink-0 items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-xs font-bold text-white shadow-md shadow-violet-300/40 transition-colors hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50">
           <Sparkles className="h-4 w-4" />
-          {optimizing ? 'Traçando rota...' : routeMetricsLoading ? 'Calculando trajeto...' : 'Sugerir melhor rota'}
+          {optimizing ? 'Traçando rota...' : routeMetricsLoading ? 'Calculando trajeto...' : 'Otimizar a ordem'}
         </button>
       </div>
     </section>
@@ -1146,8 +1192,8 @@ const RoutePlannerPanel: React.FC<Props> = ({
         <RouteDateTimePicker
           date={date}
           startTime={startTime}
-          onDateChange={setDate}
-          onStartTimeChange={setStartTime}
+          onDateChange={updateDate}
+          onStartTimeChange={updateStartTime}
           className="route-summary-date !min-w-0"
         />
         <div className="route-summary-selected flex min-h-11 min-w-0 items-center gap-2 rounded-xl border border-violet-100 bg-violet-50/90 px-3">
@@ -1165,9 +1211,9 @@ const RoutePlannerPanel: React.FC<Props> = ({
           <Metric label="Visitas estim." value={formatDurationMinutes(visitMinutes)} title={`Estimativa operacional de ${VISIT_DURATION_MINUTES} minutos por loja selecionada.`} />
           <Metric label="Término" value={routeMetricsLoading ? '…' : finish} />
         </div>
-        <button type="button" disabled={!selected.length || optimizing || routeMetricsLoading} onClick={optimize} className="route-summary-action flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-4 text-xs font-bold text-white shadow-md shadow-violet-300/45 transition hover:from-violet-700 hover:to-blue-700 disabled:cursor-not-allowed disabled:opacity-45">
+        <button type="button" disabled={!selected.length || optimizing || routeMetricsLoading || suggestionBusy} onClick={optimize} className="route-summary-action flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-4 text-xs font-bold text-white shadow-md shadow-violet-300/45 transition hover:from-violet-700 hover:to-blue-700 disabled:cursor-not-allowed disabled:opacity-45">
           <Sparkles className="h-4 w-4" />
-          <span className="route-summary-action-label truncate">{optimizing ? 'Traçando rota...' : routeMetricsLoading ? 'Calculando trajeto...' : 'Sugerir melhor rota'}</span>
+          <span className="route-summary-action-label truncate">{optimizing ? 'Traçando rota...' : routeMetricsLoading ? 'Calculando trajeto...' : 'Otimizar a ordem'}</span>
         </button>
       </section>
     </div>
@@ -1203,9 +1249,48 @@ const RoutePlannerPanel: React.FC<Props> = ({
         headerSummaryTarget
       )
     : null;
+  const suggestionAgendaMinutes = selected.length > 0 ? travelMinutes + visitMinutes + SUGGESTION_MARGIN_MINUTES : 0;
+  const deadlineMinutes = suggestionTimeMinutes(endTime);
+  const suggestionExceedsLimit = suggestionAdjusted && !routeMetricsLoading && (
+    deadlineMinutes === null || deadlineMinutes <= startMinutes ||
+    (drivingMetrics.status === 'actual' && startMinutes + suggestionAgendaMinutes > deadlineMinutes)
+  );
+  const floatingSuggestion = resultsMinimized || viewportWidth >= 1024;
+  const suggestionCard = <RouteSuggestionCard
+    compact={!floatingSuggestion}
+    result={suggestionResult}
+    busy={suggestionBusy || plannerStoresLoading}
+    adjusted={suggestionAdjusted}
+    selectedCount={selected.length}
+    agendaMinutes={suggestionAgendaMinutes}
+    metricsLoading={routeMetricsLoading}
+    metricsApproximate={routeMetricsApproximate}
+    exceedsLimit={suggestionExceedsLimit}
+    focus={priorityLabel[planningPriority]}
+    startTime={startTime}
+    endTime={endTime}
+    maxDetourMinutes={maxDetourMinutes}
+    hasDestination={!!destinationCoordinates}
+    onEndTimeChange={value => { if (value !== endTime) { markSuggestionAdjusted(); setEndTime(value); } }}
+    onMaxDetourChange={value => { if (value !== maxDetourMinutes) { markSuggestionAdjusted(); setMaxDetourMinutes(value); } }}
+    onRegenerate={regenerateSuggestion}
+    onViewStores={() => {
+      setQuery('');
+      setSelectedRegionKeys([]);
+      setSelectedOpportunityFilters([]);
+      setSelectedPriorityBands([]);
+      setOnlyWithoutVisit(false);
+      setShowSelectedOnly(true);
+      setResultsMinimized(false);
+    }}
+    className={floatingSuggestion ? cn(
+      'absolute top-4 z-20 w-[min(250px,calc(100vw-102px))] transition-[right] duration-500 ease-out',
+      resultsMinimized ? 'right-[86px]' : 'right-[calc(min(96vw,480px)+82px)]'
+    ) : undefined}
+  />;
 
   if (!journeyComplete) {
-    return <div style={shellStyle} className="max-w-[calc(100vw-32px)]"><RoutePlanningJourney agencies={agencies} originId={originId} destination={destination} initialScreen={journeyStartScreen} initialPriority={planningPriority} initialOriginStore={originStore} initialOriginLocation={originLocation} initialDestinationLocation={destinationLocation} onBack={onBack} onClose={onClose} onOriginAgencySelect={(agency) => {
+    return <div style={shellStyle} className="max-w-[calc(100vw-32px)]"><RoutePlanningJourney agencies={agencies} originId={originId} destination={destination} initialScreen={journeyStartScreen} initialPriority={planningPriority} initialIntention={planningIntention} initialOriginStore={originStore} initialOriginLocation={originLocation} initialDestinationLocation={destinationLocation} onBack={onBack} onClose={onClose} onOriginAgencySelect={(agency) => {
       setOriginStore(null);
       setOriginLocation(null);
       onAgencyFocus?.(agency);
@@ -1244,6 +1329,8 @@ const RoutePlannerPanel: React.FC<Props> = ({
       setOriginId(result.originId);
       setDestination(result.destination);
       setPlanningPriority(result.priority);
+      setPlanningIntention(result.intention);
+      setTerritoryRadiusKm(result.territoryRadiusKm);
       setJourneyStartScreen(0);
       setJourneyComplete(true);
     }} /></div>;
@@ -1254,7 +1341,11 @@ const RoutePlannerPanel: React.FC<Props> = ({
     <>
     {!routeReviewOpen && <RouteOpportunitiesSidePanel
       minimized={resultsMinimized}
-      stores={suggestions}
+      stores={showSelectedOnly ? selected : suggestions}
+      suggestionCard={!floatingSuggestion ? suggestionCard : undefined}
+      suggestionReasonsByStoreId={suggestionResult?.reasons ?? {}}
+      selectedOnly={showSelectedOnly}
+      onShowAllStores={() => setShowSelectedOnly(false)}
       loading={plannerStoresLoading}
       selectedIds={selectedIds}
       priorityByStoreId={opportunityClassifications}
@@ -1278,7 +1369,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
       date={date}
       startTime={startTime}
       routeMetrics={{ distanceKm: routeKm, travelMinutes, visitMinutes, finish }}
-      onQueryChange={setQuery}
+      onQueryChange={value => { setShowSelectedOnly(false); setQuery(value); }}
       onToggleFilters={() => setOpportunityFiltersOpen((current) => !current)}
       onToggleOpportunityFilter={toggleOpportunityFilter}
       onClearOpportunityFilters={() => setSelectedOpportunityFilters([])}
@@ -1295,8 +1386,8 @@ const RoutePlannerPanel: React.FC<Props> = ({
         if (store) toggle(store);
       }}
       onStoreHover={onOpportunityHover}
-      onDateChange={setDate}
-      onStartTimeChange={setStartTime}
+      onDateChange={updateDate}
+      onStartTimeChange={updateStartTime}
       onOptimize={optimize}
       onMinimize={() => setResultsMinimized(true)}
       onRestore={() => setResultsMinimized(false)}
@@ -1424,6 +1515,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
       {resultsResizeHandles}
     </section>}
     {!routeReviewOpen && opportunitySummaryDock}
+    {!routeReviewOpen && floatingSuggestion && suggestionCard}
     {!routeReviewOpen && routeSummaryDock}
     {!routeReviewOpen && headerSummaryPortal}
     </>
@@ -1524,7 +1616,7 @@ function OpportunityTable({ stores, priority, selectedIds, onToggle, onHover }: 
       } else if (activeSort.key === 'prioridade') {
         comparison = priorityScore(a, priority) - priorityScore(b, priority);
       } else {
-        comparison = a.daysWithoutVisit - b.daysWithoutVisit;
+        comparison = (a.daysWithoutVisit ?? 0) - (b.daysWithoutVisit ?? 0);
       }
       return comparison * direction || collator.compare(a.nome, b.nome);
     });
@@ -1616,7 +1708,7 @@ function OpportunityTable({ stores, priority, selectedIds, onToggle, onHover }: 
                 <OpportunityFlagCell active={store.oportunidadeAtivoPade} label="Ativo PADE" />
                 <OpportunityFlagCell active={store.oportunidadePropostaValor} label="Proposta de Valor" />
                 <td className="whitespace-nowrap px-2.5 py-3 font-semibold text-slate-700">+{store.deviationMinutes} min</td>
-                <td className="whitespace-nowrap px-2.5 py-3 font-semibold text-slate-700">{store.daysWithoutVisit} dias</td>
+                <td className="whitespace-nowrap px-2.5 py-3 font-semibold text-slate-700">{store.daysWithoutVisit === null ? 'Sem histórico' : `${store.daysWithoutVisit} dias`}</td>
                 <td className="px-3 py-3 text-center">
                   <button
                     type="button"

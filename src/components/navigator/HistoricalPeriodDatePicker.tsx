@@ -12,6 +12,8 @@ interface HistoricalPeriodDatePickerProps {
   onChange: (value: string) => void;
   align?: 'start' | 'end';
   futureHint?: boolean;
+  maxDate?: string;
+  shortcutLabel?: string;
 }
 
 function parseLocalDate(value: string): Date | undefined {
@@ -43,12 +45,17 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
   onChange,
   align = 'start',
   futureHint = false,
+  maxDate,
+  shortcutLabel,
 }) => {
   const [open, setOpen] = useState(false);
   const selectedDate = useMemo(() => parseLocalDate(value), [value]);
+  const lastAllowedDate = maxDate ? parseLocalDate(maxDate) : undefined;
 
   const selectDate = (date: Date) => {
-    onChange(toLocalIsoDate(date));
+    const next = toLocalIsoDate(date);
+    if (maxDate && next > maxDate) return;
+    onChange(next);
     setOpen(false);
   };
 
@@ -95,6 +102,7 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
           side="bottom"
           sideOffset={7}
           collisionPadding={12}
+          aria-label={`Calendário: ${label}`}
           className="w-[min(276px,calc(100vw-24px))] overflow-hidden rounded-2xl border-blue-100 bg-white p-0 shadow-xl shadow-blue-950/15"
         >
           <Calendar
@@ -102,6 +110,8 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
             locale={ptBR}
             selected={selectedDate}
             defaultMonth={selectedDate}
+            disabled={lastAllowedDate ? { after: lastAllowedDate } : undefined}
+            toDate={lastAllowedDate}
             onSelect={(date) => {
               if (date) selectDate(date);
             }}
@@ -124,19 +134,20 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
               day_selected: 'bg-blue-600 text-white shadow-sm shadow-blue-200 hover:bg-blue-700 hover:text-white focus:bg-blue-600 focus:text-white',
               day_today: 'border border-blue-300 bg-blue-50 font-bold text-blue-700',
               day_outside: 'text-slate-300 opacity-55',
+              day_disabled: 'text-slate-300 opacity-50 cursor-not-allowed hover:bg-transparent hover:text-slate-300',
             }}
           />
 
           <div className="flex items-center justify-between border-t border-blue-100 bg-blue-50/50 px-3 py-2">
             <span className="text-[10px] font-medium text-slate-500">
-              {futureHint ? 'Datas futuras disponíveis' : 'Escolha o dia'}
+              {maxDate ? `Até ${compactDateLabel(maxDate)}` : futureHint ? 'Datas futuras disponíveis' : 'Escolha o dia'}
             </span>
             <button
               type="button"
-              onClick={() => selectDate(parseLocalDate(localIsoDate()) ?? new Date())}
+              onClick={() => selectDate(parseLocalDate(maxDate ?? localIsoDate()) ?? new Date())}
               className="rounded-lg px-2.5 py-1.5 text-[10px] font-bold text-blue-700 transition hover:bg-blue-100"
             >
-              Ir para hoje
+              {shortcutLabel ?? (maxDate ? 'Última data permitida' : 'Ir para hoje')}
             </button>
           </div>
         </PopoverContent>

@@ -32,11 +32,12 @@ export interface RouteOpportunityPanelItem extends OpportunitySnapshot {
   codAg: string;
   nomeAg: string;
   dataPending: boolean;
+  dataComplete?: boolean;
   endereco: string;
   municipio: string;
   uf: string;
   routeRole?: 'origin' | 'destination' | 'corridor';
-  daysWithoutVisit: number;
+  daysWithoutVisit: number | null;
   deviationMinutes: number;
   cieloHadPreviousProduction: boolean;
   creditoHadPreviousProduction: boolean;
@@ -67,6 +68,10 @@ interface SummaryCounts {
 }
 
 interface Props {
+  suggestionCard?: React.ReactNode;
+  suggestionReasonsByStoreId?: Record<string, string>;
+  selectedOnly?: boolean;
+  onShowAllStores?: () => void;
   minimized: boolean;
   stores: RouteOpportunityPanelItem[];
   loading: boolean;
@@ -121,6 +126,10 @@ const routeRoleLabel: Record<NonNullable<RouteOpportunityPanelItem['routeRole']>
 const OPPORTUNITY_PAGE_SIZE = 40;
 
 const RouteOpportunitiesSidePanel: React.FC<Props> = ({
+  suggestionCard,
+  suggestionReasonsByStoreId = {},
+  selectedOnly = false,
+  onShowAllStores,
   minimized,
   stores,
   loading,
@@ -194,7 +203,7 @@ const RouteOpportunitiesSidePanel: React.FC<Props> = ({
   const visibleStores = stores.slice(0, visibleLimit);
   const travelHours = `${Math.floor(routeMetrics.travelMinutes / 60)}h${String(routeMetrics.travelMinutes % 60).padStart(2, '0')}`;
   const visitHours = `${Math.floor(routeMetrics.visitMinutes / 60)}h${String(routeMetrics.visitMinutes % 60).padStart(2, '0')}`;
-  const showInlineSummary = false;
+  const showInlineSummary = true;
   const showRouteSummaryFooter = false;
 
   return (
@@ -238,7 +247,8 @@ const RouteOpportunitiesSidePanel: React.FC<Props> = ({
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {showInlineSummary && <section className="shrink-0 border-b border-slate-200/80 bg-gradient-to-br from-white/95 to-violet-50/55 px-4 py-3" aria-label="Resumo das oportunidades">
+          {suggestionCard && <div className="shrink-0 border-b border-slate-200 bg-slate-50 px-4 py-3">{suggestionCard}</div>}
+          {showInlineSummary && <section className="shrink-0 border-b border-slate-200/80 bg-gradient-to-br from-white/95 to-violet-50/55 px-4 py-3 md:hidden" aria-label="Resumo das oportunidades">
             <div className="mb-2 flex items-center justify-between gap-3">
               <div>
                 <p className="text-[11px] font-bold text-slate-900">Resumo do recorte</p>
@@ -320,6 +330,7 @@ const RouteOpportunitiesSidePanel: React.FC<Props> = ({
           </section>
 
           <section className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain p-3 pb-40 lg:pb-3" aria-label="Lojas encontradas">
+            {selectedOnly && <div className="flex items-center justify-between gap-2 rounded-xl border border-violet-100 bg-violet-50 px-3 py-2 text-[11px] text-violet-700"><span>Lojas da sua seleção</span><button type="button" onClick={onShowAllStores} className="shrink-0 font-semibold hover:text-violet-900">Ver todas</button></div>}
             {loading && (
               <div className="sticky top-0 z-10 flex items-center gap-2 rounded-xl border border-violet-100 bg-violet-50 px-3 py-2 text-[10px] font-semibold text-violet-700 shadow-sm">
                 <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin" />
@@ -355,6 +366,7 @@ const RouteOpportunitiesSidePanel: React.FC<Props> = ({
                 store={store}
                 priority={priorityByStoreId[store.id] ?? 'media'}
                 selected={selectedIds.includes(store.id)}
+                suggestedReason={suggestionReasonsByStoreId[store.id]}
                 onToggle={() => onToggleStore(store)}
                 onHover={onStoreHover}
               />
@@ -397,7 +409,7 @@ const RouteOpportunitiesSidePanel: React.FC<Props> = ({
           </div>
           <button type="button" disabled={selectedCount === 0} onClick={onOptimize} className="mt-2.5 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-4 text-xs font-bold text-white shadow-md shadow-violet-300/45 transition hover:from-violet-700 hover:to-blue-700 disabled:cursor-not-allowed disabled:opacity-45">
             <Sparkles className="h-4 w-4" />
-            Sugerir melhor rota
+            Otimizar a ordem
           </button>
         </footer>}
       </div>
@@ -437,7 +449,8 @@ function RegionChip({ label, count, active, onClick }: { label: string; count: n
   );
 }
 
-function OpportunityCard({ store, priority, selected, onToggle, onHover }: { store: RouteOpportunityPanelItem; priority: RouteOpportunityPriorityBand; selected: boolean; onToggle: () => void; onHover?: (id: string | null) => void }) {
+function OpportunityCard({ store, priority, selected, suggestedReason, onToggle, onHover }: { store: RouteOpportunityPanelItem; priority: RouteOpportunityPriorityBand; selected: boolean; suggestedReason?: string; onToggle: () => void; onHover?: (id: string | null) => void }) {
+  const incomplete = store.dataComplete === false && !store.dataPending;
   return (
     <article
       role="button"
@@ -462,7 +475,7 @@ function OpportunityCard({ store, priority, selected, onToggle, onHover }: { sto
     >
       {selected && <span className="absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-violet-500 to-blue-500" />}
       <div className="flex items-start gap-3">
-        <PriorityBadge band={priority} pending={store.dataPending} />
+        <PriorityBadge band={priority} pending={store.dataPending} incomplete={incomplete} />
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-2">
             <div className="min-w-0 flex-1">
@@ -482,15 +495,16 @@ function OpportunityCard({ store, priority, selected, onToggle, onHover }: { sto
                 )}
                 {store.routeRole && <span className="rounded-md bg-blue-50 px-1.5 py-1 text-blue-700">{routeRoleLabel[store.routeRole]}</span>}
                 <span className="rounded-md bg-slate-50 px-1.5 py-1 text-slate-500">
-                  {store.dataPending ? 'Analisando' : priorityLabel[priority]}
+                  {store.dataPending ? 'Analisando' : incomplete ? 'Sem indicadores' : priorityLabel[priority]}
                 </span>
               </div>
+              {selected && suggestedReason && <p className="mt-1.5 flex items-center gap-1 text-[10px] font-medium text-violet-700"><Sparkles className="h-3 w-3 shrink-0" />Sugerida · {suggestedReason}</p>}
               {store.dataPending ? (
                 <div className="mt-1.5 flex items-center gap-1.5 text-[9px] font-semibold text-violet-600">
                   <LoaderCircle className="h-3 w-3 animate-spin" />
                   Analisando indicadores da loja...
                 </div>
-              ) : store.suggestionReasons.length > 0 && (
+              ) : !incomplete && !(selected && suggestedReason) && store.suggestionReasons.length > 0 && (
                 <div className="mt-1.5 flex flex-wrap items-center gap-1">
                   {store.suggestionReasons.map((reason) => (
                     <span
@@ -509,8 +523,8 @@ function OpportunityCard({ store, priority, selected, onToggle, onHover }: { sto
                 <Check className="h-4 w-4" />
               </span>
               <div className="grid grid-cols-[64px_90px] gap-1">
-                <CardMetric icon={<Route className="h-3 w-3" />} label="Desvio" value={`+${store.deviationMinutes} min`} />
-                <CardMetric icon={<History className="h-3 w-3" />} label="Sem visita" value={`${store.daysWithoutVisit} dias`} />
+                <CardMetric icon={<Route className="h-3 w-3" />} label="Desvio est." value={`≈ +${store.deviationMinutes} min`} />
+                <CardMetric icon={<History className="h-3 w-3" />} label="Sem visita" value={store.daysWithoutVisit === null ? 'Sem histórico' : `${store.daysWithoutVisit} dias`} />
               </div>
             </div>
           </div>
@@ -525,7 +539,7 @@ function OpportunityCard({ store, priority, selected, onToggle, onHover }: { sto
               <div key={item} className="h-14 rounded-lg border border-slate-100 bg-slate-50" />
             ))}
           </div>
-        ) : <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+        ) : incomplete ? <p className="text-[11px] text-slate-500">Indicadores comerciais incompletos para analisar esta loja.</p> : <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
           {opportunityIndicators.map((item) => {
             const active = store[item.field];
             const hadPreviousProduction =
@@ -565,7 +579,7 @@ function OpportunityCard({ store, priority, selected, onToggle, onHover }: { sto
   );
 }
 
-function PriorityBadge({ band, pending = false }: { band: RouteOpportunityPriorityBand; pending?: boolean }) {
+function PriorityBadge({ band, pending = false, incomplete = false }: { band: RouteOpportunityPriorityBand; pending?: boolean; incomplete?: boolean }) {
   if (pending) {
     return (
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-violet-100 bg-violet-50 text-violet-600" role="img" aria-label="Analisando oportunidade" title="Analisando oportunidade">
@@ -573,6 +587,7 @@ function PriorityBadge({ band, pending = false }: { band: RouteOpportunityPriori
       </span>
     );
   }
+  if (incomplete) return <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-slate-400" role="img" aria-label="Indicadores incompletos"><Minus className="h-4 w-4" /></span>;
   const optimal = band === 'baixa';
   return (
     <span className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-full border shadow-sm', band === 'alta' && 'border-rose-200 bg-rose-100 text-rose-600', band === 'media' && 'border-amber-200 bg-amber-100 text-amber-600', band === 'baixa' && 'border-emerald-200 bg-emerald-100 text-emerald-600')} role="img" aria-label={`Prioridade: ${priorityLabel[band]}`} title={priorityLabel[band]}>

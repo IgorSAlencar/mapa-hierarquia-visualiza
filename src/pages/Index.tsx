@@ -46,6 +46,7 @@ import VisitTreatmentDrawer from '@/components/visits/VisitTreatmentDrawer';
 import { FEATURE_FLAGS } from '@/lib/featureFlags';
 import type { VisitTreatment } from '@/lib/visitsApi';
 import { fetchSavedRoute } from '@/lib/visitRoutesApi';
+import { formatRouteTime, getRouteStartTime, routeTimeToMinutes } from '@/lib/routeSchedule';
 import type { VisitRouteMapView } from '@/lib/visitRouteComparison';
 import NotificationBell from '@/components/notifications/NotificationBell';
 import { cn } from '@/lib/utils';
@@ -59,7 +60,6 @@ import {
 
 const NAVIGATOR_PANEL_DOCK = { x: 16, y: 150 } as const;
 const DISTANCE_PANEL_TOP = 150;
-const PLANNER_ROUTE_START_MINUTES = 8 * 60;
 // Mantem a chave antiga para preservar a preferencia de quem ja ocultou a caveira.
 const STORE_STATUS_BADGES_STORAGE_KEY = 'mapa-comercial:closed-store-badges-visible';
 
@@ -101,13 +101,6 @@ function formatRouteDuration(minutes: number): string {
   if (hours === 0) return `${remainingMinutes} min`;
   if (remainingMinutes === 0) return `${hours}h`;
   return `${hours}h ${remainingMinutes}min`;
-}
-
-function formatRouteClock(minutes: number): string {
-  const normalized = ((minutes % (24 * 60)) + 24 * 60) % (24 * 60);
-  const hours = Math.floor(normalized / 60);
-  const remainingMinutes = normalized % 60;
-  return `${String(hours).padStart(2, '0')}:${String(remainingMinutes).padStart(2, '0')}`;
 }
 
 function manualRouteId(routeId: string, stops: VisitStop[]): string {
@@ -159,7 +152,7 @@ const Index = () => {
 
   const [navigatorMinimized, setNavigatorMinimized] = useState(true);
   const [activeSection, setActiveSection] = useState<NavigatorSection | null>(null);
-  const [padeSelection, setPadeSelection] = useState<PadeSelection>({ indicator: null, view: 'monthly' });
+  const [padeSelection, setPadeSelection] = useState<PadeSelection>({ indicator: null, view: 'accumulated' });
   const [padePortfolioState, setPadePortfolioState] = useState<PadePortfolioMapState | null>(null);
   const [padeExpanded, setPadeExpanded] = useState(true);
   const [padeMapError, setPadeMapError] = useState<string | null>(null);
@@ -587,7 +580,12 @@ const Index = () => {
 
   const handleSelectSection = (section: NavigatorSection | null) => {
     if (section === 'pade-equipe' && !canOpenPadePanel(user)) return;
-    if (section !== 'pade-equipe') { setPadePortfolioState(null); setPadeMapError(null); }
+    if (section !== 'pade-equipe') {
+      setPadePortfolioState(null); setPadeMapError(null);
+      if (activeSection === 'pade-equipe') {
+        setPadeSelection((current) => ({ ...current, indicator: null }));
+      }
+    }
     if (section === 'pade-equipe') { setNavigatorMinimized(true); setPadeExpanded(true); }
     if (section === 'comparar' && !canViewTerritories(user)) return;
     const leavingComparar = activeSection === 'comparar' && section !== 'comparar';
@@ -745,6 +743,7 @@ const Index = () => {
     void fetchDrivingRoute(reorderedRoute.id, coordinates).then((drivingRoute) => {
       if (!drivingRoute) return;
       const minutesPerVisit = reorderedRoute.durationBreakdown?.minutesPerVisit ?? 40;
+      const startMinutes = routeTimeToMinutes(getRouteStartTime(reorderedRoute));
       let elapsedMinutes = 0;
       const hasOrigin = Boolean(reorderedRoute.origin);
       const recalculatedStops = reorderedStops.map((stop, index) => {
@@ -752,7 +751,7 @@ const Index = () => {
         if (legIndex >= 0) {
           elapsedMinutes += Math.ceil((drivingRoute.legDurationsSeconds[legIndex] ?? 0) / 60);
         }
-        const horario = formatRouteClock(PLANNER_ROUTE_START_MINUTES + elapsedMinutes);
+        const horario = formatRouteTime(startMinutes + elapsedMinutes);
         elapsedMinutes += minutesPerVisit;
         return { ...stop, horario };
       });

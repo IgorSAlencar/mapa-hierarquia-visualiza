@@ -16,15 +16,23 @@ interface Props {
 }
 
 function indicatorOptions(indicators: { indicator: number; label: string }[]): SelectFieldOption[] {
-  let parentLabel = '';
-  return indicators.map((item) => {
-    const prefix = `${parentLabel} · `;
-    if (parentLabel && item.label.startsWith(prefix)) {
-      return { value: item.indicator, label: item.label.slice(prefix.length), indented: true };
+  const options: SelectFieldOption[] = [];
+  let parent: SelectFieldOption | undefined;
+  for (const item of indicators) {
+    const prefix = `${parent?.label} · `;
+    if (parent && item.label.startsWith(prefix)) {
+      const child = { value: item.indicator, label: item.label.slice(prefix.length), indented: true };
+      if (parent.value === 272 || parent.value === 400 || parent.value === 170) {
+        parent.children = [...(parent.children ?? []), child];
+      } else {
+        options.push(child);
+      }
+    } else {
+      parent = { value: item.indicator, label: item.label };
+      options.push(parent);
     }
-    parentLabel = item.label;
-    return { value: item.indicator, label: item.label };
-  });
+  }
+  return options;
 }
 
 function ProductSummary({ product, view, personal }: { product: PadeProduct; view: PadeView; personal: boolean }) {

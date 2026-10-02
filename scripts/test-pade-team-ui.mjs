@@ -73,12 +73,19 @@ try {
     await page.goto(root + '/.pade-team-ui.local/index.html');
   };
   const openTeam = async () => {
-    await page.getByRole('button', { name: /^Crédito concedido:.*Mensal$/ }).click();
+    assert.equal(await page.getByRole('button', { name: 'Acumulado', exact: true }).getAttribute('aria-pressed'), 'true');
+    await page.getByRole('button', { name: /^Crédito concedido:.*Acumulado$/ }).click();
     await page.getByRole('button', { name: 'Ver equipe', exact: true }).click();
     await page.getByRole('complementary', { name: 'Desempenho da equipe', exact: true }).waitFor();
     await page.locator('.pade-team__row').first().waitFor();
   };
   const waitTeam = () => page.waitForFunction(() => document.querySelector('.pade-team__body')?.getAttribute('aria-busy') === 'false');
+  const assertHudSelectionCleared = async () => {
+    await page.getByRole('complementary', { name: 'Painel de desempenho dos programas', exact: true }).waitFor();
+    assert.equal(await page.locator('.programs-hud__detail').count(), 0);
+    assert.equal(await page.locator('.programs-hud__pointer').count(), 0);
+    assert.equal(await page.locator('.programs-hud__program--active').count(), 0);
+  };
   const percent = (value) => new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(value) + '%';
   const clickPortfolioStore = async () => {
     await page.waitForFunction(() => window.__padeMap?.getSource('region-overlay-lojas')?.serialize().data.features.length > 0);
@@ -129,11 +136,23 @@ try {
   await openTeam(); await waitTeam();
   assert.equal(await page.locator('.programs-hud').count(), 0);
   const expected = await getPadeTeam(users.gerente_area, { indicator: '272', period: '2026-09' });
-  assert.equal(await page.locator('.pade-team__result strong').innerText(), percent(expected.product.monthly.percentage));
+  assert.equal(await page.locator('.pade-team__result strong').innerText(), percent(expected.product.accumulated.percentage));
   assert.equal(await page.locator('.pade-team__row').count(), expected.items.length);
   await page.getByLabel('Indicador da equipe').click();
   await page.getByRole('listbox').waitFor();
+  assert.equal(await page.getByRole('option', { name: 'Consignado', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('option', { name: 'Vida Viva', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('option', { name: 'TPV Cielo', exact: true }).count(), 0);
   await page.screenshot({ path: path.join(directory, 'desktop-indicadores-aberto.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: 'Expandir Crédito concedido', exact: true }).click();
+  await page.getByRole('option', { name: 'Consignado', exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Indicador da equipe').getAttribute('data-select-value'), '272');
+  await page.getByRole('button', { name: /^Expandir Seguros/ }).click();
+  await page.getByRole('option', { name: 'Vida Viva', exact: true }).waitFor();
+  await page.getByRole('button', { name: /^Expandir Adquirência/ }).click();
+  await page.getByRole('option', { name: 'TPV Cielo', exact: true }).waitFor();
+  await page.getByRole('option', { name: 'Subadquirência TDS', exact: true }).waitFor();
+  await page.screenshot({ path: path.join(directory, 'desktop-indicadores-expandidos.png'), animations: 'disabled' });
   await page.keyboard.press('Escape');
   await chooseSelectValue(page, page.getByLabel('Nível de comparação da equipe'), 'commercial'); await waitTeam();
   assert.ok(await page.locator('.pade-team__row').count() > expected.items.length);
@@ -189,7 +208,7 @@ try {
   await page.getByRole('button', { name: 'Minimizar desempenho da equipe' }).click();
   await page.getByRole('button', { name: 'Reabrir desempenho da equipe' }).click();
   await page.getByRole('button', { name: 'Fechar desempenho da equipe' }).click();
-  await page.getByRole('region', { name: 'Desempenho de Consignado', exact: true }).waitFor();
+  await assertHudSelectionCleared();
   assert.equal(await page.getByLabel('Mês de referência do desempenho').getAttribute('data-select-value'), '2026-08');
   assert.equal(await page.getByRole('button', { name: 'Acumulado', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.equal(await page.evaluate(() => Boolean(window.__padeMap.getSource('pade-portfolio'))), false);
@@ -230,7 +249,8 @@ try {
 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await visitAs('supervisor');
-  await page.getByRole('button', { name: /^Crédito concedido:.*Mensal$/ }).click();
+  assert.equal(await page.getByRole('button', { name: 'Acumulado', exact: true }).getAttribute('aria-pressed'), 'true');
+  await page.getByRole('button', { name: /^Crédito concedido:.*Acumulado$/ }).click();
   assert.equal(await page.getByRole('button', { name: 'Ver equipe', exact: true }).count(), 0);
   await page.getByRole('button', { name: 'Meu desempenho', exact: true }).click();
   await page.getByRole('complementary', { name: 'Meu desempenho', exact: true }).waitFor();
@@ -264,6 +284,7 @@ try {
   await page.getByRole('button', { name: 'Fechar informações da loja', exact: true }).click();
   await page.getByRole('button', { name: 'Reabrir meu desempenho', exact: true }).click();
   await page.getByRole('button', { name: 'Fechar meu desempenho', exact: true }).click();
+  await assertHudSelectionCleared();
   assert.equal(await page.getByRole('region', { name: /^Produção da loja / }).count(), 0);
   const before = teamRequests;
   await visitAs('admin');

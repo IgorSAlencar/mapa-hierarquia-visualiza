@@ -17,6 +17,7 @@ import type { VisitRoute, VisitRouteOwner } from '@/data/visitRoutes';
 import { useAuth } from '@/context/AuthContext';
 import { fetchRouteOwners, saveRouteVersion } from '@/lib/visitRoutesApi';
 import { randomUuid } from '@/lib/randomUuid';
+import { getRouteStartTime, withRouteDeparture } from '@/lib/routeSchedule';
 import { cn } from '@/lib/utils';
 import {
   Dialog,
@@ -29,6 +30,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import RouteDateTimePicker from './RouteDateTimePicker';
 
 interface Props {
   route: VisitRoute;
@@ -54,13 +56,16 @@ const SaveRouteDialog: React.FC<Props> = ({ route, onSaved }) => {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [requestId, setRequestId] = useState(() => randomUuid());
+  const [departureDate, setDepartureDate] = useState(route.plannedDate ?? '');
+  const [departureTime, setDepartureTime] = useState(() => getRouteStartTime(route));
+  const isCommercialManager = user?.role === 'supervisor';
   const storeKeys = useMemo(() => routeStoreKeys(route), [route]);
   const canAssignOutsidePortfolio = Boolean(
     user?.isAdmin || user?.role === 'coordenador' || user?.role === 'gerente_area'
   );
   const ownerLookupStoreKeys = useMemo(
-    () => canAssignOutsidePortfolio ? [] : storeKeys,
-    [canAssignOutsidePortfolio, storeKeys]
+    () => canAssignOutsidePortfolio && !isCommercialManager ? [] : storeKeys,
+    [canAssignOutsidePortfolio, isCommercialManager, storeKeys]
   );
 
   const canPersist = Boolean(
@@ -134,9 +139,11 @@ const SaveRouteDialog: React.FC<Props> = ({ route, onSaved }) => {
         if (!active) return;
         setOwners(items);
         const self = items.find((item) => item.funcional === user?.funcional);
-        const initial = self ?? (items.length === 1 ? items[0] : null);
+        const initial = isCommercialManager ? self : self ?? (items.length === 1 ? items[0] : null);
         if (initial) setOwnerKey(`${initial.funcional}:${initial.chaveSupervisao}`);
-        if (items.length === 0) {
+        if (isCommercialManager && !self) {
+          setError('Não foi possível identificar o Gerente Comercial responsável.');
+        } else if (items.length === 0) {
           setError(canAssignOutsidePortfolio
             ? 'Nenhum Gerente Comercial disponível no seu escopo.'
             : 'As lojas selecionadas não pertencem integralmente à sua carteira.');
@@ -149,10 +156,11 @@ const SaveRouteDialog: React.FC<Props> = ({ route, onSaved }) => {
         if (active) setLoadingOwners(false);
       });
     return () => { active = false; };
-  }, [canAssignOutsidePortfolio, open, ownerLookupStoreKeys, route.id, user?.funcional]);
+  }, [canAssignOutsidePortfolio, isCommercialManager, open, ownerLookupStoreKeys, route.id, user?.funcional]);
 
   const persistForOwner = async (owner: VisitRouteOwner) => {
-    const savedRoute = await saveRouteVersion(route, owner, requestId);
+    const confirmedRoute = withRouteDeparture(route, departureDate, departureTime);
+    const savedRoute = await saveRouteVersion(confirmedRoute, owner, requestId);
     onSaved(savedRoute);
     setOpen(false);
     toast.success('Roteiro salvo.');
@@ -173,25 +181,6 @@ const SaveRouteDialog: React.FC<Props> = ({ route, onSaved }) => {
     }
   };
 
-  const saveDirectlyForCommercialManager = async () => {
-    if (!canPersist || saving) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const items = await fetchRouteOwners(storeKeys);
-      setOwners(items);
-      const self = items.find((owner) => owner.funcional === user?.funcional) ?? null;
-      if (!self) throw new Error('Não foi possível identificar o Gerente Comercial responsável.');
-      await persistForOwner(self);
-    } catch (reason) {
-      const message = reason instanceof Error ? reason.message : 'Não foi possível salvar o roteiro.';
-      setError(message);
-      toast.error(message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
   if (route.saved) {
     return (
       <span className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700">
@@ -201,26 +190,15 @@ const SaveRouteDialog: React.FC<Props> = ({ route, onSaved }) => {
     );
   }
 
-  if (user?.role === 'supervisor') {
-    return (
-      <button
-        type="button"
-        data-tutorial="routes-save-button"
-        onClick={() => void saveDirectlyForCommercialManager()}
-        disabled={!canPersist || saving}
-        className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45"
-        title={canPersist ? 'Salvar roteiro diretamente' : 'Aguarde o cálculo da rota viária'}
-      >
-        {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-        {saving ? 'Salvando...' : 'Salvar roteiro'}
-      </button>
-    );
-  }
-
   return (
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
+        if (saving) return;
+        if (nextOpen) {
+          setDepartureDate(route.plannedDate ?? '');
+          setDepartureTime(getRouteStartTime(route));
+        }
         setOpen(nextOpen);
         if (!nextOpen) setOwnerPickerOpen(false);
       }}
@@ -231,7 +209,7 @@ const SaveRouteDialog: React.FC<Props> = ({ route, onSaved }) => {
           data-tutorial="routes-save-button"
           disabled={!canPersist}
           className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45"
-          title={canPersist ? 'Salvar e atribuir roteiro' : 'Aguarde o cálculo da rota viária'}
+          title={canPersist ? 'Confirmar partida e salvar roteiro' : 'Aguarde o cálculo da rota viária'}
         >
           <Save className="h-4 w-4" />
           Salvar roteiro
@@ -239,7 +217,7 @@ const SaveRouteDialog: React.FC<Props> = ({ route, onSaved }) => {
       </DialogTrigger>
       <DialogContent className="w-auto max-w-[calc(100vw-2rem)] border-0 bg-transparent p-0 shadow-none [&>button]:hidden">
         <div className="relative flex max-h-[calc(100vh-2rem)] items-center gap-3">
-          <section className="relative flex w-[min(94vw,440px)] shrink-0 flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+          <section className="relative flex max-h-[calc(100vh-2rem)] w-[min(94vw,440px)] shrink-0 flex-col gap-4 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
             <DialogClose asChild>
               <button
                 type="button"
@@ -252,9 +230,9 @@ const SaveRouteDialog: React.FC<Props> = ({ route, onSaved }) => {
             </DialogClose>
 
             <DialogHeader className="pr-8">
-              <DialogTitle>Salvar roteiro</DialogTitle>
+              <DialogTitle>Confirmar partida do roteiro</DialogTitle>
               <DialogDescription>
-                Escolha o Gerente Comercial responsável pelo roteiro.
+                Confira a data e o horário de saída da origem antes de salvar.
               </DialogDescription>
             </DialogHeader>
 
@@ -271,12 +249,40 @@ const SaveRouteDialog: React.FC<Props> = ({ route, onSaved }) => {
                 </div>
               </div>
 
-              <div>
+              <fieldset disabled={saving} className="space-y-2 rounded-xl border border-violet-100 bg-violet-50/40 p-3 disabled:opacity-60">
+                <p className="text-xs font-semibold text-slate-700">Data e horário de partida</p>
+                <RouteDateTimePicker
+                  date={departureDate}
+                  startTime={departureTime}
+                  onDateChange={(value) => {
+                    setDepartureDate(value);
+                    setRequestId(randomUuid());
+                  }}
+                  onStartTimeChange={(value) => {
+                    setDepartureTime(value);
+                    setRequestId(randomUuid());
+                  }}
+                  className="w-full bg-white"
+                />
+                <p className="text-[11px] font-medium text-slate-700">
+                  Partida em {departureDate.split('-').reverse().join('/')} às {departureTime}.
+                </p>
+                <p className="text-[10px] leading-relaxed text-slate-500">
+                  Se você alterar a partida, os horários das visitas serão ajustados.
+                </p>
+              </fieldset>
+
+              {isCommercialManager ? (
+                <p className="flex items-center gap-2 text-xs text-slate-600">
+                  {loadingOwners ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserRound className="h-4 w-4" />}
+                  {loadingOwners ? 'Carregando responsável...' : selectedOwner?.nome ?? 'Responsável indisponível'}
+                </p>
+              ) : <div>
                 <p className="text-xs font-semibold text-slate-700">Gerente Comercial responsável</p>
                 <button
                   type="button"
                   onClick={() => setOwnerPickerOpen(true)}
-                  disabled={loadingOwners || owners.length === 0}
+                  disabled={loadingOwners || owners.length === 0 || saving}
                   className={cn(
                     'mt-1.5 flex min-h-12 w-full items-center gap-2.5 rounded-xl border bg-white px-3 py-2 text-left outline-none transition',
                     ownerPickerOpen
@@ -304,15 +310,15 @@ const SaveRouteDialog: React.FC<Props> = ({ route, onSaved }) => {
                   </span>
                   <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
                 </button>
-              </div>
+              </div>}
 
-              <p className="text-[10px] leading-relaxed text-slate-500">
+              {!isCommercialManager && <p className="text-[10px] leading-relaxed text-slate-500">
                 Você pode direcionar o roteiro a qualquer Gerente Comercial do seu escopo.
-              </p>
-              {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
+              </p>}
+              {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
             </div>
 
-            <DialogFooter>
+            <DialogFooter className="gap-2 sm:gap-0">
               <DialogClose asChild>
                 <button
                   type="button"
@@ -325,11 +331,11 @@ const SaveRouteDialog: React.FC<Props> = ({ route, onSaved }) => {
               <button
                 type="button"
                 onClick={() => void saveForOwner(selectedOwner)}
-                disabled={!selectedOwner || saving}
+                disabled={!selectedOwner || loadingOwners || !canPersist || saving}
                 className="flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-45"
               >
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                Confirmar salvamento
+                {saving ? 'Salvando...' : 'Confirmar e salvar'}
               </button>
             </DialogFooter>
           </section>
@@ -402,6 +408,7 @@ const SaveRouteDialog: React.FC<Props> = ({ route, onSaved }) => {
                               aria-checked={selected}
                               onClick={() => {
                                 setOwnerKey(key);
+                                setRequestId(randomUuid());
                                 setOwnerPickerOpen(false);
                               }}
                               className={cn(

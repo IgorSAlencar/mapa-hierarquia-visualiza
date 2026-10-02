@@ -85,7 +85,10 @@ try {
   await page.getByRole('button', { name: 'Mostrar desempenho', exact: true }).click();
   const expected = await getPadePerformance(users.supervisor, '2026-09');
   const credit = expected.programs.find((program) => program.id === 'credito');
-  await page.getByRole('button', { name: /^Crédito concedido:.*Mensal$/ }).click();
+  assert.equal(await page.getByRole('button', { name: 'Acumulado', exact: true }).getAttribute('aria-pressed'), 'true');
+  await page.getByRole('button', { name: /^Crédito concedido:.*Acumulado$/ }).click();
+  await checkDetail(credit, 'accumulated');
+  await page.getByRole('button', { name: 'Mensal', exact: true }).click();
   await checkDetail(credit, 'monthly');
   assert.equal(await page.locator('.programs-hud__program').count(), 9);
   await page.screenshot({ path: path.join(directory, 'desktop-mensal.png') });
@@ -116,8 +119,9 @@ try {
   for (const role of ['coordenador', 'gerente_area']) {
     await visitAs(role);
     const response = await getPadePerformance(users[role], '2026-09');
-    await page.getByRole('button', { name: /^Crédito concedido:.*Mensal$/ }).click();
-    await checkDetail(response.programs.find((program) => program.id === 'credito'), 'monthly');
+    assert.equal(await page.getByRole('button', { name: 'Acumulado', exact: true }).getAttribute('aria-pressed'), 'true');
+    await page.getByRole('button', { name: /^Crédito concedido:.*Acumulado$/ }).click();
+    await checkDetail(response.programs.find((program) => program.id === 'credito'), 'accumulated');
   }
   const beforeAdmin = requests;
   await visitAs('admin');
@@ -131,7 +135,7 @@ try {
   assert.equal(await page.locator('.programs-hud__program').count(), 0);
   await page.unroute('**/api/pade/desempenho*');
   await page.getByRole('button', { name: 'Tentar novamente' }).click();
-  await page.getByRole('button', { name: /^Crédito concedido:.*Mensal$/ }).waitFor();
+  await page.getByRole('button', { name: /^Crédito concedido:.*Acumulado$/ }).waitFor();
 
   await page.route('**/api/pade/desempenho*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...expected, period: null, availablePeriods: [], programs: [] }) }));
   await page.reload();
