@@ -17,6 +17,8 @@ A localização é uma **previsão pela agenda**, atualizada a cada 60 segundos,
 - Filtros de gerência, coordenação, busca de gerente/supervisão e situação atualizam
   a lista e o mapa. Os contadores respeitam a hierarquia e a busca; cada contador filtra sua situação.
 - Cada GC usa o mesmo estilo de marcador da estrutura comercial, sem bolhas de agrupamento.
+  GCs em visita recebem aro verde no mapa. O panorama lista as gerências com visitas
+  em andamento e permite focar seus GCs em visita.
   Clique no marcador ou na lista para abrir detalhes e acessar o roteiro. Pontos
   coincidentes oferecem todos os gerentes naquele local.
 - Minimizar mantém o acompanhamento ativo; mudar de aba ou fechar interrompe as consultas.

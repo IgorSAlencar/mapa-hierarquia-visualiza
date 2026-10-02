@@ -70,11 +70,19 @@ try {
   await page.getByRole('button', { name: 'Equipe', exact: true }).click();
   await page.getByText('4 gerentes no filtro').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Equipe', exact: true }).getAttribute('aria-pressed'), 'true');
-  await page.waitForFunction(() => window.teamMap?.getSource('team-now')?._data?.features?.length === 3 && window.teamMap?.loaded() && !window.teamMap?.isMoving());
+  await page.waitForFunction(() => window.teamMap?.getSource('team-now')?._data?.features?.length === 3 && window.teamMap?.getLayer('team-now-visit-halo') && window.teamMap?.loaded() && !window.teamMap?.isMoving());
   assert.equal(await page.evaluate(() => window.teamView.items.length), 4);
   assert.equal(await page.evaluate(() => window.teamMap.getLayer('team-now-clusters')), undefined);
   assert.equal(await page.evaluate(() => window.teamMap.getLayer('team-now-labels')), undefined);
   assert.equal(await page.evaluate(() => window.teamMap.getSource('team-now').serialize().cluster), undefined);
+  assert.deepEqual(await page.evaluate(() => window.teamMap.getFilter('team-now-visit-halo')), ['==', ['get', 'status'], 'visit']);
+  assert.equal(await page.evaluate(() => window.teamMap.getSource('team-now')._data.features.filter((feature) => feature.properties.status === 'visit').length), 1);
+  await page.getByRole('button', { name: 'Gestão Sul: 1 em visita' }).click();
+  await page.getByText('1 gerente no filtro').waitFor();
+  await page.waitForFunction(() => window.teamView?.items?.length === 1 && window.teamView.items[0].owner.nome === 'Bruno Costa');
+  await chooseSelectValue(page, page.getByRole('combobox', { name: 'Gerência da equipe' }), '');
+  await page.getByRole('button', { name: 'Mostrar todas as situações' }).click();
+  await page.getByText('4 gerentes no filtro').waitFor();
   await page.evaluate(() => window.teamMap.setStyle({ version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#e5edf5' } }] }));
   await page.waitForFunction(() => window.teamMap?.getSource('team-now')?._data?.features?.length === 3 && window.teamMap.loaded());
   await page.getByRole('button', { name: /Bruno Costa/ }).click();
@@ -121,7 +129,7 @@ try {
   await page.waitForFunction(() => !document.querySelector('[aria-label="Atualizar equipe"]').disabled);
   assert.ok(requests > before, 'Retorno à janela deve atualizar');
   await page.getByRole('button', { name: 'Do dia', exact: true }).click();
-  await page.waitForFunction(() => window.teamView === null && !window.teamMap.getLayer('team-now-points'));
+  await page.waitForFunction(() => window.teamView === null && !window.teamMap.getLayer('team-now-points') && !window.teamMap.getLayer('team-now-visit-halo'));
   before = requests; await page.clock.fastForward(120_000); assert.equal(requests, before, 'Polling deve parar fora da aba');
   await page.getByRole('button', { name: 'Histórico', exact: true }).click();
   await page.getByText('Escolha um gerente para analisar').waitFor();
@@ -151,7 +159,7 @@ try {
   await page.getByText('4 gerentes no filtro').waitFor();
   await page.screenshot({ path: path.join(directory, 'mobile.png'), animations: 'disabled' });
   assert.deepEqual(errors, []);
-  console.log('Equipe agora UI OK: perfis, filtros, marcadores GC sem cluster, pontos coincidentes, detalhes, roteiro, polling, atualização local, falhas, cancelamento e regressão das abas.');
+  console.log('Equipe agora UI OK: perfis, gerências em visita, aro no mapa, filtros, marcadores GC sem cluster, pontos coincidentes, detalhes, roteiro, polling e regressão das abas.');
 } catch (error) {
   if (page) {
     await page.screenshot({ path: path.join(directory, 'failure.png'), animations: 'disabled' });

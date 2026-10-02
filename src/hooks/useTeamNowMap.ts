@@ -1,10 +1,12 @@
 import { useEffect, useRef } from 'react';
 import type mapboxgl from 'mapbox-gl';
 import { teamNowGeoJson, type TeamNowMapView } from '@/lib/teamNow';
-import { MANAGER_MARKER_RADIUS } from '@/lib/managerMarkerStyle';
+import { MANAGER_MARKER_RADIUS, MANAGER_VISIT_HALO_RADIUS } from '@/lib/managerMarkerStyle';
 
 const SOURCE = 'team-now';
-export const TEAM_NOW_LAYERS = ['team-now-points'];
+const VISIT_HALO = 'team-now-visit-halo';
+const POINTS = 'team-now-points';
+export const TEAM_NOW_LAYERS = [VISIT_HALO, POINTS];
 function remove(map: mapboxgl.Map) {
   for (const id of [...TEAM_NOW_LAYERS].reverse()) if (map.getLayer(id)) map.removeLayer(id);
   if (map.getSource(SOURCE)) map.removeSource(SOURCE);
@@ -30,7 +32,13 @@ export function useTeamNowMap(map: mapboxgl.Map | null, readyVersion: number, vi
         type: 'geojson', data: collection,
       });
       else (map.getSource(SOURCE) as mapboxgl.GeoJSONSource).setData(collection);
-      if (!map.getLayer(TEAM_NOW_LAYERS[0])) map.addLayer({ id: TEAM_NOW_LAYERS[0], type: 'circle', source: SOURCE,
+      if (!map.getLayer(VISIT_HALO)) map.addLayer({ id: VISIT_HALO, type: 'circle', source: SOURCE,
+        filter: ['==', ['get', 'status'], 'visit'],
+        paint: { 'circle-radius': MANAGER_VISIT_HALO_RADIUS, 'circle-color': '#10b981',
+          'circle-opacity': 0.28, 'circle-blur': 0.2, 'circle-stroke-width': 2,
+          'circle-stroke-color': '#059669', 'circle-stroke-opacity': 0.85 },
+      });
+      if (!map.getLayer(POINTS)) map.addLayer({ id: POINTS, type: 'circle', source: SOURCE,
         paint: { 'circle-radius': MANAGER_MARKER_RADIUS, 'circle-color': ['get', 'color'],
           'circle-stroke-width': 2, 'circle-stroke-color': '#ffffff', 'circle-opacity': 0.95 },
       });
@@ -48,13 +56,13 @@ export function useTeamNowMap(map: mapboxgl.Map | null, readyVersion: number, vi
       }
     };
     const click = (event: mapboxgl.MapLayerMouseEvent) => {
-      const features = map.queryRenderedFeatures(event.point, { layers: TEAM_NOW_LAYERS });
+      const features = map.queryRenderedFeatures(event.point, { layers: [POINTS] });
       const ids = [...new Set(features.map((feature) => String(feature.properties?.id ?? '')).filter(Boolean))];
       if (ids.length) callback.current?.(ids);
     };
     const enter = () => { map.getCanvas().style.cursor = 'pointer'; };
     const leave = () => { map.getCanvas().style.cursor = ''; };
-    for (const id of TEAM_NOW_LAYERS) {
+    for (const id of [POINTS]) {
       map.on('click', id, click); map.on('mouseenter', id, enter); map.on('mouseleave', id, leave);
     }
     map.on('style.load', sync);
@@ -63,7 +71,7 @@ export function useTeamNowMap(map: mapboxgl.Map | null, readyVersion: number, vi
     sync();
     return () => {
       disposed = true; map.off('style.load', sync); map.off('idle', syncIfMissing); leave();
-      for (const id of TEAM_NOW_LAYERS) {
+      for (const id of [POINTS]) {
         map.off('click', id, click); map.off('mouseenter', id, enter); map.off('mouseleave', id, leave);
       }
     };

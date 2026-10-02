@@ -55,7 +55,8 @@ export function teamNowGeoJson(items: TeamNowItem[], markerColors: ReadonlyMap<s
   return {
     type: 'FeatureCollection', features: items.filter((item) => item.position).map((item) => ({
       type: 'Feature', geometry: { type: 'Point', coordinates: item.position! }, properties: {
-        id: item.id, name: item.owner.nome, color: markerColors.get(item.id) ?? '#7c3aed',
+        id: item.id, name: item.owner.nome, status: item.status,
+        color: markerColors.get(item.id) ?? '#7c3aed',
       },
     })),
   };

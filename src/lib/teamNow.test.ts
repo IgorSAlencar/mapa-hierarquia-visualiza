@@ -11,6 +11,7 @@ test('cada gerente mantém seu marcador, sem bolha numérica, mesmo na mesma pos
   assert.deepEqual(result.features.slice(0, 2).map((feature) => feature.properties!.id), ['1', '2']);
   assert.deepEqual(result.features.slice(0, 2).map((feature) => feature.geometry.coordinates), [[-46, -23], [-46, -23]]);
   assert.equal(result.features[0].properties!.color, '#123456');
+  assert.equal(result.features[0].properties!.status, 'seat');
   assert.equal(result.features[0].properties!.count, undefined);
 });
 test('equipe sem posição não gera marcador inventado', () => {

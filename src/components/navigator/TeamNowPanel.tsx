@@ -38,6 +38,17 @@ export default function TeamNowPanel({ onMapChange, selectedIds, onSelect, onRou
     (!gerencia || String(owner.chaveGerenciaArea) === gerencia) && (!coordenacao || String(owner.chaveCoordenacao) === coordenacao)
     && normalized(`${owner.nome} ${owner.descricaoSupervisao}`).includes(normalized(query))), [data, gerencia, coordenacao, query]);
   const counts = useMemo(() => Object.fromEntries(statuses.map((key) => [key, scoped.filter((item) => item.status === key).length])) as Record<TeamNowStatus, number>, [scoped]);
+  const activeGerencias = useMemo(() => {
+    const groups = new Map<number, { name: string; count: number }>();
+    for (const item of data?.items ?? []) {
+      if (item.status !== 'visit') continue;
+      const key = item.owner.chaveGerenciaArea;
+      const group = groups.get(key) ?? { name: item.owner.descricaoGerenciaArea, count: 0 };
+      group.count += 1;
+      groups.set(key, group);
+    }
+    return [...groups].sort((a, b) => b[1].count - a[1].count || a[1].name.localeCompare(b[1].name, 'pt-BR'));
+  }, [data?.items]);
   const items = useMemo(() => scoped.filter((item) => !status || item.status === status), [scoped, status]);
   const selected = items.filter(({ id }) => selectedIds.includes(id));
   useEffect(() => {
@@ -97,6 +108,22 @@ export default function TeamNowPanel({ onMapChange, selectedIds, onSelect, onRou
           <ChevronRight className="h-3 w-3 shrink-0 text-slate-300" aria-hidden />
         </button>)}
       </div>
+      <div className="border-t border-emerald-100 bg-emerald-50/50 px-4 py-3">
+        <div className="flex items-center gap-2">
+          <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 ring-4 ring-emerald-100" aria-hidden />
+          <p className="text-[10px] font-bold uppercase tracking-[0.1em] text-emerald-900">Gerências em visita</p>
+          <span className="ml-auto text-[10px] text-emerald-800">{activeGerencias.length} {activeGerencias.length === 1 ? 'região' : 'regiões'}</span>
+        </div>
+        {activeGerencias.length ? <div className="mt-2 flex flex-wrap gap-1.5">
+          {activeGerencias.map(([key, group]) => <button type="button" key={key}
+            aria-label={`${group.name}: ${group.count} em visita`}
+            onClick={() => { clearSelection(); setGerencia(String(key)); setCoordenacao(''); setQuery(''); setStatus('visit'); }}
+            className="inline-flex max-w-full items-center gap-2 rounded-full border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-emerald-900 hover:border-emerald-400 hover:bg-emerald-50">
+            <span className="truncate">{group.name}</span><strong className="rounded-full bg-emerald-100 px-1.5 text-[10px] tabular-nums">{group.count}</strong>
+          </button>)}
+        </div> : <p className="mt-2 text-[11px] text-emerald-800">Nenhuma visita prevista neste momento.</p>}
+        <p className="mt-2 text-[10px] text-emerald-800">Aro verde no mapa: GC em visita prevista.</p>
+      </div>
     </div>
     <div className="space-y-2">
       <SelectField aria-label="Gerência da equipe" value={gerencia} onValueChange={(value) => { clearSelection(); setGerencia(value); setCoordenacao(''); }} options={[{ value: '', label: 'Todas as gerências' }, ...gerencias]} />
@@ -110,6 +137,7 @@ export default function TeamNowPanel({ onMapChange, selectedIds, onSelect, onRou
     {selected.map((item, index) => <article ref={index === 0 ? detailsRef : undefined} key={item.id} className="space-y-2 rounded-xl border border-blue-200 bg-white p-3" data-team-now-detail>
       <button type="button" onClick={() => select([item.id])} className="text-left text-sm font-bold text-slate-900">{item.owner.nome}</button>
       <p className="text-xs font-semibold" style={{ color: TEAM_NOW_COLORS[item.status] }}>{TEAM_NOW_LABELS[item.status]}</p>
+      <p className="text-xs text-slate-600">{item.owner.descricaoGerenciaArea} · {item.owner.descricaoCoordenacao}</p>
       <p className="text-xs text-slate-600"><Building2 className="mr-1 inline h-3 w-3" />{item.seat.name}</p>
       {item.reason && <p className="text-xs text-slate-600">{item.reason}</p>}
       <p className="text-xs text-slate-600">Visita atual: {item.currentVisit ? `${item.currentVisit.name} · ${visitTime(item.currentVisit.startsAtLocal)}–${visitTime(item.currentVisit.endsAtLocal)}` : 'Nenhuma neste horário'}</p>
