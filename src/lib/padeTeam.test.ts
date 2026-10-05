@@ -44,3 +44,36 @@ test('ritmo usa realizado mensal ate ontem e saldo pelos dias uteis restantes', 
   assert.equal(calculatePadePace(item(5, 100, 10).product.monthly, { ...calendar, elapsedBusinessDays: 0, remainingBusinessDays: 22 })?.status, 'not_started');
   assert.equal(calculatePadePace(item(6, null, null).product.monthly, calendar), null);
 });
+import { filterPortfolioAgencies, portfolioBadgeClassifications, portfolioStoreStatus } from './padePortfolioProduction.ts';
+import type { PadePortfolio, PadeStore } from './padeTeam.ts';
+
+const productionStore = (id: string, monthly: number | null, accumulated: number | null, recentProduction: boolean | null): PadeStore => ({
+  id, agencyId: '1', name: `Loja ${id}`, municipality: 'São Paulo', uf: 'SP', coordinates: null,
+  production: { monthly, accumulated, recentProduction },
+});
+const productionPortfolio: PadePortfolio = { generatedAt: '', basis: 'current',
+  summary: { agencyCount: 2, storeCount: 4, unmappedAgencyCount: 2, unmappedStoreCount: 4 },
+  agencies: [
+    { id: '1', name: 'Agência Centro', municipality: 'São Paulo', uf: 'SP', coordinates: null, managers: [], stores: [
+      productionStore('10', 4, 8, false), productionStore('20', 0, 3, true), productionStore('30', 0, 0, false), productionStore('40', null, null, null),
+    ] },
+    { id: '2', name: 'Vazia', municipality: '', uf: '', coordinates: null, managers: [], stores: [] },
+  ],
+};
+
+test('badges acompanham mensal e acumulado sem classificar indisponíveis', () => {
+  assert.deepEqual(portfolioBadgeClassifications(productionPortfolio, 'monthly'), { 'sql-loja-10': 'baixa', 'sql-loja-20': 'media', 'sql-loja-30': 'alta' });
+  assert.deepEqual(portfolioBadgeClassifications(productionPortfolio, 'accumulated'), { 'sql-loja-10': 'baixa', 'sql-loja-20': 'baixa', 'sql-loja-30': 'alta' });
+  assert.equal(portfolioStoreStatus(productionStore('50', 0, null, null), 'monthly'), 'unknown');
+});
+
+test('filtros e busca compartilham recorte sem alterar carteira ou resumos', () => {
+  assert.equal(filterPortfolioAgencies(productionPortfolio, 'monthly', 'all', '').length, 2);
+  const filtered = filterPortfolioAgencies(productionPortfolio, 'monthly', 'without', 'centro');
+  assert.deepEqual(filtered[0].stores.map((store) => store.id), ['20', '30']);
+  assert.equal(filtered.length, 1);
+  assert.deepEqual(filterPortfolioAgencies(productionPortfolio, 'monthly', 'recent', 'sao')[0].stores.map((store) => store.id), ['20']);
+  assert.deepEqual(filterPortfolioAgencies(productionPortfolio, 'accumulated', 'produced', 'loja 20')[0].stores.map((store) => store.id), ['20']);
+  assert.equal(filterPortfolioAgencies(productionPortfolio, 'monthly', 'zero', 'inexistente').length, 0);
+  assert.equal(productionPortfolio.agencies[0].stores.length, 4);
+});

@@ -1,3 +1,4 @@
+import { toPlannerOpportunity, formatDurationMinutes, formatClockMinutes, drivingRouteCacheKey, enrichRouteWithDrivingData, createSqlSuggestedRoute, type PlannerOpportunity } from '@/lib/routePlannerModel';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -28,7 +29,7 @@ import type { CSSProperties } from 'react';
 import type { PanelHeaderDragProps } from '@/hooks/usePanelDrag';
 import { mergeHeaderDrag } from './mergeHeaderDrag';
 import RoutePlanningJourney, { type PlanningPriority, type RoutePlanningScreen } from './RoutePlanningJourney';
-import { fetchAgencyPoints, type ChecklistStatus, type SqlMapPoint } from '@/lib/mapDataApi';
+import { fetchAgencyPoints, type SqlMapPoint } from '@/lib/mapDataApi';
 import type { RegionMapPoint } from '@/data/regionMapPointsMock';
 import type { DeviceLocation } from '@/lib/deviceGeolocation';
 import RouteOpportunitiesSidePanel from './RouteOpportunitiesSidePanel';
@@ -48,19 +49,15 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import RouteDateTimePicker from './RouteDateTimePicker';
 import {
   OPPORTUNITY_DEFINITIONS,
-  opportunitySnapshotFromStoreFlags,
-  opportunityFocus,
   type OpportunityKey,
-  type OpportunitySnapshot,
 } from '@/data/opportunities';
 import {
-  computeRouteDetourKm,
-  detourKmToMinutes,
   distanceKm,
-  scoreRouteOpportunity,
 } from '@/lib/routeOpportunityScore';
 
 interface Props {
+  onPlanTeam?: () => void;
+  onGenerateOpportunities?: () => void;
   onBack: () => void;
   onClose: () => void;
   onRouteChange: (route: VisitRoute | null, options?: { resultsPanelExpanded?: boolean; resetManualOrder?: boolean }) => void;
@@ -110,34 +107,6 @@ const DEFAULT_ROUTE_START_TIME = '08:00';
 
 const OPPORTUNITY_FILTER_OPTIONS = OPPORTUNITY_DEFINITIONS;
 
-interface PlannerOpportunity extends OpportunitySnapshot {
-  id: string;
-  chaveLoja: string;
-  nome: string;
-  codAg: string;
-  nomeAg: string;
-  dataPending: boolean;
-  dataComplete: boolean;
-  statusTablet: string;
-  checklist: ChecklistStatus | null;
-  endereco: string;
-  municipio: string;
-  uf: string;
-  lngLat: [number, number];
-  routeRole: SqlMapPoint['routeRole'];
-  potential: number;
-  daysWithoutVisit: number | null;
-  commercialScore: number;
-  detourKm: number;
-  deviationMinutes: number;
-  cieloHadPreviousProduction: boolean;
-  creditoHadPreviousProduction: boolean;
-  negocioHadPreviousProduction: boolean;
-  suggestionTier: 0 | 1;
-  suggestionScore: number;
-  suggestionReasons: string[];
-}
-
 function storeHasMissingOpportunity(store: PlannerOpportunity, filter: OpportunityFilterKey): boolean {
   const definition = OPPORTUNITY_DEFINITIONS.find((item) => item.key === filter);
   return definition ? !store[definition.field] : false;
@@ -149,69 +118,8 @@ function formatAgencyLabel(agency: RegionMapPoint | undefined): string {
   return codAg ? `${codAg} - ${agency.nome}` : agency.nome;
 }
 
-function sqlStoreLocation(point: SqlMapPoint): { municipio: string; uf: string } {
-  return {
-    municipio: String(point.municipio ?? '').trim() || 'Município não informado',
-    uf: String(point.uf ?? '').trim().toUpperCase(),
-  };
-}
-
 function opportunityRegionKey(store: Pick<PlannerOpportunity, 'municipio' | 'uf'>): string {
   return [store.municipio.trim(), store.uf.trim().toUpperCase()].join('|');
-}
-
-function toPlannerOpportunity(
-  point: SqlMapPoint,
-  originCoordinates: [number, number] | null,
-  destinationCoordinates: [number, number] | null
-): PlannerOpportunity {
-  const location = sqlStoreLocation(point);
-  const seed = `${point.id}|${point.chaveLoja ?? ''}|${point.lngLat.join(',')}`;
-  const opportunities = opportunitySnapshotFromStoreFlags(point);
-  const detourKm = computeRouteDetourKm(point.lngLat, originCoordinates, destinationCoordinates);
-  const scoreInput = {
-    ...opportunities,
-    detourKm,
-    cieloM0: point.cieloM0,
-    cieloHistorico: point.cieloHistorico,
-    cieloHistoricoMeses: point.cieloHistoricoMeses,
-    creditoM0: point.creditoM0,
-    creditoHistorico: point.creditoHistorico,
-    creditoHistoricoMeses: point.creditoHistoricoMeses,
-    negocioM0: point.negocioM0,
-    negocioHistorico: point.negocioHistorico,
-    negocioHistoricoMeses: point.negocioHistoricoMeses,
-  };
-  const suggestion = scoreRouteOpportunity(scoreInput);
-  const commercialScore = scoreRouteOpportunity({ ...scoreInput, detourKm: 0 }).score - 35;
-  return {
-    id: point.id || seed,
-    chaveLoja: String(point.chaveLoja ?? '').trim(),
-    nome: point.nome,
-    codAg: String(point.codAg ?? '').trim(),
-    nomeAg: String(point.nomeAg ?? '').trim(),
-    dataPending: point.plannerDataPending === true,
-    dataComplete: point.plannerDataPending !== true && [point.cieloM0, point.creditoM0, point.negocioM0, point.ativoPadeM0, point.propostaValor].every(value => typeof value === 'boolean'),
-    statusTablet: String(point.statusTablet ?? '').trim(),
-    checklist: point.checklist ?? null,
-    endereco: String(point.enderecoFormatado ?? '').trim(),
-    municipio: location.municipio,
-    uf: location.uf,
-    lngLat: point.lngLat,
-    routeRole: point.routeRole,
-    potential: commercialScore,
-    daysWithoutVisit: null,
-    commercialScore,
-    detourKm,
-    deviationMinutes: detourKmToMinutes(detourKm),
-    cieloHadPreviousProduction: point.cieloM0 === false && point.cieloHistorico === true,
-    creditoHadPreviousProduction: point.creditoM0 === false && point.creditoHistorico === true,
-    negocioHadPreviousProduction: point.negocioM0 === false && point.negocioHistorico === true,
-    suggestionTier: suggestion.tier,
-    suggestionScore: suggestion.score,
-    suggestionReasons: suggestion.reasons,
-    ...opportunities,
-  };
 }
 
 function priorityScore(store: PlannerOpportunity, priority: PlanningPriority): number {
@@ -267,165 +175,15 @@ function orderStoresByNearestNeighbor(
   return ordered;
 }
 
-function formatDurationMinutes(minutes: number): string {
-  const safeMinutes = Math.max(0, Math.round(minutes));
-  return `${Math.floor(safeMinutes / 60)}h${String(safeMinutes % 60).padStart(2, '0')}`;
-}
-
-function formatClockMinutes(totalMinutes: number): string {
-  const safeMinutes = Math.max(0, Math.round(totalMinutes));
-  const dayOffset = Math.floor(safeMinutes / (24 * 60));
-  const clockMinutes = safeMinutes % (24 * 60);
-  const clock = `${String(Math.floor(clockMinutes / 60)).padStart(2, '0')}:${String(clockMinutes % 60).padStart(2, '0')}`;
-  return dayOffset > 0 ? `+${dayOffset}d ${clock}` : clock;
-}
-
 function timeToMinutes(value: string): number {
   const [hours, minutes] = value.split(':').map(Number);
   if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return 8 * 60;
   return Math.min(23 * 60 + 59, Math.max(0, hours * 60 + minutes));
 }
 
-function drivingRouteCacheKey(date: string, coordinates: [number, number][]): string {
-  let hash = 2166136261;
-  const signature = `${date}|${coordinates.map(([lng, lat]) => `${lng.toFixed(5)},${lat.toFixed(5)}`).join(';')}`;
-  for (const char of signature) {
-    hash ^= char.charCodeAt(0);
-    hash = Math.imul(hash, 16777619);
-  }
-  return `planejado-${date}-${(hash >>> 0).toString(36)}`;
-}
-
-function enrichRouteWithDrivingData(
-  route: VisitRoute,
-  startMinutes: number,
-  distanceMeters: number,
-  durationSeconds: number,
-  legDurationsSeconds: number[],
-  geometry: [number, number][]
-): VisitRoute {
-  let elapsedMinutes = 0;
-  const stops = route.stops.map((stop, index) => {
-    elapsedMinutes += Math.ceil((legDurationsSeconds[index] ?? 0) / 60);
-    const horario = formatClockMinutes(startMinutes + elapsedMinutes);
-    elapsedMinutes += VISIT_DURATION_MINUTES;
-    return { ...stop, horario };
-  });
-  const travelMinutes = Math.ceil(durationSeconds / 60);
-  const visitMinutes = stops.length * VISIT_DURATION_MINUTES;
-  return {
-    ...route,
-    distanceMeters: Math.round(distanceMeters),
-    routeGeometry: geometry,
-    distanciaKm: Math.max(1, Math.round(distanceMeters / 1000)),
-    duracaoEstimada: formatDurationMinutes(travelMinutes + visitMinutes),
-    durationBreakdown: {
-      travelMinutes,
-      visitMinutes,
-      minutesPerVisit: VISIT_DURATION_MINUTES,
-      source: 'calculated',
-    },
-    stops,
-  };
-}
-
-function createSqlSuggestedRoute({
-  date,
-  startMinutes,
-  originName,
-  originCoordinates,
-  destinationName,
-  destinationCoordinates,
-  stores,
-}: {
-  date: string;
-  startMinutes: number;
-  originName: string;
-  originCoordinates: [number, number];
-  destinationName: string;
-  destinationCoordinates: [number, number] | null;
-  stores: PlannerOpportunity[];
-}): VisitRoute | null {
-  if (stores.length === 0) return null;
-  const ordered = stores;
-  const linePoints = [
-    originCoordinates,
-    ...ordered.map((store) => store.lngLat),
-    ...(destinationCoordinates ? [destinationCoordinates] : []),
-  ];
-  const fallbackLegMinutes = linePoints.slice(1).map(
-    (point, index) => Math.ceil((distanceKm(linePoints[index], point) / 45) * 60)
-  );
-  let elapsedMinutes = 0;
-  const stops = ordered.map((store, index) => {
-    elapsedMinutes += fallbackLegMinutes[index] ?? 0;
-    const horario = formatClockMinutes(startMinutes + elapsedMinutes);
-    elapsedMinutes += VISIT_DURATION_MINUTES;
-    const opportunities: OpportunitySnapshot = {
-      oportunidadeCielo: store.oportunidadeCielo,
-      oportunidadeCredito: store.oportunidadeCredito,
-      oportunidadeNegocio: store.oportunidadeNegocio,
-      oportunidadeAtivoPade: store.oportunidadeAtivoPade,
-      oportunidadePropostaValor: store.oportunidadePropostaValor,
-    };
-    const focus = opportunityFocus(opportunities);
-    return {
-    id: index + 1,
-    ordem: index + 1,
-    nome: store.nome,
-    horario,
-    status: 'pendente' as const,
-    endereco: store.endereco || [store.municipio, store.uf].filter(Boolean).join('/'),
-    cep: store.codAg
-      ? `Agência: ${store.codAg}${store.nomeAg ? ` - ${store.nomeAg}` : ''}`
-      : 'Visita planejada',
-    chaveLoja: store.chaveLoja,
-    codAg: store.codAg,
-    nomeAg: store.nomeAg || null,
-    statusTablet: store.statusTablet || null,
-    checklist: store.checklist,
-    municipio: store.municipio || null,
-    uf: store.uf || null,
-    oportunidades: opportunities,
-    focos: focus.labels,
-    produtoFoco: focus.text,
-    ultimaVisita: store.daysWithoutVisit === null ? 'Histórico de visitas indisponível' : `Há ${store.daysWithoutVisit} dias`,
-    proximaAcao: `Desenvolver ${focus.text} e registrar a visita.`,
-    lat: store.lngLat[1],
-    lng: store.lngLat[0],
-  };
-  });
-  const totalKm = linePoints.slice(1).reduce(
-    (total, point, index) => total + distanceKm(linePoints[index], point),
-    0
-  );
-  const fallbackTravelMinutes = fallbackLegMinutes.reduce((total, minutes) => total + minutes, 0);
-
-  return {
-    id: drivingRouteCacheKey(date, linePoints),
-    plannedDate: date,
-    startTime: formatClockMinutes(startMinutes),
-    chaveSupervisao: 0,
-    gerenteComercial: 'Meu roteiro',
-    nome: `${originName} → ${destinationName}`,
-    data: new Intl.DateTimeFormat('pt-BR', { dateStyle: 'full' }).format(new Date(`${date}T12:00:00`)),
-    distanciaKm: Math.round(totalKm),
-    duracaoEstimada: `≈ ${formatDurationMinutes(fallbackTravelMinutes + stops.length * VISIT_DURATION_MINUTES)}`,
-    durationBreakdown: {
-      travelMinutes: fallbackTravelMinutes,
-      visitMinutes: stops.length * VISIT_DURATION_MINUTES,
-      minutesPerVisit: VISIT_DURATION_MINUTES,
-      source: 'approximate',
-    },
-    stops,
-    origin: { nome: originName, lng: originCoordinates[0], lat: originCoordinates[1] },
-    destination: destinationCoordinates
-      ? { nome: destinationName, lng: destinationCoordinates[0], lat: destinationCoordinates[1] }
-      : undefined,
-  };
-}
-
 const RoutePlannerPanel: React.FC<Props> = ({
+  onPlanTeam,
+  onGenerateOpportunities,
   onBack,
   onClose,
   onRouteChange,
@@ -1308,7 +1066,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
   />;
 
   if (!journeyComplete) {
-    return <div style={shellStyle} className="max-w-[calc(100vw-32px)]"><RoutePlanningJourney agencies={agencies} originId={originId} destination={destination} initialScreen={journeyStartScreen} initialPriority={planningPriority} initialIntention={planningIntention} initialOriginStore={originStore} initialOriginLocation={originLocation} initialDestinationLocation={destinationLocation} onBack={onBack} onClose={onClose} onOriginAgencySelect={(agency) => {
+    return <div style={shellStyle} className="max-w-[calc(100vw-32px)]"><RoutePlanningJourney onPlanTeam={onPlanTeam} agencies={agencies} originId={originId} destination={destination} initialScreen={journeyStartScreen} initialPriority={planningPriority} initialIntention={planningIntention} initialOriginStore={originStore} initialOriginLocation={originLocation} initialDestinationLocation={destinationLocation} onBack={onBack} onClose={onClose} onOriginAgencySelect={(agency) => {
       setOriginStore(null);
       setOriginLocation(null);
       onAgencyFocus?.(agency);
@@ -1344,6 +1102,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
       onDestinationClear?.();
       onTerritoryRadiusChange?.(radiusKm);
     }} headerDragProps={headerDragProps} onComplete={(result) => {
+      onGenerateOpportunities?.();
       setOriginId(result.originId);
       setDestination(result.destination);
       setPlanningPriority(result.priority);

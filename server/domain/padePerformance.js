@@ -7,11 +7,11 @@ const FINANCIAL_INDICATORS = new Set([170, 171, 172, 272, 273, 279, 280, 285, 29
 export const PADE_PROGRAMS = [
   { id: 'credito', label: 'Crédito Concedido', title: 'Crédito concedido', indicator: 272, color: '#f04464', children: [280, 290, 279, 356, 285, 273] },
   { id: 'pade', label: 'Ativos P.E.', title: 'Ativos P.E.', indicator: 75, color: '#19ad81', children: [] },
+  { id: 'realizando', label: 'Realizando Crédito', title: 'Realizando Crédito', indicator: 141, color: '#df6e80', children: [] },
   { id: 'adquirencia', label: 'Adquirência', title: 'Adquirência · Total', indicator: 170, color: '#f0a609', children: [171, 172] },
   { id: 'iap', label: 'IAP', title: 'IAP (Cielo + SUB)', indicator: 380, color: '#508ca9', children: [] },
   { id: 'contratacao', label: 'Contratação', title: 'Contratação', indicator: 124, color: '#617bba', children: [] },
   { id: 'seguros', label: 'Seguros', title: 'Seguros · Total', indicator: 400, color: '#14b88a', children: [268, 354, 355, 358, 365, 370, 375] },
-  { id: 'realizando', label: 'Realizando Crédito', title: 'Realizando Crédito', indicator: 141, color: '#df6e80', children: [] },
   { id: 'contas', label: 'Contas', title: 'Abertura de Contas', indicator: 270, color: '#7b8cb6', children: [] },
   { id: 'cartao', label: 'Cartão', title: 'Cartão de Crédito', indicator: 337, color: '#d48b38', children: [] },
 ];

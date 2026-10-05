@@ -11,6 +11,7 @@ let calls;
 let ownKeys;
 let periods;
 let calendarFails;
+let productionFails;
 mock.module('../db/sqlServer.js', { namedExports: {
   sql: { Int: 'int', MAX: -1, NVarChar: () => 'nvarchar', VarChar: () => 'varchar' },
   pool: { request() {
@@ -24,6 +25,16 @@ mock.module('../db/sqlServer.js', { namedExports: {
           if (calendarFails) throw new Error('Calendario indisponivel');
           return { recordset: [{ totalBusinessDays: 22, elapsedBusinessDays: 20 }] };
         }
+        if (text.includes('INTO #PadeOwnEntities')) return { recordsets: [ownKeys.map((entityKey) => ({ entityKey })), structure.map((row) => ({ ...row, COD_AG: 10 }))] };
+        if (text.includes('INTO #PadeAgencies')) return { recordsets: [[], [{ id: '100', agencyId: 10 }, { id: '100', agencyId: 10 }, { id: '200', agencyId: 10 }]] };
+        if ('stores' in params) {
+          assert.deepEqual(JSON.parse(params.stores), ['100', '200']);
+          assert.match(text, /EXISTS \(SELECT 1 FROM OPENJSON\(@stores\)/);
+          assert.match(text, /QTD_CONTAS_TABLET_POS/);
+          assert.match(text, /QTD_CONTA_SALARIO/);
+          if (productionFails) throw new Error('Produção indisponível');
+          return { recordsets: [[{ period: 202601 }], [{ storeId: '100', period: 202601, value: 7 }]] };
+        }
         assert.ok(params.entities, 'Nenhuma leitura de valores sem lista de entidades autorizadas');
         assert.match(text, /entity\.entityType = s\.TIPO_ENTIDADE AND entity\.entityKey = s\.CHAVE/);
         assert.match(text, /s\.IND = @indicator/);
@@ -35,11 +46,11 @@ mock.module('../db/sqlServer.js', { namedExports: {
     };
   } },
 } });
-const { getPadeTeam } = await import('./padeTeamRepository.js');
+const { getPadeTeam, getPadePortfolio } = await import('./padeTeamRepository.js');
 const now = new Date('2026-10-15T12:00:00Z');
 const ga = { role: 'gerente_area', funcional: '10', scope: { gerenciasArea: [999] } };
 const query = { indicator: '272', period: '2026-09' };
-test.beforeEach(() => { calls = []; ownKeys = [1]; periods = [{ DT_DATA: 20260901 }, { DT_DATA: 20260801 }]; calendarFails = false; });
+test.beforeEach(() => { calls = []; ownKeys = [1]; periods = [{ DT_DATA: 20260901 }, { DT_DATA: 20260801 }]; calendarFails = false; productionFails = false; });
 const loaded = () => JSON.parse(calls.find((call) => call.params.entities).params.entities);
 
 test('abertura da gestao le somente resumo e coordenacoes, sem recalcular o HUD', async () => {
@@ -114,5 +125,33 @@ test('falha no calendario nao impede os resultados da equipe', async () => {
     assert.equal(result.paceCalendar, null);
     assert.equal(result.product.monthly.delivered, 30);
     assert.equal(log.mock.callCount(), 1);
+  } finally { log.mock.restore(); }
+});
+test('carteira de Contas lê produção somente para chaves autorizadas e chamadas antigas continuam válidas', async () => {
+  const legacy = await getPadePortfolio(ga, {});
+  assert.equal(calls.length, 2);
+  assert.equal(legacy.production, undefined);
+  calls = [];
+  const portfolio = await getPadePortfolio(ga, { indicator: '270', period: '2026-01' });
+  assert.equal(calls.length, 3);
+  assert.equal(portfolio.production.monthly.value, 7);
+  assert.equal(portfolio.production.accumulated.value, 7);
+  assert.equal(calls[2].params.start, 202510);
+  assert.equal(calls[2].params.end, 202601);
+});
+
+test('produção exige mês válido, não permite outra equipe e preserva carteira em falha', async () => {
+  await assert.rejects(getPadePortfolio(ga, { indicator: '270' }), { code: 'PADE_INVALID_PERIOD' });
+  await assert.rejects(getPadePortfolio(ga, { indicator: '999', period: '2026-01' }), { code: 'PADE_INVALID_INDICATOR' });
+  assert.equal(calls.length, 0);
+  await assert.rejects(getPadePortfolio(ga, { indicator: '270', period: '2026-01', entityType: '3', entityKey: '999' }), { code: 'PADE_ENTITY_NOT_FOUND' });
+  assert.equal(calls.length, 1);
+  productionFails = true;
+  const log = mock.method(console, 'error', () => {});
+  try {
+    const portfolio = await getPadePortfolio(ga, { indicator: '270', period: '2026-01' });
+    assert.equal(portfolio.summary.storeCount, 2);
+    assert.equal(portfolio.production.failed, true);
+    assert.equal(portfolio.production.monthly.value, null);
   } finally { log.mock.restore(); }
 });

@@ -1760,9 +1760,46 @@ export async function fetchStoreCertifications(chaveLoja) {
 }
 
 /**
- * Produção diária de transações de negócio dos três períodos mais recentes.
- * O número do dia útil vem do calendário corporativo MESU..TB_DIA_UTIL.
+ * Contas por dia útil do período selecionado. Agrega antes de juntar o calendário.
  */
+export async function fetchStoreAccountsDaily(chaveLoja, period) {
+  const request = pool.request();
+  request.input('chaveLoja', String(chaveLoja).trim());
+  request.input('period', Number(period.replace('-', '')));
+  request.input('periodStart', `${period}-01`);
+  const result = await request.query(`
+    WITH calendar AS (
+      SELECT CONVERT(date, DT_REFERENCIA) AS date,
+        MAX(CASE WHEN QT_DIAS_UTEIS_MES = 0 THEN 1 ELSE QT_DIAS_UTEIS_MES END) AS day
+      FROM MESU..TB_DIA_UTIL
+      WHERE DT_REFERENCIA >= CONVERT(date, @periodStart, 23)
+        AND DT_REFERENCIA < DATEADD(month, 1, CONVERT(date, @periodStart, 23))
+      GROUP BY CONVERT(date, DT_REFERENCIA)
+    ), availableDates AS (
+      SELECT DISTINCT CONVERT(date, ANO_MES) AS date
+      FROM DATAWAREHOUSE..TB_INDICADORES_BE_DIA
+      WHERE PERIODO = @period
+    ), production AS (
+      SELECT CONVERT(date, A.ANO_MES) AS date,
+        SUM(CAST(${productionMetricSql('qtdContas', 'A')} AS float)) AS value
+      FROM DATAWAREHOUSE..TB_INDICADORES_BE_DIA A
+      WHERE A.PERIODO = @period AND A.CHAVE_LOJA = @chaveLoja
+      GROUP BY CONVERT(date, A.ANO_MES)
+    )
+    SELECT calendar.day, SUM(ISNULL(production.value, 0)) AS value
+    FROM availableDates
+    LEFT JOIN calendar ON calendar.date = availableDates.date
+    LEFT JOIN production ON production.date = availableDates.date
+    GROUP BY calendar.day
+    ORDER BY calendar.day;
+  `);
+  const rows = result.recordset ?? [];
+  // Never turn a missing calendar or source period into a partial/zero chart.
+  const available = rows.length > 0 && rows.every((row) => Number.isInteger(Number(row.day)) && Number(row.day) > 0 && Number.isFinite(Number(row.value)));
+  return { period, available, points: available ? rows.map((row) => ({ day: Number(row.day), value: Number(row.value) })) : [] };
+}
+
+/** Produção de negócios por dia útil dos três períodos mais recentes. */
 export async function fetchStoreBusinessDailyHistory(chaveLoja) {
   const request = pool.request();
   request.input('chaveLoja', String(chaveLoja ?? '').trim());

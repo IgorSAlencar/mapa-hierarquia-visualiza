@@ -61,6 +61,7 @@ O desenho foi feito para a arquitetura atual do projeto:
 - [API, payloads, agendamentos e erros](./03_API_BACKEND.md)
 - [Modelo de dados SQL Server](./04_MODELO_SQL_SERVER.md)
 - [Permissões, auditoria, rollout e critérios de aceite](./05_AUDITORIA_SEGURANCA_TESTES_ROLLOUT.md)
+- [Planejamento dos roteiros da equipe](./06_PLANEJAMENTO_DA_EQUIPE.md)
 - [Scripts de `create_table`](../../create_table/README.md)
 
 ## Escopo de implementação recomendado

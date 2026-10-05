@@ -1,10 +1,12 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import mapboxgl from 'mapbox-gl';
 import { padePortfolioPlaces, type PadePlaceSelection, type PadePortfolioMapState } from '@/lib/padeTeam';
+import { PLANNER_PRIORITY_BADGE_LAYER_IDS } from '@/lib/plannerPriorityBadges';
 
 const LAYERS = ['region-overlay-lojas-cir', 'region-overlay-agencias-cir', 'region-overlay-agencias-badge',
-  'selected-overlay-loja-cir', 'selected-overlay-agencia-cir', 'selected-overlay-agencia-badge'];
-const isOtherOverlay = (id: string) => /^(structure-|supervision-area-|supervisions-compare-|planner-)/.test(id);
+  'selected-overlay-loja-cir', 'selected-overlay-agencia-cir', 'selected-overlay-agencia-badge', ...PLANNER_PRIORITY_BADGE_LAYER_IDS];
+const isOtherOverlay = (id: string) => /^(structure-|supervision-area-|supervisions-compare-|planner-)/.test(id)
+  && !PLANNER_PRIORITY_BADGE_LAYER_IDS.some((layer) => layer === id);
 
 export function usePadePortfolioMap({ mapRef, version, state, expanded, onSelect, onError }: {
   mapRef: RefObject<mapboxgl.Map | null>; version: number; state: PadePortfolioMapState | null;
@@ -66,7 +68,7 @@ export function usePadePortfolioMap({ mapRef, version, state, expanded, onSelect
         const feature = event.features?.[0];
         const properties = feature?.properties;
         if (properties?.kind === 'loja' || properties?.kind === 'agencia') {
-          const id = String(properties.kind === 'loja' ? properties.chave_loja : properties.cod_ag);
+          const id = String(properties.kind === 'loja' ? properties.chave_loja ?? String(properties.id).replace(/^sql-loja-/, '') : properties.cod_ag);
           if (padePortfolioPlaces(current.portfolio).some((place) => place.kind === properties.kind && place.id === id)) {
             live.current.onSelect?.({ kind: properties.kind, id });
           }

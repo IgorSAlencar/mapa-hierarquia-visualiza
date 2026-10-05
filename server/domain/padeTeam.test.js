@@ -56,3 +56,45 @@ test('carteira preserva agencias vazias e lojas sem coordenadas e deduplica pont
   assert.equal(portfolio.agencies.find((item) => item.id === '10').managers.length, 1);
   assert.equal(portfolio.agencies.find((item) => item.id === '11').stores.length, 0);
 });
+import { attachPortfolioProduction, portfolioProductionWindow } from './padePortfolioProduction.js';
+
+test('produção da carteira soma lojas deduplicadas inclusive sem coordenadas e mantém as duas visões', () => {
+  const portfolio = buildPadePortfolio([{ COD_AG: 1 }], [], [
+    { id: '10', agencyId: 1 }, { id: '10', agencyId: 1 }, { id: '20', agencyId: 1 },
+  ]);
+  const result = attachPortfolioProduction(portfolio, '2026-02', [
+    { storeId: '10', period: 202601, value: 3 }, { storeId: '10', period: 202602, value: 4 },
+    { storeId: '10', period: 202602, value: 2 },
+    { storeId: '999', period: 202602, value: 500 },
+  ], [202511, 202512, 202601, 202602]);
+  assert.equal(result.summary.storeCount, 2);
+  assert.equal(result.summary.unmappedStoreCount, 2);
+  assert.deepEqual(result.production.monthly, { value: 6, producing: 1, zero: 1, unavailable: 0 });
+  assert.equal(result.production.accumulated.value, 9);
+  assert.equal(result.agencies[0].production.monthly.value, 6);
+  assert.deepEqual(result.agencies[0].stores[1].production, { monthly: 0, accumulated: 0, recentProduction: false, months: [{ period: 202601, value: 0 }, { period: 202602, value: 0 }] });
+  assert.deepEqual(result.agencies[0].stores[0].production.months, [{ period: 202601, value: 3 }, { period: 202602, value: 6 }]);
+});
+
+test('janeiro não soma dezembro mas considera histórico do ano anterior nos badges', () => {
+  const portfolio = buildPadePortfolio([{ COD_AG: 1 }], [], [{ id: '10', agencyId: 1 }]);
+  assert.deepEqual(portfolioProductionWindow('2026-01').history, [202601, 202512, 202511, 202510]);
+  const result = attachPortfolioProduction(portfolio, '2026-01', [{ storeId: '10', period: 202512, value: 9 }], [202510, 202511, 202512, 202601]);
+  assert.deepEqual(result.agencies[0].stores[0].production, { monthly: 0, accumulated: 0, recentProduction: true, months: [{ period: 202601, value: 0 }] });
+});
+
+test('mês ausente, histórico incompleto e falha não fabricam produção zero ou acumulado parcial', () => {
+  const portfolio = buildPadePortfolio([{ COD_AG: 1 }], [], [{ id: '10', agencyId: 1 }]);
+  const rows = [{ storeId: '10', period: 202602, value: 4 }];
+  const partial = attachPortfolioProduction(portfolio, '2026-02', rows, [202602]);
+  assert.deepEqual(partial.agencies[0].stores[0].production, { monthly: 4, accumulated: null, recentProduction: null, months: [{ period: 202601, value: null }, { period: 202602, value: 4 }] });
+  assert.equal(partial.production.accumulated.value, null);
+  assert.equal(partial.production.accumulated.unavailable, 1);
+  const missing = attachPortfolioProduction(portfolio, '2026-02', [], [202601]);
+  assert.equal(missing.production.monthly.value, null);
+  const failed = attachPortfolioProduction(portfolio, '2026-02', rows, [202601, 202602], true);
+  assert.equal(failed.production.failed, true);
+  assert.equal(failed.production.monthly.value, null);
+  assert.ok(failed.agencies[0].stores[0].production.months.every((month) => month.value === null));
+  assert.equal(failed.agencies.length, 1);
+});

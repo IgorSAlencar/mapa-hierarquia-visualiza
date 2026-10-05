@@ -1,4 +1,4 @@
-import { OPPORTUNITY_DEFINITIONS, type OpportunitySnapshot } from '@/data/opportunities';
+import { OPPORTUNITY_DEFINITIONS, type OpportunitySnapshot } from '../data/opportunities.ts';
 
 /**
  * Ranking inteligente de oportunidades do roteiro.

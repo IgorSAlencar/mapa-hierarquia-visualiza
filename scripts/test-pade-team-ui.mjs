@@ -2,6 +2,7 @@
 // para testar WebGL, marcadores e cliques sem depender de tiles externos.
 import assert from 'node:assert/strict';
 import { chooseSelectValue } from './ui-select.mjs';
+import { checkPortfolioAccounts } from './pade-portfolio-ui-checks.mjs';
 import { mkdir, writeFile, unlink } from 'node:fs/promises';
 import { once } from 'node:events';
 import path from 'node:path';
@@ -20,6 +21,7 @@ import expressoRoutes from '../server/routes/expressoRoutes.js';
 
 const { chromium } = await import(process.argv[2] ? pathToFileURL(path.resolve(process.argv[2])).href : 'playwright');
 const directory = path.resolve('.pade-team-ui.local');
+const desktopOnly = process.argv.includes('--desktop-only');
 await mkdir(directory, { recursive: true });
 const htmlFile = path.join(directory, 'index.html');
 const appFile = path.join(directory, 'app.tsx');
@@ -204,6 +206,7 @@ try {
     .some((feature) => feature.properties.chave_loja === id), place.id);
   await page.getByRole('button', { name: `Localizar loja ${place.id}`, exact: true }).click();
   await page.screenshot({ path: path.join(directory, 'desktop-carteira-mapa.png') });
+  await checkPortfolioAccounts(page, directory, false, 'ga-desktop');
 
   await page.getByRole('button', { name: 'Minimizar desempenho da equipe' }).click();
   await page.getByRole('button', { name: 'Reabrir desempenho da equipe' }).click();
@@ -216,6 +219,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.__padeMap.getSource('region-overlay-agencias').serialize().data), originalAgencies);
   assert.equal(await page.evaluate(() => window.__padeMap.getSource('selected-overlay-loja').serialize().data.features.length), 0);
 
+  if (!desktopOnly) {
   await page.setViewportSize({ width: 375, height: 812 });
   await visitAs('coordenador'); await openTeam(); await waitTeam();
   assert.equal(await page.getByLabel('Nível de comparação da equipe').count(), 0);
@@ -236,6 +240,7 @@ try {
   await page.getByRole('button', { name: 'Localizar carteira no mapa', exact: true }).click();
   await page.getByRole('button', { name: 'Reabrir desempenho da equipe' }).waitFor();
   await page.getByRole('button', { name: 'Reabrir desempenho da equipe' }).click();
+  await checkPortfolioAccounts(page, directory, false, 'coordenador-mobile');
   await page.getByRole('button', { name: 'Voltar ao nível anterior' }).click(); await waitTeam();
   assert.equal(await page.evaluate(() => window.__padeMap?.getLayoutProperty('region-overlay-lojas-cir', 'visibility')), 'none');
 
@@ -247,6 +252,7 @@ try {
   await page.getByRole('button', { name: 'Tentar novamente', exact: true }).click(); await waitTeam();
   await page.locator('.pade-team__row').first().waitFor();
 
+  }
   await page.setViewportSize({ width: 1440, height: 1000 });
   await visitAs('supervisor');
   assert.equal(await page.getByRole('button', { name: 'Acumulado', exact: true }).getAttribute('aria-pressed'), 'true');
@@ -261,7 +267,9 @@ try {
   await page.locator('.pade-team__summary').waitFor();
   assert.equal(await page.locator('.pade-team__list').count(), 0);
   await page.screenshot({ path: path.join(directory, 'desktop-meu-desempenho.png') });
+  await checkPortfolioAccounts(page, directory, true, 'supervisor-desktop');
   await page.getByRole('button', { name: 'Localizar carteira no mapa', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.pade-team__locate button')?.disabled && !window.__padeMap.isMoving());
   const personalStore = await clickPortfolioStore();
   const storeCard = await assertStoreCard(personalStore.id);
   await storeCard.getByRole('button', { name: 'Abrir histórico mensal da produção da loja' }).click();
@@ -276,6 +284,7 @@ try {
   await page.getByRole('button', { name: `Localizar loja ${personalStore.id}`, exact: true }).click();
   await assertStoreCard(personalStore.id);
   await page.getByRole('button', { name: 'Fechar informações da loja', exact: true }).click();
+  if (!desktopOnly) {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.getByRole('button', { name: `Localizar loja ${personalStore.id}`, exact: true }).click();
   await page.getByRole('button', { name: 'Reabrir meu desempenho', exact: true }).waitFor();
@@ -283,6 +292,7 @@ try {
   await page.screenshot({ path: path.join(directory, 'mobile-meu-desempenho-loja.png') });
   await page.getByRole('button', { name: 'Fechar informações da loja', exact: true }).click();
   await page.getByRole('button', { name: 'Reabrir meu desempenho', exact: true }).click();
+  }
   await page.getByRole('button', { name: 'Fechar meu desempenho', exact: true }).click();
   await assertHudSelectionCleared();
   assert.equal(await page.getByRole('region', { name: /^Produção da loja / }).count(), 0);
@@ -293,7 +303,7 @@ try {
   assert.equal(teamRequests, before);
   assert.deepEqual(errors, []);
   assert.deepEqual(mapErrors, []);
-  console.log('UI equipe OK: Index real, SQL, GA/Coord, indicadores filhos, mensal/acumulado, busca/ordem, carteira, mapa WebGL, retorno ao HUD, restauracao, mobile, erro/retry, Gerente Comercial com painel proprio, card de produtividade abaixo dos controles (mapa/lista/mobile), historico e admin sem acesso.');
+  console.log(desktopOnly ? 'UI desktop OK: carteira, gráfico de Contas com linha comparativa, seleção de mês/ano, erro/retry, mapa, indicadores e visão padrão. Nenhum teste de celular executado.' : 'UI equipe OK: desktop e mobile.');
   console.log('Capturas: ' + directory);
 } catch (error) {
   if (page) { await page.screenshot({ path: path.join(directory, 'failure.png') }); console.error((await page.locator('body').innerText()).slice(-3500)); }

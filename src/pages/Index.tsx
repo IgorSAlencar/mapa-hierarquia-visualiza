@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import MapComponent from '@/components/MapComponent';
+import MiniPet from '@/components/mini-pet/MiniPet';
+import type { ExpressinhoReport } from '@/lib/expressinhoInsights';
 import { formatTeamNowUpdatedAt, type TeamNowMapView } from '@/lib/teamNow';
 import { ProgramsHud } from '@/components/ProgramsHud';
 import PadeTeamPanel from '@/components/navigator/PadeTeamPanel';
@@ -15,6 +17,9 @@ import MultiRouteMapLegend from '@/components/navigator/MultiRouteMapLegend';
 import VisitStopDetailCard from '@/components/navigator/VisitStopDetailCard';
 import RouteDetailsPanel from '@/components/navigator/RouteDetailsPanel';
 import RoutePlannerPanel from '@/components/navigator/RoutePlannerPanel';
+import TeamRoutePlannerPanel from '@/components/navigator/TeamRoutePlannerPanel';
+import type { TeamRouteMapSelection, TeamRouteMapState } from '@/lib/teamRouteMap';
+import { canPlanTeamRoutes } from '@/lib/teamRoutePlanning';
 import DistanceAnalysisPanel from '@/components/navigator/DistanceAnalysisPanel';
 import ProductionHeatmapPanel from '@/components/navigator/ProductionHeatmapPanel';
 import type { VisitRoute, VisitStop } from '@/data/visitRoutes';
@@ -152,14 +157,18 @@ const Index = () => {
 
   const [navigatorMinimized, setNavigatorMinimized] = useState(true);
   const [activeSection, setActiveSection] = useState<NavigatorSection | null>(null);
+  const [teamRouteMapState, setTeamRouteMapState] = useState<TeamRouteMapState | null>(null);
+  const [teamRouteMapSelection, setTeamRouteMapSelection] = useState<TeamRouteMapSelection | null>(null);
+  const [teamRouteMapError, setTeamRouteMapError] = useState<string | null>(null);
   const [padeSelection, setPadeSelection] = useState<PadeSelection>({ indicator: null, view: 'accumulated' });
+  const [expressinhoReport, setExpressinhoReport] = useState<ExpressinhoReport | null>(null);
   const [padePortfolioState, setPadePortfolioState] = useState<PadePortfolioMapState | null>(null);
   const [padeExpanded, setPadeExpanded] = useState(true);
   const [padeMapError, setPadeMapError] = useState<string | null>(null);
   const handlePadePlaceSelect = useCallback((focus: PadePlaceSelection | null) => {
     setPadePortfolioState((current) => current ? { ...current, focus } : null);
   }, []);
-  const handlePadeMapChange = useCallback((state: PadePortfolioMapState | null) => {
+  const handlePadeMapChange = useCallback((state: React.SetStateAction<PadePortfolioMapState | null>) => {
     setPadePortfolioState(state); setPadeMapError(null);
   }, []);
   const [visitsPanelExpanded, setVisitsPanelExpanded] = useState(true);
@@ -179,6 +188,7 @@ const Index = () => {
   const deepLinkHandledRef = useRef('');
   const [visitFocus, setVisitFocus] = useState<{ tick: number; stopId: number | null } | null>(null);
   const [plannerTerritory, setPlannerTerritory] = useState<string | null>(null);
+  const [plannerGenerationTick, setPlannerGenerationTick] = useState(0);
   const [plannerTerritoryRadiusKm, setPlannerTerritoryRadiusKm] = useState<number | null>(null);
   const [plannerAgencyFocus, setPlannerAgencyFocus] = useState<(PlannerAgencyEndpoint & { tick: number }) | null>(null);
   const [plannerOriginAgency, setPlannerOriginAgency] = useState<PlannerRouteEndpoint | null>(null);
@@ -588,6 +598,7 @@ const Index = () => {
     }
     if (section === 'pade-equipe') { setNavigatorMinimized(true); setPadeExpanded(true); }
     if (section === 'comparar' && !canViewTerritories(user)) return;
+    if (section === 'planejar-equipe' && !canPlanTeamRoutes(user)) return;
     const leavingComparar = activeSection === 'comparar' && section !== 'comparar';
     const leavingPlanner = activeSection === 'planejar' && section !== 'planejar';
     const leavingHeatmap = activeSection === 'heatmap' && section !== 'heatmap';
@@ -600,6 +611,8 @@ const Index = () => {
       setHeatmapViewByMunicipality(false);
     }
     setActiveSection(section);
+    if (section !== 'planejar-equipe') { setTeamRouteMapState(null); setTeamRouteMapSelection(null); setTeamRouteMapError(null); }
+    if (section === 'planejar-equipe') setNavigatorMinimized(true);
     if (section === 'comparar') {
       setNavigatorMinimized(true);
       setTerritoryExpanded(true);
@@ -978,7 +991,7 @@ const Index = () => {
 
   const navigatorOverlays = (
     <>
-      {treatmentOpen ? treatmentRoutePanel : activeSection === 'visitas' || activeSection === 'comparar' || activeSection === 'pade-equipe' ? null : navigatorMinimized ? (
+      {treatmentOpen ? treatmentRoutePanel : activeSection === 'visitas' || activeSection === 'comparar' || activeSection === 'pade-equipe' || activeSection === 'planejar-equipe' ? null : navigatorMinimized ? (
         <NavigatorPanel
           minimized
           onMinimize={handleNavigatorMinimize}
@@ -1004,6 +1017,7 @@ const Index = () => {
       {!treatmentOpen && visitasRoteirosPanel}
       {!treatmentOpen && activeSection === 'pade-equipe' && user && canOpenPadePanel(user) && (
         <PadeTeamPanel user={user} selection={padeSelection} onSelectionChange={setPadeSelection}
+          onExpressinhoReport={setExpressinhoReport}
           onClose={() => handleSelectSection(null)} onExpandedChange={setPadeExpanded}
           mapState={padePortfolioState} onMapChange={handlePadeMapChange} mapError={padeMapError} />
       )}
@@ -1021,8 +1035,14 @@ const Index = () => {
       )}
 
       {/* O planejador é irmão do painel Navegar: minimizar o menu não desmonta o roteiro. */}
+      {!treatmentOpen && activeSection === 'planejar-equipe' && canPlanTeamRoutes(user) && (
+        <TeamRoutePlannerPanel key={user.funcional} onClose={() => handleSelectSection(null)} onViewRoutes={() => handleSelectSection('visitas')}
+          onMapChange={setTeamRouteMapState} mapSelection={teamRouteMapSelection} mapError={teamRouteMapError} />
+      )}
       {!treatmentOpen && activeSection === 'planejar' && (
         <RoutePlannerPanel
+          onGenerateOpportunities={() => setPlannerGenerationTick(tick => tick + 1)}
+          onPlanTeam={canPlanTeamRoutes(user) ? () => handleSelectSection('planejar-equipe') : undefined}
           onBack={() => {
             handleSelectSection(null);
             navigatorDrag.setPosition(NAVIGATOR_PANEL_DOCK);
@@ -1292,6 +1312,7 @@ const Index = () => {
           visitRouteMapFitTick={routeMapFitTick}
           visitFocus={visitFocus}
           plannerMode={activeSection === 'planejar'}
+          plannerGenerationTick={plannerGenerationTick}
           onPlannerTerritorySelect={setPlannerTerritory}
           plannerAgencyFocus={plannerAgencyFocus}
           plannerRouteAgencies={plannerRouteAgencies}
@@ -1303,7 +1324,10 @@ const Index = () => {
           plannerStoreClassifications={plannerStoreClassifications}
           plannerResultsPanelExpanded={plannerResultsPanelExpanded}
           treatmentPanelOpen={treatmentOpen}
-          leftManagementPanelExpanded={(activeSection === 'visitas' && visitsPanelExpanded) || (activeSection === 'comparar' && territoryExpanded) || (activeSection === 'pade-equipe' && padeExpanded)}
+          leftManagementPanelExpanded={(activeSection === 'visitas' && visitsPanelExpanded) || (activeSection === 'comparar' && territoryExpanded) || (activeSection === 'pade-equipe' && padeExpanded) || (activeSection === 'planejar-equipe' && teamRouteMapState !== null && !teamRouteMapState.collapsed)}
+          teamRouteMapState={activeSection === 'planejar-equipe' ? teamRouteMapState : null}
+          onTeamRouteMapSelect={setTeamRouteMapSelection}
+          onTeamRouteMapError={setTeamRouteMapError}
           padePortfolioState={activeSection === 'pade-equipe' ? padePortfolioState : null}
           onPadePlaceSelect={handlePadePlaceSelect}
           onPadeMapError={setPadeMapError}
@@ -1370,6 +1394,10 @@ const Index = () => {
             />
           </div>
         )}
+        <MiniPet performance={activeSection === 'pade-equipe' && !treatmentOpen && user?.role === 'supervisor'
+          && !user.isAdmin && expressinhoReport?.owner === user.funcional && expressinhoReport.indicator === padeSelection.indicator
+          && expressinhoReport.view === padeSelection.view && (!padeSelection.period || expressinhoReport.period === padeSelection.period)
+          ? expressinhoReport : null} />
       </main>
     </div>
   );

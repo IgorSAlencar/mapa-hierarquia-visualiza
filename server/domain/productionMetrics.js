@@ -132,7 +132,7 @@ export const PRODUCTION_HEATMAP_METRICS = [
   { id: 'qtdCreditoParcelado', label: 'Crédito parcelado', shortLabel: 'Crédito parcelado', group: 'Crédito', unit: quantity, productKey: 'credito-parcelado' },
   { id: 'qtdFgts', label: 'FGTS', shortLabel: 'FGTS', group: 'Crédito', unit: quantity },
   { id: 'segTotal', label: 'Seguros (QTD)', shortLabel: 'Seguros', group: 'Seguros', unit: quantity },
-  { id: 'qtdVida', label: 'Vida', shortLabel: 'Vida', group: 'Seguros', unit: quantity },
+  { id: 'qtdVida', label: 'Vida Viva', shortLabel: 'Vida Viva', group: 'Seguros', unit: quantity },
   { id: 'qtdMicro', label: 'Microsseguros', shortLabel: 'Microsseguros', group: 'Seguros', unit: quantity },
   { id: 'qtdResidencial', label: 'Residencial', shortLabel: 'Residencial', group: 'Seguros', unit: quantity },
   { id: 'qtdDental', label: 'Dental', shortLabel: 'Dental', group: 'Seguros', unit: quantity },

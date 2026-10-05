@@ -26,8 +26,10 @@ export interface RouteSuggestionInput {
   priority: string;
   intention: string;
   startTime: string;
-  endTime: string;
-  maxDetourMinutes: number;
+  endTime?: string;
+  maxDetourMinutes?: number;
+  /** O planejamento da equipe pode sugerir visitas sem teto de agenda ou desvio. */
+  constraints?: 'schedule-and-detour' | 'none';
 }
 
 export interface RouteSuggestionResult {
@@ -103,8 +105,9 @@ export async function suggestRoute(
   isCurrent: () => boolean = () => true,
 ): Promise<RouteSuggestionResult> {
   const start = suggestionTimeMinutes(input.startTime);
-  const end = suggestionTimeMinutes(input.endTime);
-  if (start === null || end === null || end <= start || !Number.isFinite(input.maxDetourMinutes) || input.maxDetourMinutes < 0) {
+  const limited = input.constraints !== 'none';
+  const end = input.endTime === undefined ? null : suggestionTimeMinutes(input.endTime);
+  if (start === null || (limited && (end === null || end <= start || !Number.isFinite(input.maxDetourMinutes) || input.maxDetourMinutes < 0))) {
     return result('invalid-time', 'Escolha um horário de término posterior à partida.');
   }
   if (!input.origin || !validCoordinates(input.origin) || (input.destination && !validCoordinates(input.destination))) {
@@ -115,7 +118,7 @@ export async function suggestRoute(
   }
   if (!isCurrent()) return result('cancelled', '');
   const origin = input.origin;
-  const budget = end - start;
+  const budget = limited ? end! - start : Number.POSITIVE_INFINITY;
   let requests = 0;
   const measureSafely = async (coordinates: SuggestionCoordinates[]) => {
     if (!isCurrent()) return null;
@@ -176,7 +179,7 @@ export async function suggestRoute(
       const minutes = Math.ceil(route.durationSeconds / 60);
       const agenda = minutes + stores.length * SUGGESTED_VISIT_MINUTES + SUGGESTION_MARGIN_MINUTES;
       const detour = Math.max(0, minutes - baselineMinutes);
-      const feasible = agenda <= budget && (!input.destination || detour <= input.maxDetourMinutes);
+      const feasible = !limited || (agenda <= budget && (!input.destination || detour <= input.maxDetourMinutes!));
       const proximityWeight = input.intention === 'viagem' || input.priority === 'deslocamento' ? 2 : 1;
       return { ...trial, feasible, minutes, value: valueFor(trial.candidate, input) / (SUGGESTED_VISIT_MINUTES + Math.max(0, minutes - travelMinutes) * proximityWeight) };
     }));
@@ -201,6 +204,6 @@ export async function suggestRoute(
     reasons: Object.fromEntries(selected.map(candidate => [candidate.id, reasonFor(candidate, input)])),
     travelMinutes, detourMinutes: Math.max(0, travelMinutes - baselineMinutes),
     agendaMinutes: travelMinutes + selected.length * SUGGESTED_VISIT_MINUTES + SUGGESTION_MARGIN_MINUTES,
-    message: 'Seleção validada por estrada, com tempo de visita e margem na agenda.',
+    message: limited ? 'Seleção validada por estrada, com tempo de visita e margem na agenda.' : 'Seleção validada por estrada, priorizando oportunidades comerciais.',
   };
 }

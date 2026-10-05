@@ -34,6 +34,8 @@ export function fetchPadeTeam({ indicator, period, entity, level, signal }: {
   if (period) params.set('period', period);
   return readPade<PadeTeamData>('equipe', params, signal);
 }
-export function fetchPadePortfolio(entity?: PadeEntity | null, signal?: AbortSignal) {
-  return readPade<PadePortfolio>('carteira', entityParams(entity), signal);
+export function fetchPadePortfolio(entity?: PadeEntity | null, signal?: AbortSignal, production?: { indicator: number; period: string }) {
+  const params = entityParams(entity);
+  if (production) { params.set('indicator', String(production.indicator)); params.set('period', production.period); }
+  return readPade<PadePortfolio>('carteira', params, signal);
 }

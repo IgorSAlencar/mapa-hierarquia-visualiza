@@ -79,7 +79,7 @@
 .programs-hud__view button { padding: 5px 9px; border-radius: 6px; font-size: 11px; color: #55708d; }
 .programs-hud__view button[aria-pressed="true"] { background: white; color: #19304e; font-weight: 700; box-shadow: 0 1px 3px rgba(18, 48, 82, .1); }
 .programs-hud__toolbar [role="combobox"] { min-width: 0; max-width: 165px; height: 32px; font-size: 11px; }
-.programs-hud__scope { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: #55708d; }
+.programs-hud__scope { min-width: 0; flex: 1; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: 10px; color: #55708d; }
 .programs-hud__state { display: flex; min-height: 70px; flex: 1; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; padding: 10px; font-size: 12px; color: #29415c; text-align: center; }
 .programs-hud__state button { display: inline-flex; align-items: center; gap: 5px; padding: 5px 8px; border-radius: 7px; background: white; }
 .programs-hud button:focus-visible, .programs-hud select:focus-visible { outline: 2px solid #365f93; outline-offset: 2px; }
@@ -108,5 +108,5 @@
   .programs-hud__program { min-width: 94px; flex-basis: 94px; }
   .programs-hud__dock { border-radius: 16px; }
   .programs-hud__toolbar { flex-wrap: wrap; gap: 5px; }
-  .programs-hud__scope { flex-basis: 100%; text-align: center; }
+  .programs-hud__scope { flex-basis: 100%; }
 }

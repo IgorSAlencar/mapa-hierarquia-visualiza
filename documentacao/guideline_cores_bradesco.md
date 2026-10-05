@@ -52,6 +52,7 @@ Esses tons servem a **composições secundárias**: grafismos, tabelas, gráfico
 - **Territórios de gerentes comerciais no mapa:** por orientação do usuário, a demarcação usa uma paleta de cores variadas para distinguir os responsáveis. A cor de cada gerente deve coincidir no preenchimento, no contorno, no destaque de seleção e na lista lateral, mantendo-se estável ao filtrar.
 - **Tabelas:** mantenha base clara, texto escuro e destaque vermelho seletivo para totais, metas ou valores importantes.
 - **Botões e ícones:** tons de apoio são permitidos, mas a composição geral deve manter o vermelho principal presente.
+- **Roteiros da equipe:** por orientação do usuário, a interface deste fluxo usa o azul da jornada individual (`#2563EB`, com destaque `#1D4ED8`, fundo `#EFF6FF` e borda `#BFDBFE`) nos botões, ícones, seleções, tabela e revisão lateral. Os marcadores do mapa mantêm suas cores por função e os alertas seguem as cores semânticas do projeto.
 - **Peças Wealth/Atacado:** privilegie o vermelho escuro em áreas de destaque; mantenha o vermelho principal na peça e complemente com branco e neutros quentes.
 - **Legibilidade:** verifique contraste de texto e significado das cores na interface final. As fotografias citam uma seção de acessibilidade, mas não mostram seus critérios; por isso, nenhum índice de contraste é atribuído aqui como regra oficial da marca.
 

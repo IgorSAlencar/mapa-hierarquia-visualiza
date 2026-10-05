@@ -906,41 +906,41 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
           </div>
         ) : (
           <div>
-            <section className="border-b border-slate-200 bg-white px-4 py-3.5">
-              <div className="flex items-end gap-3">
-                <div className="min-w-0 flex-1">
-                  <HistoricalPeriodDatePicker
-                    label="Data da gestão"
-                    value={summaryDate}
-                    onChange={(value) => {
-                      setRouteSummary(null);
-                      setSummaryError(null);
-                      setSummaryDate(value);
+            {journeyMode === 'daily' && (
+              <section className="border-b border-slate-200 bg-white px-4 py-3.5">
+                <div className="flex items-end gap-3">
+                  <div className="min-w-0 flex-1">
+                    <HistoricalPeriodDatePicker
+                      label="Data da gestão"
+                      value={summaryDate}
+                      onChange={(value) => {
+                        setRouteSummary(null);
+                        setSummaryError(null);
+                        setSummaryDate(value);
+                      }}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const today = localIsoDate();
+                      if (summaryDate !== today) {
+                        setRouteSummary(null);
+                        setSummaryError(null);
+                        setSummaryDate(today);
+                      }
                     }}
-                  />
+                    disabled={summaryDate === localIsoDate()}
+                    className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-blue-700 transition-colors hover:border-blue-200 hover:bg-blue-50 disabled:cursor-default disabled:bg-slate-50 disabled:text-slate-400"
+                  >
+                    Hoje
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const today = localIsoDate();
-                    if (summaryDate !== today) {
-                      setRouteSummary(null);
-                      setSummaryError(null);
-                      setSummaryDate(today);
-                    }
-                  }}
-                  disabled={summaryDate === localIsoDate()}
-                  className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-blue-700 transition-colors hover:border-blue-200 hover:bg-blue-50 disabled:cursor-default disabled:bg-slate-50 disabled:text-slate-400"
-                >
-                  Hoje
-                </button>
-              </div>
-              <p className="mt-2 text-[11px] text-slate-500">
-                {journeyMode === 'daily'
-                  ? 'Selecione os gerentes com roteiro para comparar no mapa.'
-                  : 'Esta referência ajuda a escolher o gerente; o período histórico vem na próxima etapa.'}
-              </p>
-            </section>
+                <p className="mt-2 text-[11px] text-slate-500">
+                  Selecione os gerentes com roteiro para comparar no mapa.
+                </p>
+              </section>
+            )}
 
             {journeyMode === 'historical' && (
               <section className="border-b border-blue-100 bg-blue-50 px-4 py-3">
@@ -959,45 +959,40 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
             )}
 
             <div className="space-y-5 px-4 py-4">
-              <section data-tutorial="visits-summary">
-                <div className="mb-2.5 flex items-end justify-between gap-3">
-                  <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-blue-600">Visão geral</p>
-                    <h3 className="mt-0.5 text-sm font-bold text-slate-950">Situação da equipe</h3>
-                  </div>
-                  <span className="text-[11px] font-medium capitalize text-slate-500">{summaryPeriodLabel}</span>
-                </div>
-                {summaryError ? (
-                  <div className="rounded-xl border border-red-100 bg-red-50 px-3.5 py-3 text-xs text-red-700">
-                    <p className="flex items-start gap-2">
-                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-                      <span>{summaryError}</span>
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRouteSummary(null);
-                        setSummaryError(null);
-                        setSummaryReloadKey((key) => key + 1);
-                      }}
-                      className="mt-2 ml-6 font-bold text-red-800 underline underline-offset-2"
-                    >
-                      Tentar novamente
-                    </button>
-                  </div>
-                ) : routeSummary == null ? (
-                  <div className="flex min-h-40 items-center justify-center rounded-2xl border border-blue-100 bg-blue-50 text-xs font-medium text-blue-700">
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin text-blue-600" />
-                    Carregando resumo...
-                  </div>
-                ) : (
-                  <RegionOverviewCards
-                    supervisoes={supervisoesEscopo}
-                    summaries={routeSummary}
-                    periodLabel={summaryPeriodLabel}
-                  />
-                )}
-              </section>
+              {journeyMode === 'daily' && (
+                <section data-tutorial="visits-summary">
+                  {summaryError ? (
+                    <div className="rounded-xl border border-red-100 bg-red-50 px-3.5 py-3 text-xs text-red-700">
+                      <p className="flex items-start gap-2">
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                        <span>{summaryError}</span>
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRouteSummary(null);
+                          setSummaryError(null);
+                          setSummaryReloadKey((key) => key + 1);
+                        }}
+                        className="mt-2 ml-6 font-bold text-red-800 underline underline-offset-2"
+                      >
+                        Tentar novamente
+                      </button>
+                    </div>
+                  ) : routeSummary == null ? (
+                    <div className="flex min-h-16 items-center justify-center rounded-2xl border border-blue-100 bg-blue-50 text-xs font-medium text-blue-700">
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin text-blue-600" />
+                      Carregando resumo...
+                    </div>
+                  ) : (
+                    <RegionOverviewCards
+                      supervisoes={supervisoesEscopo}
+                      summaries={routeSummary}
+                      periodLabel={summaryPeriodLabel}
+                    />
+                  )}
+                </section>
+              )}
 
               {user?.role === 'admin' && !gerenciaSel && (
                 <section>

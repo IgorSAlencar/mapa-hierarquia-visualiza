@@ -3,6 +3,7 @@ import {
   fetchAgencyDetail,
   fetchCommercialSeatDetail,
   fetchStoreBusinessDailyHistory,
+  fetchStoreAccountsDaily,
   fetchCommercialSeatCoordinates,
   fetchProductionHeatmapPeriods,
   fetchProductionHeatmapRows,
@@ -254,6 +255,11 @@ export async function getStoreMapPoints({
       };
     })
     .filter(Boolean);
+}
+
+export async function getStoreAccountsDaily(chaveLoja, period, user) {
+  if (!await hasStoreAccess(chaveLoja, user)) return null;
+  return fetchStoreAccountsDaily(chaveLoja, period);
 }
 
 export async function getStoreProductionHistory(chaveLoja, user) {

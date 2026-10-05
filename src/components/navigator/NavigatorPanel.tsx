@@ -16,7 +16,7 @@ import { mergeHeaderDrag } from '@/components/navigator/mergeHeaderDrag';
 import { useAuth } from '@/context/AuthContext';
 import { canViewTerritories } from '@/lib/territoryApi';
 
-export type NavigatorSection = 'visitas' | 'planejar' | 'comparar' | 'distancia' | 'heatmap' | 'pade-equipe';
+export type NavigatorSection = 'visitas' | 'planejar' | 'comparar' | 'distancia' | 'heatmap' | 'pade-equipe' | 'planejar-equipe';
 
 interface ProductItem {
   id: string;
@@ -211,23 +211,6 @@ const NavigatorPanel: React.FC<NavigatorPanelProps> = ({
           })}
         </div>
       </div>
-      {activeSection === 'planejar' && (
-        <div className="border-t border-slate-100 p-3">
-          <button
-            type="button"
-            data-panel-drag-ignore
-            onClick={onMinimize}
-            className="flex w-full items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-[10px] font-bold text-slate-700 shadow-sm shadow-slate-900/[0.03] transition-colors hover:bg-slate-50"
-            aria-label="Recolher menu"
-          >
-            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-slate-50 text-slate-600">
-              <ChevronRight className="h-3.5 w-3.5 rotate-180" aria-hidden />
-            </span>
-            <span className="flex-1">Recolher menu</span>
-            <ChevronRight className="h-3.5 w-3.5 text-slate-500" aria-hidden />
-          </button>
-        </div>
-      )}
     </div>
   );
 };

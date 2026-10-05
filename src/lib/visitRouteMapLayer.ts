@@ -221,7 +221,6 @@ function ensureLayers(m: mapboxgl.Map): void {
       id: STOP_CIRCLE_LAYER_ID,
       type: 'circle',
       source: SOURCE_ID,
-      slot: 'top',
       filter: ['==', ['geometry-type'], 'Point'],
       paint: {
         'circle-radius': 10,
@@ -257,7 +256,6 @@ function ensureLayers(m: mapboxgl.Map): void {
       id: STOP_NUMBER_LAYER_ID,
       type: 'symbol',
       source: SOURCE_ID,
-      slot: 'top',
       filter: ['==', ['geometry-type'], 'Point'],
       layout: {
         'text-field': ['get', 'ordem'],
@@ -307,10 +305,12 @@ function showRouteLayers(m: mapboxgl.Map): void {
     if (!m.getLayer(layerId)) continue;
     m.setLayoutProperty(layerId, 'visibility', 'visible');
 
-    // No Mapbox Standard, o slot `top` mantém a rota acima do mapa-base.
-    // Em estilos clássicos, `moveLayer` cumpre a mesma função.
+    // No Standard, overlays sem slot ficam acima de `top`. Os markers do
+    // roteiro precisam do mesmo grupo dos markers de seleção para que o
+    // círculo laranja não encubra os números. A linha permanece no basemap.
+    // Reaplica também em camadas reaproveitadas após uma troca de estilo.
     try {
-      m.setSlot(layerId, 'top');
+      m.setSlot(layerId, layerId === LINE_LAYER_ID ? 'top' : undefined);
     } catch {
       /* o estilo atual não utiliza slots */
     }

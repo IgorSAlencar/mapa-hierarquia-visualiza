@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Building2, ChevronDown, ChevronRight, Loader2, MapPin, Minus, Search, Store, UserRound, Users, X } from 'lucide-react';
 import type { AuthUser } from '@/lib/authApi';
@@ -7,12 +7,24 @@ import { formatPadePercentage, formatPadePeriod, formatPadeValue, PADE_STATUS_DE
 import { calculatePadePace, canManagePadeTeam, canOpenPadePanel, formatPadeBalance, remainingPadeTarget, selectPadeTeamRows, type PadeBusinessCalendar, type PadeEntity, type PadePlaceSelection, type PadePortfolioMapState, type PadeSelection, type PadeTeamSort } from '@/lib/padeTeam';
 import './PadeTeamPanel.css';
 import { SelectField, type SelectFieldOption } from '@/components/ui/select-field';
+import { filterPortfolioAgencies, formatPortfolioAccounts, formatPortfolioPeriod, portfolioStatusLabel, portfolioStoreStatus, type PortfolioProductionFilter } from '@/lib/padePortfolioProduction';
+import type { PadeProductionSummary } from '@/lib/padeTeam';
+import { buildExpressinhoReport, type ExpressinhoReport } from '@/lib/expressinhoInsights';
+import ExpressinhoInsights from '@/components/mini-pet/ExpressinhoInsights';
+
+function PortfolioTotals({ summary }: { summary?: PadeProductionSummary }) {
+  if (!summary) return null;
+  return <span className="pade-team__production-totals"><strong>{formatPortfolioAccounts(summary.value)}</strong><small>
+    {summary.value === null ? `${summary.unavailable} lojas com dados indisponíveis` : `${summary.producing} com produção · ${summary.zero} sem produção`}
+  </small></span>;
+}
 
 interface Props {
   user: AuthUser; selection: PadeSelection; onSelectionChange: (selection: PadeSelection) => void;
   onClose: () => void; onExpandedChange: (expanded: boolean) => void;
-  mapState: PadePortfolioMapState | null; onMapChange: (state: PadePortfolioMapState | null) => void;
+  mapState: PadePortfolioMapState | null; onMapChange: Dispatch<SetStateAction<PadePortfolioMapState | null>>;
   mapError?: string | null;
+  onExpressinhoReport?: (report: ExpressinhoReport | null) => void;
 }
 
 function indicatorOptions(indicators: { indicator: number; label: string }[]): SelectFieldOption[] {
@@ -82,7 +94,7 @@ export default function PadeTeamPanel(props: Props) {
   return <PadeTeamContent key={`${props.user.role}:${props.user.funcional}`} {...props} />;
 }
 
-function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpandedChange, mapState, onMapChange, mapError }: Props) {
+function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpandedChange, mapState, onMapChange, mapError, onExpressinhoReport }: Props) {
   const personal = user.role === 'supervisor';
   const [minimized, setMinimized] = useState(false);
   const [path, setPath] = useState<PadeEntity[]>([]);
@@ -92,6 +104,8 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
   const [portfolioRequested, setPortfolioRequested] = useState<string | null>(null);
   const [agencySearch, setAgencySearch] = useState('');
   const [expandedAgency, setExpandedAgency] = useState<string | null>(null);
+  const [productionFilter, setProductionFilter] = useState<PortfolioProductionFilter>('all');
+  const [filterContext, setFilterContext] = useState('');
   const placeRefs = useRef(new Map<string, HTMLElement>());
   const rootCoordinations = useRef<PadeEntity[]>([]);
   const controls = useRef<{ periods: string[]; indicators: { indicator: number; label: string }[] }>({ periods: [], indicators: [] });
@@ -105,30 +119,54 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
     enabled: selection.indicator !== null, staleTime: 60_000, retry: false,
   });
   const data = query.isError ? undefined : query.data;
+  const expressinhoReport = useMemo(() => personal && !entity
+    ? buildExpressinhoReport(data, selection.view, user.funcional) : null, [personal, entity, data, selection.view, user.funcional]);
+  useEffect(() => { onExpressinhoReport?.(expressinhoReport); }, [expressinhoReport, onExpressinhoReport]);
+  useEffect(() => () => onExpressinhoReport?.(null), [onExpressinhoReport]);
   if (data) {
     controls.current = { periods: data.availablePeriods, indicators: data.indicators };
     if (!entity) rootCoordinations.current = data.coordinations;
   }
   const portfolioEnabled = personal || entity?.entityType === 3 || portfolioRequested === entityKey;
+  const period = data?.period ?? selection.period;
+  const accounts = selection.indicator === 270;
+  const productionContext = `${entityKey}:${selection.indicator}:${period}:${selection.view}`;
+  const effectiveFilter = filterContext === productionContext && accounts ? productionFilter : 'all';
+  const requestContext = `${productionContext}:${effectiveFilter}:${agencySearch}`;
+  const requestContextRef = useRef(requestContext);
+  requestContextRef.current = requestContext;
   const portfolioQuery = useQuery({
-    queryKey: ['pade-portfolio', user.role, user.funcional, entityKey],
-    queryFn: ({ signal }) => fetchPadePortfolio(entity, signal),
+    queryKey: ['pade-portfolio', user.role, user.funcional, entityKey, accounts ? 270 : null, accounts ? period : null],
+    queryFn: ({ signal }) => fetchPadePortfolio(entity, signal, accounts && period ? { indicator: 270, period } : undefined),
     enabled: portfolioEnabled, staleTime: 60_000, retry: false,
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[3] === entityKey && previous ? {
+      ...previous, production: undefined, agencies: previous.agencies.map((agency) => ({ ...agency, production: undefined,
+        stores: agency.stores.map((store) => ({ ...store, production: undefined })) })),
+    } : undefined,
   });
   const portfolio = portfolioEnabled && !portfolioQuery.isError ? portfolioQuery.data : undefined;
   const rows = useMemo(() => selectPadeTeamRows(data?.items ?? [], selection.view, sort, search), [data?.items, selection.view, sort, search]);
   const coverage = data?.coverage[selection.view];
   const mapFocus = mapState?.focus;
+  const mapFocusRef = useRef(mapFocus);
+  mapFocusRef.current = mapFocus;
+  const locateGeneration = useRef(0);
+  const currentPortfolioRef = useRef({ portfolio, accounts });
+  currentPortfolioRef.current = { portfolio, accounts };
+
+  useEffect(() => { setProductionFilter('all'); setFilterContext(productionContext); }, [productionContext]);
 
   useEffect(() => { onExpandedChange(!minimized); }, [minimized, onExpandedChange]);
   useEffect(() => {
+    const { portfolio, accounts } = currentPortfolioRef.current;
     if (!mapFocus || !portfolio) return;
     const agency = portfolio.agencies.find((item) => mapFocus.kind === 'agencia' ? item.id === mapFocus.id : item.stores.some((store) => store.id === mapFocus.id));
     if (!agency) return;
-    setMinimized(window.innerWidth < 1024); setAgencySearch(''); setExpandedAgency(agency.id);
+    if (!accounts) setAgencySearch('');
+    setMinimized(window.innerWidth < 1024); setExpandedAgency(agency.id);
     const frame = requestAnimationFrame(() => placeRefs.current.get(`${mapFocus.kind}:${mapFocus.id}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
     return () => cancelAnimationFrame(frame);
-  }, [mapFocus, portfolio]);
+  }, [mapFocus]);
 
   const navigate = (nextPath: PadeEntity[]) => {
     currentEntityRef.current = nextPath.at(-1) ? `${nextPath.at(-1)!.entityType}:${nextPath.at(-1)!.entityKey}` : 'own';
@@ -136,22 +174,38 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
   };
   const locate = async (focus: PadePlaceSelection | null = null) => {
     const startedFor = entityKey;
+    const startedContext = requestContext;
+    const startedFocus = mapFocusRef.current;
+    const generation = ++locateGeneration.current;
     setPortfolioRequested(entityKey);
     const result = await portfolioQuery.refetch();
-    if (!result.data || result.isError || currentEntityRef.current !== startedFor) return;
+    if (!result.data || result.isError || currentEntityRef.current !== startedFor || requestContextRef.current !== startedContext
+      || mapFocusRef.current !== startedFocus || locateGeneration.current !== generation) return;
     if (window.innerWidth < 1024) setMinimized(true);
-    onMapChange({ portfolio: result.data, entity: data?.entity ?? entity, label: data?.entity.label ?? entity?.label ?? 'Minha carteira', focus, tick: Date.now() });
+    onMapChange({ portfolio: accounts ? { ...result.data, agencies: filterPortfolioAgencies(result.data, selection.view, effectiveFilter, agencySearch) } : result.data,
+      productionView: accounts ? selection.view : undefined,
+      entity: data?.entity ?? entity, label: data?.entity.label ?? entity?.label ?? 'Minha carteira', focus, tick: Date.now() });
   };
   useEffect(() => () => { currentEntityRef.current = 'unmounted'; }, []);
   const close = () => { onMapChange(null); onClose(); };
   const currentEntity = data?.entity ?? entity;
   const currentTitle = currentEntity?.name || (currentEntity?.entityKey != null ? 'Gerente não informado' : currentEntity?.label) || 'Minha equipe';
-  const period = data?.period ?? selection.period;
   const filterTerm = agencySearch.trim().toLocaleLowerCase('pt-BR');
-  const matchPlace = (place: { id: string; name: string; municipality: string; uf: string }) => `${place.id} ${place.name} ${place.municipality} ${place.uf}`.toLocaleLowerCase('pt-BR').includes(filterTerm);
-  const agencies = portfolio?.agencies
-    .filter((agency) => matchPlace(agency) || agency.stores.some(matchPlace))
-    .sort((a, b) => b.stores.length - a.stores.length || a.id.localeCompare(b.id, 'pt-BR', { numeric: true })) ?? [];
+  const agencies = useMemo(() => filterPortfolioAgencies(portfolio, selection.view, effectiveFilter, agencySearch), [portfolio, selection.view, effectiveFilter, agencySearch]);
+  const visiblePortfolio = useMemo(() => portfolio ? accounts ? { ...portfolio, agencies } : portfolio : null, [portfolio, agencies, accounts]);
+  const mapActive = mapState !== null;
+  useEffect(() => {
+    if (!mapActive || !visiblePortfolio) return;
+    const productionView = accounts ? selection.view : undefined;
+    // Refetch completion and explicit location can share a render. Preserve the
+    // latest focus/tick rather than overwriting them with an effect's old props.
+    onMapChange((current) => {
+      if (!current || (current.portfolio === visiblePortfolio && current.productionView === productionView)) return current;
+      const focus = current.focus;
+      const stillVisible = !focus || visiblePortfolio.agencies.some((agency) => focus.kind === 'agencia' ? agency.id === focus.id : agency.stores.some((store) => store.id === focus.id));
+      return { ...current, portfolio: visiblePortfolio, productionView, focus: stillVisible ? focus : null };
+    });
+  }, [mapActive, visiblePortfolio, accounts, selection.view, onMapChange]);
   const selected = (kind: PadePlaceSelection['kind'], id: string) => mapFocus?.kind === kind && mapFocus.id === id;
   const capturePlace = (key: string, element: HTMLElement | null) => { if (element) placeRefs.current.set(key, element); else placeRefs.current.delete(key); };
 
@@ -189,6 +243,7 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
         <section className="pade-team__context"><span>{data.entity.roleLabel}</span><h3>{currentTitle}</h3>{data.entity.entityKey !== null && <p>{data.entity.label}</p>}</section>
         {data.product ? <ProductSummary product={data.product} view={selection.view} personal={personal} /> : <p className="pade-team__message">Ainda não há dados de desempenho para este período.</p>}
         {data.product && data.paceApplicable && <PaceSummary product={data.product} view={selection.view} calendar={data.paceCalendar} personal={personal} />}
+        {expressinhoReport && <ExpressinhoInsights report={expressinhoReport} />}
         <div className="pade-team__locate"><button type="button" onClick={() => void locate()} disabled={portfolioQuery.isFetching}><MapPin size={15} />{portfolioQuery.isFetching ? 'Carregando carteira…' : 'Localizar carteira no mapa'}</button></div>
         {canManagePadeTeam(user) && data.entity.entityType > 3 && <section className="pade-team__list" aria-label="Integrantes da equipe">
           <div className="pade-team__section-title"><h3>{data.entity.entityType === 5 && level === 'direct' ? 'Gerentes Comerciais III' : 'Gerentes Comerciais'}</h3><span>{coverage?.total} integrantes</span></div>
@@ -231,23 +286,39 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
         {portfolioQuery.isError && <div role="alert" className="pade-team__message pade-team__error"><p>{portfolioQuery.error.message}</p><button type="button" onClick={() => void portfolioQuery.refetch()}>Tentar carregar carteira novamente</button></div>}
         {portfolio && <>
           <p className="pade-team__coverage">{portfolio.summary.agencyCount} agências · {portfolio.summary.storeCount} lojas</p>
+          {accounts && <div className="pade-team__production" aria-label="Produção das lojas da carteira atual">
+            <h4>Produção das lojas da carteira atual</h4>
+            <p className="pade-team__muted">{period ? formatPortfolioPeriod(period, selection.view) : 'Sem período disponível'}</p>
+            {portfolioQuery.isFetching && <p role="status">Atualizando produção…</p>}
+            <PortfolioTotals summary={portfolio.production?.[selection.view]} />
+            {portfolio.production && (!portfolio.production[selection.view === 'monthly' ? 'monthlyReady' : 'accumulatedReady'] || (selection.view === 'monthly' && !portfolio.production.historyReady)) && <div role="status" className="pade-team__muted">
+              {portfolio.production.failed ? 'Não foi possível carregar a produção.' : 'Há meses indisponíveis na base. Valores e situações que dependem deles não são classificados.'}
+              <button type="button" disabled={portfolioQuery.isFetching} onClick={() => void portfolioQuery.refetch()}>Tentar carregar produção novamente</button>
+            </div>}
+            <label className="pade-team__field">Situação das lojas<SelectField aria-label="Filtrar produção das lojas" value={effectiveFilter}
+              onValueChange={(value) => { setFilterContext(productionContext); setProductionFilter(value as PortfolioProductionFilter); }}
+              options={[{ value: 'all', label: 'Todas' }, { value: 'produced', label: 'Com produção' }, { value: 'without', label: 'Sem produção' },
+                ...(selection.view === 'monthly' ? [{ value: 'recent', label: 'Zeradas no mês · produção recente' }, { value: 'zero', label: 'Sem produção nos 4 meses' }] : [])]} /></label>
+          </div>}
           {portfolio.summary.unmappedAgencyCount + portfolio.summary.unmappedStoreCount > 0 && <p className="pade-team__muted">Sem localização no mapa: {portfolio.summary.unmappedAgencyCount} agências e {portfolio.summary.unmappedStoreCount} lojas. Todos os itens permanecem na lista.</p>}
           <label className="pade-team__search"><Search size={14} /><input aria-label="Buscar na carteira" placeholder="Agência, loja ou município…" value={agencySearch} onChange={(event) => setAgencySearch(event.target.value)} /></label>
+          {accounts && <p className="pade-team__muted" aria-live="polite">Exibindo {agencies.reduce((sum, agency) => sum + agency.stores.length, 0)} de {portfolio.summary.storeCount} lojas</p>}
           {!agencies.length && <p className="pade-team__message">Nenhuma agência ou loja encontrada.</p>}
           <div className="pade-team__agencies">{agencies.map((agency) => {
-            const expanded = expandedAgency === agency.id || Boolean(filterTerm);
-            const stores = filterTerm && !matchPlace(agency) ? agency.stores.filter(matchPlace) : agency.stores;
+            const expanded = expandedAgency === agency.id || Boolean(filterTerm) || effectiveFilter !== 'all';
+            const stores = agency.stores;
+            const totalStores = portfolio.agencies.find((item) => item.id === agency.id)?.stores.length ?? 0;
             return <article key={agency.id} className={selected('agencia', agency.id) ? 'pade-team__place--selected' : ''} ref={(element) => capturePlace(`agencia:${agency.id}`, element)}>
               <div className="pade-team__agency-head">
                 <button type="button" aria-expanded={expanded} onClick={() => setExpandedAgency(expanded ? null : agency.id)} aria-label={`Lojas da agência ${agency.id}`}>
-                  <Building2 size={16} /><span><strong>{agency.id} - {agency.name}</strong><small>{[agency.municipality, agency.uf].filter(Boolean).join('/')} · {agency.stores.length} lojas</small></span>{expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                  <Building2 size={16} /><span><strong>{agency.id} - {agency.name}</strong><small>{[agency.municipality, agency.uf].filter(Boolean).join('/')} · {totalStores} lojas</small>{accounts && <PortfolioTotals summary={agency.production?.[selection.view]} />}</span>{expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
                 </button>
                 <button type="button" className="pade-team__icon-button" disabled={!agency.coordinates} onClick={() => void locate({ kind: 'agencia', id: agency.id })} aria-label={`Localizar agência ${agency.id}`} title={agency.coordinates ? 'Localizar agência' : 'Agência sem coordenadas'}><MapPin size={16} /></button>
               </div>
               {expanded && <div className="pade-team__stores">{!personal && <p className="pade-team__muted">Responsável: {agency.managers.map((manager) => manager.name).filter(Boolean).join(', ') || 'Não informado'}</p>}
                 {!stores.length && <p className="pade-team__muted">Nenhuma loja de varejo não encerrada vinculada.</p>}
                 {stores.map((store) => <div key={store.id} className={'pade-team__store' + (selected('loja', store.id) ? ' pade-team__place--selected' : '')} ref={(element) => capturePlace(`loja:${store.id}`, element)}>
-                  <Store size={14} /><span><strong>{store.name}</strong><small>{store.id} · {[store.municipality, store.uf].filter(Boolean).join('/')}</small>{!store.coordinates && <small>Sem coordenadas</small>}</span>
+                  <Store size={14} /><span><strong>{store.name}</strong><small>{store.id} · {[store.municipality, store.uf].filter(Boolean).join('/')}</small>{accounts && <span className="pade-team__store-production" data-status={portfolioStoreStatus(store, selection.view)}><b>{formatPortfolioAccounts(store.production?.[selection.view])}</b><small>{portfolioStatusLabel(store, selection.view)}</small></span>}{!store.coordinates && <small>Sem coordenadas</small>}</span>
                   <button type="button" className="pade-team__icon-button" disabled={!store.coordinates} aria-label={`Localizar loja ${store.id}`} onClick={() => void locate({ kind: 'loja', id: store.id })}><MapPin size={15} /></button>
                 </div>)}
               </div>}

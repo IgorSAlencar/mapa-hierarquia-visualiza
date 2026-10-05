@@ -17,6 +17,7 @@ import {
   Target,
   X,
   Zap,
+  UsersRound,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { RegionMapPoint } from '@/data/regionMapPointsMock';
@@ -58,6 +59,7 @@ type DestinationType = 'agencia' | 'municipio' | 'endereco' | 'territorio';
 type OriginType = 'agencia' | 'endereco' | 'loja';
 
 interface Props {
+  onPlanTeam?: () => void;
   agencies: RegionMapPoint[];
   originId: string;
   destination: string;
@@ -96,20 +98,9 @@ const PRIORITIES: Array<{ id: PlanningPriority; title: string; description: stri
 ];
 
 const ROUTE_PLANNER_HERO_IMG_CLASS =
-  'route-planning-welcome-image mx-auto block w-full max-h-[160px] object-contain object-bottom';
+  'route-planning-welcome-image block h-full w-auto max-w-full object-contain';
 
-/** Esmaece cantos superior, inferior, esquerdo e direito (interseção dos gradientes).
- *  Intensidade do fade: percentuais do meio (ex. 18% / 82%) — quanto mais perto de 50%, mais forte. */
-const ROUTE_PLANNER_HERO_EDGE_FADE: React.CSSProperties = {
-  maskImage:
-    'linear-gradient(to right, transparent 0%, black 18%, black 82%, transparent 100%), linear-gradient(to bottom, transparent 0%, black 16%, black 84%, transparent 100%)',
-  WebkitMaskImage:
-    'linear-gradient(to right, transparent 0%, black 18%, black 82%, transparent 100%), linear-gradient(to bottom, transparent 0%, black 16%, black 84%, transparent 100%)',
-  maskComposite: 'intersect',
-  WebkitMaskComposite: 'source-in',
-};
-
-const RoutePlanningJourney: React.FC<Props> = ({ agencies, originId, destination, initialScreen = 0, initialPriority = 'inteligente', initialIntention = 'rotina', initialOriginStore = null, initialOriginLocation = null, initialDestinationLocation = null, onBack, onClose, onComplete, onOriginAgencySelect, onOriginStoreSelect, onOriginLocationSelect, onDestinationAgencySelect, onDestinationLocationSelect, onDestinationClear, onTerritoryRadiusSelect, headerDragProps }) => {
+const RoutePlanningJourney: React.FC<Props> = ({ onPlanTeam, agencies, originId, destination, initialScreen = 0, initialPriority = 'inteligente', initialIntention = 'rotina', initialOriginStore = null, initialOriginLocation = null, initialDestinationLocation = null, onBack, onClose, onComplete, onOriginAgencySelect, onOriginStoreSelect, onOriginLocationSelect, onDestinationAgencySelect, onDestinationLocationSelect, onDestinationClear, onTerritoryRadiusSelect, headerDragProps }) => {
   const eligibleInitialOriginStore = isStoreOpenForRoute(initialOriginStore)
     ? initialOriginStore
     : null;
@@ -330,20 +321,16 @@ const RoutePlanningJourney: React.FC<Props> = ({ agencies, originId, destination
   if (screen === 0) {
     return (
       <JourneyShell title="Montar meu roteiro" onBack={onBack} onClose={onClose} headerDragProps={headerDragProps}>
-        <div className="route-planning-welcome-body flex min-h-0 flex-col overflow-hidden px-3 pb-3 pt-1 sm:px-6 sm:pb-5 sm:pt-2">
-          <div className="route-planning-stage min-h-0 overflow-hidden">
-            <div className="route-planning-welcome-hero relative mx-auto w-full max-w-[400px] shrink-0 sm:max-w-[420px]">
+        <div className="route-planning-welcome-body flex min-h-0 flex-col overflow-hidden" data-team-planning={Boolean(onPlanTeam)}>
+          <div className="route-planning-stage route-planning-welcome-content min-h-0">
+            <div className="route-planning-welcome-hero relative w-full">
             <img
-                aria-hidden
                 src="/IMG_ROTEIRO.jpg"
                 alt=""
+                aria-hidden="true"
                 width={1000}
                 height={622}
-              style={ROUTE_PLANNER_HERO_EDGE_FADE}
-              className={cn(
-                'pointer-events-none absolute inset-0 z-0 scale-[.01] opacity-[0.10] blur-md',
-                ROUTE_PLANNER_HERO_IMG_CLASS,
-              )}
+                className="route-planning-welcome-blur"
             />
             <img
                 src="/IMG_ROTEIRO.jpg"
@@ -351,15 +338,14 @@ const RoutePlanningJourney: React.FC<Props> = ({ agencies, originId, destination
                 width={1000}
                 height={622}
                 loading="eager"
-              style={ROUTE_PLANNER_HERO_EDGE_FADE}
-              className={cn('relative z-[1]', ROUTE_PLANNER_HERO_IMG_CLASS)}
+              className={ROUTE_PLANNER_HERO_IMG_CLASS}
             />
             </div>
-            <div className="mt-3 text-center sm:mt-4">
-              <h2 className="text-base font-semibold text-slate-900 sm:text-lg">Para onde vamos hoje?</h2>
-              <p className="mx-auto mt-2 max-w-[320px] text-xs leading-relaxed text-slate-500 sm:mt-3">Vamos montar o melhor roteiro de visitas com base na sua intenção.</p>
+            <div className="route-planning-welcome-title text-center">
+              <h2 className="text-base font-semibold text-slate-900">Para onde vamos hoje?</h2>
+              <p className="mx-auto max-w-[320px] text-slate-500">Vamos montar o melhor roteiro de visitas com base na sua intenção.</p>
             </div>
-            <div className="route-planning-welcome-features mx-auto mt-4 grid w-full max-w-[340px] grid-cols-2 gap-2 text-slate-600 sm:mt-5">
+            <div className="route-planning-welcome-features mx-auto grid w-full max-w-[340px] grid-cols-2 gap-2 text-slate-600">
               {[
                 ['Oportunidades certas', Target],
                 ['Melhor ordem de visitas', MapPin],
@@ -373,14 +359,14 @@ const RoutePlanningJourney: React.FC<Props> = ({ agencies, originId, destination
                   <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
                     <Icon className="h-4 w-4" />
                   </span>
-                  <span className="flex min-h-7 items-center text-[10px] leading-tight">
+                  <span className="flex min-h-7 items-center text-[11px] font-medium leading-snug">
                     {String(label)}
                   </span>
                 </div>
               ))}
             </div>
           </div>
-          <div className="route-planning-footer shrink-0 border-t border-slate-100 bg-white pt-3">
+          <div className="route-planning-footer route-planning-welcome-footer shrink-0 border-t border-slate-100 bg-white pt-3">
             <button
               type="button"
               data-tutorial="routes-start-button"
@@ -403,6 +389,9 @@ const RoutePlanningJourney: React.FC<Props> = ({ agencies, originId, destination
             >
               Começar <ArrowRight className="h-4 w-4" />
             </button>
+            {onPlanTeam && <button type="button" onClick={onPlanTeam} className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl border border-blue-100 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100">
+              <UsersRound className="h-4 w-4" /> Planejar roteiros da equipe
+            </button>}
           </div>
         </div>
       </JourneyShell>

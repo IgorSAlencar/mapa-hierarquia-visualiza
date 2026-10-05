@@ -2,6 +2,8 @@ import { pool, sql } from '../db/sqlServer.js';
 import { createPadeProductReader, PADE_INDICATORS, currentPadePeriod, parsePadePeriod, periodToSnapshot, snapshotToPeriod } from '../domain/padePerformance.js';
 import { TEAM_LEVELS, padeTeamScope, padePaceReference, parseTeamQuery, teamEntities, selectTeamStructure, teamCoverage, buildPadePortfolio } from '../domain/padeTeam.js';
 import { ApiError } from '../domain/apiError.js';
+import { productionMetricSql } from '../domain/productionMetrics.js';
+import { attachPortfolioProduction, portfolioProductionWindow } from '../domain/padePortfolioProduction.js';
 
 function assignment(scope, alias = 'h') {
   return `EXISTS (SELECT 1 FROM TESTE..${scope.table} assigned WHERE assigned.COD_FUNC = @funcional AND assigned.${scope.key} = ${alias}.${scope.key})`;
@@ -141,6 +143,12 @@ export async function getPadeTeam(user, query, now = new Date()) {
 }
 
 export async function getPadePortfolio(user, query) {
+  if (query.indicator !== undefined && !PADE_INDICATORS.some((item) => String(item.indicator) === query.indicator)) {
+    throw new ApiError('Indicador inválido.', { code: 'PADE_INVALID_INDICATOR' });
+  }
+  const period = parsePadePeriod(query.period);
+  const accounts = query.indicator === '270';
+  if (accounts && !period) throw new ApiError('Selecione o mês da produção.', { code: 'PADE_INVALID_PERIOD' });
   const { scope, selection, selected } = await context(user, query, { portfolio: true });
   const req = request(scope);
   let selectionSql = '';
@@ -167,5 +175,31 @@ export async function getPadePortfolio(user, query) {
       AND EXISTS (SELECT 1 FROM #PadeAgencies permitted WHERE permitted.codAg = TRY_CONVERT(bigint, s.COD_AG_LOJA))
     ORDER BY s.CHAVE_LOJA, s.COD_AG_LOJA, c.LONGITUDE, c.LATITUDE;
   `);
-  return buildPadePortfolio(selected, result.recordsets[0], result.recordsets[1]);
+  const portfolio = buildPadePortfolio(selected, result.recordsets[0], result.recordsets[1]);
+  if (!accounts) return portfolio;
+  const window = portfolioProductionWindow(period);
+  try {
+    // Keys come exclusively from the server-authorized, deduplicated portfolio.
+    const production = await pool.request()
+      .input('stores', sql.NVarChar(sql.MAX), JSON.stringify(portfolio.agencies.flatMap((agency) => agency.stores.map((store) => store.id))))
+      .input('start', sql.Int, window.start).input('end', sql.Int, window.monthly)
+      .query(`
+        SELECT DISTINCT TRY_CONVERT(int, PERIODO) AS period
+        FROM DATAWAREHOUSE..TB_INDICADORES_BE
+        WHERE TRY_CONVERT(int, PERIODO) BETWEEN @start AND @end;
+
+        SELECT LTRIM(RTRIM(CONVERT(nvarchar(100), A.CHAVE_LOJA))) AS storeId,
+          TRY_CONVERT(int, A.PERIODO) AS period,
+          SUM(CAST(${productionMetricSql('qtdContas', 'A')} AS float)) AS value
+        FROM DATAWAREHOUSE..TB_INDICADORES_BE A
+        WHERE TRY_CONVERT(int, A.PERIODO) BETWEEN @start AND @end
+          AND EXISTS (SELECT 1 FROM OPENJSON(@stores) permitted
+            WHERE TRY_CONVERT(bigint, permitted.value) = TRY_CONVERT(bigint, A.CHAVE_LOJA))
+        GROUP BY A.CHAVE_LOJA, TRY_CONVERT(int, A.PERIODO);
+      `);
+    return attachPortfolioProduction(portfolio, period, production.recordsets[1], production.recordsets[0].map((row) => row.period));
+  } catch (error) {
+    console.error('Erro ao consultar produção da carteira PADE:', error);
+    return attachPortfolioProduction(portfolio, period, [], [], true);
+  }
 }

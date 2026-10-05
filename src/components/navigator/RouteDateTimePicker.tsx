@@ -12,11 +12,46 @@ interface RouteDateTimePickerProps {
   onDateChange: (value: string) => void;
   onStartTimeChange: (value: string) => void;
   className?: string;
+  disabled?: boolean;
+  accent?: 'violet' | 'blue';
 }
 
 const QUICK_TIMES = ['08:00', '09:00', '10:00', '13:00'];
 const HOURS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0'));
 const MINUTES = Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0'));
+
+const ACCENT_CLASSES = {
+  violet: {
+    trigger: 'hover:border-violet-200 focus-visible:ring-violet-400',
+    open: 'border-violet-300 ring-violet-100',
+    icon: 'bg-violet-50 text-violet-600',
+    text: 'text-violet-600',
+    day: 'hover:bg-violet-50 hover:text-violet-700',
+    selected: 'bg-violet-600 hover:bg-violet-700 focus:bg-violet-600',
+    today: 'border-violet-300 bg-violet-50 text-violet-700',
+    timeTrigger: 'hover:border-violet-300 focus:border-violet-400 focus:ring-violet-100 data-[state=open]:border-violet-400 data-[state=open]:ring-violet-100',
+    timeItem: 'focus:bg-violet-50 focus:text-violet-700 data-[state=checked]:bg-violet-100 data-[state=checked]:text-violet-700 [&>span:first-child]:text-violet-600',
+    quickFocus: 'focus-visible:ring-violet-400',
+    quickSelected: 'border-violet-200 bg-violet-100 text-violet-700',
+    quickIdle: 'hover:border-violet-200 hover:text-violet-700',
+    confirm: 'bg-slate-900 hover:bg-violet-700',
+  },
+  blue: {
+    trigger: 'hover:border-blue-200 focus-visible:ring-blue-400',
+    open: 'border-blue-300 ring-blue-100',
+    icon: 'bg-blue-50 text-blue-600',
+    text: 'text-blue-600',
+    day: 'hover:bg-blue-50 hover:text-blue-700',
+    selected: 'bg-blue-600 hover:bg-blue-700 focus:bg-blue-600',
+    today: 'border-blue-300 bg-blue-50 text-blue-700',
+    timeTrigger: 'hover:border-blue-300 focus:border-blue-400 focus:ring-blue-100 data-[state=open]:border-blue-400 data-[state=open]:ring-blue-100',
+    timeItem: 'focus:bg-blue-50 focus:text-blue-700 data-[state=checked]:bg-blue-100 data-[state=checked]:text-blue-700 [&>span:first-child]:text-blue-600',
+    quickFocus: 'focus-visible:ring-blue-400',
+    quickSelected: 'border-blue-200 bg-blue-100 text-blue-700',
+    quickIdle: 'hover:border-blue-200 hover:text-blue-700',
+    confirm: 'bg-blue-600 hover:bg-blue-700',
+  },
+};
 
 function parseLocalDate(value: string): Date | undefined {
   const [year, month, day] = value.split('-').map(Number);
@@ -47,28 +82,32 @@ const RouteDateTimePicker: React.FC<RouteDateTimePickerProps> = ({
   onDateChange,
   onStartTimeChange,
   className,
+  disabled = false,
+  accent = 'violet',
 }) => {
   const [open, setOpen] = useState(false);
   const timeFieldId = useId();
   const [hour, minute] = startTime.split(':');
   const selectedDate = useMemo(() => parseLocalDate(date), [date]);
+  const colors = ACCENT_CLASSES[accent];
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open && !disabled} onOpenChange={next => setOpen(next && !disabled)}>
       <PopoverTrigger asChild>
         <button
           type="button"
+          disabled={disabled}
           data-panel-drag-ignore
           aria-label={`Data do roteiro: ${formatRouteDate(date)}, início às ${startTime}`}
           className={cn(
             'group flex min-h-10 min-w-[170px] items-center gap-2 rounded-xl border border-slate-200/90 bg-slate-50/90 px-2.5 text-left transition',
-            'hover:border-violet-200 hover:bg-white hover:shadow-sm',
-            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:ring-offset-2',
-            open && 'border-violet-300 bg-white ring-2 ring-violet-100',
+            'hover:bg-white hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2',
+            colors.trigger,
+            open && cn('bg-white ring-2', colors.open),
             className
           )}
         >
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-violet-50 text-violet-600">
+          <span className={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded-lg', colors.icon)}>
             <CalendarDays className="h-3.5 w-3.5" />
           </span>
           <span className="min-w-0 flex-1 overflow-hidden">
@@ -76,11 +115,11 @@ const RouteDateTimePicker: React.FC<RouteDateTimePickerProps> = ({
             <span className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11px] font-bold capitalize text-slate-900">
               {formatRouteDate(date)}
               <span className="h-3 w-px bg-slate-300" aria-hidden="true" />
-              <Clock3 className="h-3 w-3 text-violet-600" />
+              <Clock3 className={cn('h-3 w-3', colors.text)} />
               {startTime}
             </span>
           </span>
-          <ChevronDown className={cn('h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform', open && 'rotate-180 text-violet-600')} />
+          <ChevronDown className={cn('h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform', open && cn('rotate-180', colors.text))} />
         </button>
       </PopoverTrigger>
 
@@ -108,19 +147,19 @@ const RouteDateTimePicker: React.FC<RouteDateTimePickerProps> = ({
             head_cell: 'w-8 rounded-md text-center text-[9px] font-bold uppercase text-slate-400',
             row: 'mt-1 flex w-full justify-between',
             cell: 'relative h-8 w-8 p-0 text-center text-xs focus-within:relative focus-within:z-20',
-            day: 'h-8 w-8 rounded-lg p-0 text-[11px] font-semibold text-slate-700 transition hover:bg-violet-50 hover:text-violet-700',
-            day_selected: 'bg-violet-600 text-white hover:bg-violet-700 hover:text-white focus:bg-violet-600 focus:text-white',
-            day_today: 'border border-violet-300 bg-violet-50 text-violet-700',
+            day: cn('h-8 w-8 rounded-lg p-0 text-[11px] font-semibold text-slate-700 transition', colors.day),
+            day_selected: cn('text-white hover:text-white focus:text-white', colors.selected),
+            day_today: cn('border', colors.today),
             day_outside: 'text-slate-300 opacity-60',
             caption_label: 'text-xs font-bold capitalize text-slate-800',
-            nav_button: 'inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white p-0 text-slate-500 opacity-100 hover:bg-violet-50 hover:text-violet-700 [&>svg]:mx-auto [&>svg]:shrink-0',
+            nav_button: cn('inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white p-0 text-slate-500 opacity-100 [&>svg]:mx-auto [&>svg]:shrink-0', colors.day),
           }}
         />
 
         <div className="border-t border-slate-100 bg-slate-50/70 px-3 py-2.5">
           <div role="group" aria-label="Horário de início" className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-wide text-slate-500">
-              <Clock3 className="h-3.5 w-3.5 shrink-0 text-violet-600" />
+              <Clock3 className={cn('h-3.5 w-3.5 shrink-0', colors.text)} />
               Horário de início
             </span>
             <div className="grid shrink-0 grid-cols-[52px_auto_52px] items-center gap-1">
@@ -139,7 +178,7 @@ const RouteDateTimePicker: React.FC<RouteDateTimePickerProps> = ({
                       <SelectTrigger
                         id={`${timeFieldId}-${key}`}
                         aria-label={`${label} de início`}
-                        className="h-7 gap-1 rounded-md px-1.5 py-0 text-[11px] font-medium tabular-nums text-slate-700 shadow-none hover:border-violet-300 focus:border-violet-400 focus:ring-violet-100 data-[state=open]:border-violet-400 data-[state=open]:ring-violet-100 [&>svg]:h-3 [&>svg]:w-3"
+                        className={cn('h-7 gap-1 rounded-md px-1.5 py-0 text-[11px] font-medium tabular-nums text-slate-700 shadow-none [&>svg]:h-3 [&>svg]:w-3', colors.timeTrigger)}
                       >
                         <SelectValue />
                       </SelectTrigger>
@@ -153,7 +192,7 @@ const RouteDateTimePicker: React.FC<RouteDateTimePickerProps> = ({
                           <SelectItem
                             key={option}
                             value={option}
-                            className="font-semibold tabular-nums focus:bg-violet-50 focus:text-violet-700 data-[state=checked]:bg-violet-100 data-[state=checked]:text-violet-700 [&>span:first-child]:text-violet-600"
+                            className={cn('font-semibold tabular-nums', colors.timeItem)}
                           >
                             {option}
                           </SelectItem>
@@ -173,10 +212,11 @@ const RouteDateTimePicker: React.FC<RouteDateTimePickerProps> = ({
                 aria-pressed={startTime === time}
                 onClick={() => onStartTimeChange(time)}
                 className={cn(
-                  'flex-1 rounded-lg border px-1.5 py-1 text-[9px] font-bold tabular-nums transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:ring-offset-2',
+                  'flex-1 rounded-lg border px-1.5 py-1 text-[9px] font-bold tabular-nums transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2',
+                  colors.quickFocus,
                   startTime === time
-                    ? 'border-violet-200 bg-violet-100 text-violet-700'
-                    : 'border-slate-200 bg-white text-slate-500 hover:border-violet-200 hover:text-violet-700'
+                    ? colors.quickSelected
+                    : cn('border-slate-200 bg-white text-slate-500', colors.quickIdle)
                 )}
               >
                 {time}
@@ -186,7 +226,7 @@ const RouteDateTimePicker: React.FC<RouteDateTimePickerProps> = ({
           <button
             type="button"
             onClick={() => setOpen(false)}
-            className="mt-2.5 flex h-8 w-full items-center justify-center gap-2 rounded-lg bg-slate-900 text-[11px] font-bold text-white transition hover:bg-violet-700"
+            className={cn('mt-2.5 flex h-8 w-full items-center justify-center gap-2 rounded-lg text-[11px] font-bold text-white transition', colors.confirm)}
           >
             <Check className="h-3.5 w-3.5" />
             Confirmar data e horário

@@ -9,6 +9,8 @@ import { padePaceReference } from '../server/domain/padeTeam.js';
 import { requireAuth } from '../server/auth/authMiddleware.js';
 import { createSession, destroySession, SESSION_COOKIE } from '../server/auth/sessionStore.js';
 import padeRoutes from '../server/routes/padeRoutes.js';
+import mapRoutes from '../server/routes/mapRoutes.js';
+import { getStoreAccountsDaily } from '../server/services/mapDataService.js';
 
 const tokens = [];
 let server;
@@ -79,6 +81,7 @@ try {
   }
 
   const app = express(); app.use('/api/pade', requireAuth, padeRoutes);
+  app.use('/api/map', requireAuth, mapRoutes);
   server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
   const base = `http://127.0.0.1:${server.address().port}/api/pade`;
   const request = (user, path) => { const token = createSession(user); tokens.push(token); return fetch(base + path, { headers: { Cookie: `${SESSION_COOKIE}=${token}` } }); };
@@ -95,6 +98,47 @@ try {
   assert.deepEqual(supervisorOwn.items, []);
   const supervisorPortfolio = await getPadePortfolio(users.supervisor, {});
   assert.ok(supervisorPortfolio.agencies.length > 0);
+  for (const [role, user] of Object.entries(users)) {
+    const accounts = await getPadePortfolio(user, { indicator: '270', period: '2026-09' });
+    assert.equal(accounts.production.failed, false);
+    const stores = accounts.agencies.flatMap((agency) => agency.stores);
+    const sample = stores[0];
+    const daily = await getStoreAccountsDaily(sample.id, '2026-09', user);
+    assert.ok(daily);
+    const dailySource = (await pool.request().input('store', sample.id).query(`
+      SELECT SUM(ISNULL(QTD_CONTAS_TABLET_POS, 0) + ISNULL(QTD_CONTA_SALARIO, 0)) AS value
+      FROM DATAWAREHOUSE..TB_INDICADORES_BE_DIA WHERE CHAVE_LOJA=@store AND PERIODO=202609;
+    `)).recordset[0];
+    if (daily.available) equalNumber(daily.points.reduce((sum, point) => sum + point.value, 0), Number(dailySource.value ?? 0));
+    else console.log(`${role}: base diária indisponível em setembro; gráfico mantém estado indisponível.`);
+    const token = createSession(user); tokens.push(token);
+    const dailyUrl = base.replace('/api/pade', '/api/map') + `/lojas/${sample.id}/contas-diarias`;
+    const headers = { Cookie: `${SESSION_COOKIE}=${token}` };
+    assert.equal((await fetch(dailyUrl + '?period=2026-09')).status, 401);
+    assert.equal((await fetch(dailyUrl + '?period=2026-13', { headers })).status, 400);
+    assert.equal((await fetch(dailyUrl + '?period=2026-09', { headers })).status, 200);
+    assert.equal(await getStoreAccountsDaily(sample.id, '2026-09', { ...user, funcional: '-1' }), null);
+    const source = await pool.request().input('stores', sql.NVarChar(sql.MAX), JSON.stringify(stores.map((store) => store.id))).query(`
+      SELECT CONVERT(varchar(100), A.CHAVE_LOJA) AS id, TRY_CONVERT(int, A.PERIODO) AS period,
+        SUM(ISNULL(A.QTD_CONTAS_TABLET_POS, 0) + ISNULL(A.QTD_CONTA_SALARIO, 0)) AS value
+      FROM DATAWAREHOUSE..TB_INDICADORES_BE A
+      WHERE TRY_CONVERT(int, A.PERIODO) BETWEEN 202601 AND 202609
+        AND EXISTS (SELECT 1 FROM OPENJSON(@stores) permitted WHERE TRY_CONVERT(bigint, permitted.value) = A.CHAVE_LOJA)
+      GROUP BY A.CHAVE_LOJA, TRY_CONVERT(int, A.PERIODO);
+    `);
+    for (const store of stores) {
+      const history = source.recordset.filter((row) => String(row.id).trim() === store.id);
+      if (accounts.production.monthlyReady) equalNumber(store.production.monthly, history.find((row) => row.period === 202609)?.value ?? 0);
+      if (accounts.production.accumulatedReady) equalNumber(store.production.accumulated, history.reduce((sum, row) => sum + Number(row.value), 0));
+      if (accounts.production.historyReady) assert.equal(store.production.recentProduction, history.some((row) => row.period >= 202606 && row.period < 202609 && Number(row.value) !== 0));
+    }
+    for (const view of ['monthly', 'accumulated']) {
+      if (accounts.production[view].value !== null) equalNumber(accounts.production[view].value, stores.reduce((sum, store) => sum + store.production[view], 0));
+    }
+    assert.equal((await request(user, '/carteira?indicator=270&period=2026-09')).status, 200);
+    assert.equal((await request(user, '/carteira?indicator=270')).status, 400);
+    console.log(`${role}: Contas por loja, mensal/acumulado e histórico conferidos com Tablet/POS + conta-salário no SQL (${stores.length} lojas).`);
+  }
   const gaAll = await getPadeTeam(users.gerente_area, { indicator: '272', level: 'commercial' });
   const coordAll = await getPadeTeam(users.coordenador, { indicator: '272', level: 'commercial' });
   const outside = gaAll.items.find((item) => !coordAll.items.some((own) => item.entityKey === own.entityKey));

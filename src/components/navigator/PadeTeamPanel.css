@@ -83,6 +83,18 @@
 .pade-team__achieved { color: #15803d; }
 .pade-team__portfolio > .pade-team__search { margin-top: 12px; }
 .pade-team__agencies { margin-top: 12px; }
+.pade-team__production { margin-top: 12px; padding: 11px; border: 1px solid #e2e8f0; border-radius: 9px; background: #f8fafc; }
+.pade-team__production h4 { font-size: 11px; font-weight: 700; }
+.pade-team__production button:disabled { opacity: .5; }
+.pade-team__production .pade-team__muted button { display: block; margin-top: 6px; text-decoration: underline; }
+.pade-team__production-totals { display: block; margin-top: 7px; }
+.pade-team__production-totals > strong { display: block; font-size: 13px; font-variant-numeric: tabular-nums; }
+.pade-team__production-totals > small { display: block; margin-top: 3px; font-size: 10px; color: #64748b; }
+.pade-team__store-production[data-status="produced"] { color: #15803d; }
+.pade-team__store-production[data-status="recent"] { color: #a16207; }
+.pade-team__store-production[data-status="zero"] { color: #b91c1c; }
+.pade-team__store-production { display: block; margin-top: 6px; font-size: 11px; color: #64748b; }
+.pade-team__store-production small { color: inherit; }
 .pade-team__agencies > article { padding-inline: 12px; border-bottom: 1px solid #e2e8f0; scroll-margin: 8px; }
 .pade-team__agency-head { display: flex; align-items: center; gap: 3px; }
 .pade-team__agency-head > button:first-child { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 12px 0; text-align: left; }

@@ -636,6 +636,8 @@ type StoreProductionChartProps = {
   chaveLoja: string;
   cieloM0: boolean | null;
   propostaValor: boolean | null;
+  summaryOnly?: boolean;
+  referencePeriod?: string;
   /** Dispara quando o conteúdo final substituiu o skeleton e o layout estabilizou. */
   onContentStable?: () => void;
 };
@@ -644,6 +646,8 @@ const StoreProductionChart: React.FC<StoreProductionChartProps> = ({
   chaveLoja,
   cieloM0,
   propostaValor,
+  summaryOnly = false,
+  referencePeriod,
   onContentStable,
 }) => {
   const [history, setHistory] = useState<StoreProductionPoint[]>([]);
@@ -690,7 +694,7 @@ const StoreProductionChart: React.FC<StoreProductionChartProps> = ({
   useEffect(() => {
     setMetricKey(DEFAULT_METRIC);
     setShowMonthlyHistory(false);
-  }, [chaveLoja]);
+  }, [chaveLoja, summaryOnly]);
 
   // Driver só pode medir o card depois do swap skeleton → conteúdo final.
   useEffect(() => {
@@ -741,7 +745,8 @@ const StoreProductionChart: React.FC<StoreProductionChartProps> = ({
   const recentAverage =
     recent.length > 0 ? recent.reduce((total, row) => total + row.value, 0) / recent.length : 0;
   const hasNegativeValue = chartData.some((row) => row.value < 0);
-  const latestHistory = history.at(-1) ?? null;
+  const selectedPeriod = referencePeriod ? Number(referencePeriod.replace('-', '')) : null;
+  const latestHistory = selectedPeriod ? history.find((row) => row.periodo === selectedPeriod) ?? null : history.at(-1) ?? null;
   const creditProducts: QuickFactProduct[] = latestHistory
     ? [
         { label: 'Consignado', value: latestHistory.qtdConsig, amount: latestHistory.vlrConsig },
@@ -826,13 +831,13 @@ const StoreProductionChart: React.FC<StoreProductionChartProps> = ({
     );
   }
 
-  if (history.length === 0) {
+  if (history.length === 0 && !referencePeriod) {
     return (
       <section>
-        <CertificationSummary
+        {!summaryOnly && <CertificationSummary
           certification={certification}
           tooltipId={`store-certification-${chaveLoja}`}
-        />
+        />}
         <div className="border-t border-slate-100 px-3 py-4">
           <p className="text-xs font-semibold text-slate-800">Produção mensal</p>
           <p className="mt-1 text-xs text-slate-500">
@@ -888,7 +893,7 @@ const StoreProductionChart: React.FC<StoreProductionChartProps> = ({
     },
   ];
 
-  if (showMonthlyHistory) {
+  if (showMonthlyHistory && !summaryOnly) {
     return (
       <section className="border-t border-slate-100 px-3 py-3" aria-label="Histórico mensal da loja">
         <button
@@ -1095,16 +1100,16 @@ const StoreProductionChart: React.FC<StoreProductionChartProps> = ({
 
   return (
     <section className="border-t border-slate-100">
-      <div className="px-3 py-2.5">
+      <div className="px-3 py-2.5" aria-label="Indicadores principais da loja">
         <div className="flex items-center justify-between gap-2">
           <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
             Indicadores principais
           </p>
           <div className="flex items-center gap-1.5">
             <span className="text-[9px] font-medium text-slate-500">
-              {latestHistory ? formatPeriod(latestHistory.periodo) : '—'}
+              {selectedPeriod ? formatPeriod(selectedPeriod) : latestHistory ? formatPeriod(latestHistory.periodo) : '—'}
             </span>
-            <span
+            {latestHistory && <span
               className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[7px] font-bold uppercase tracking-wide ${
                 breakEvenReached
                   ? 'bg-emerald-50 text-emerald-700'
@@ -1114,7 +1119,7 @@ const StoreProductionChart: React.FC<StoreProductionChartProps> = ({
             >
               {breakEvenReached ? <Check className="h-2.5 w-2.5" aria-hidden /> : null}
               {breakEvenReached ? 'Equilíbrio atingido' : 'Equilíbrio pendente'}
-            </span>
+            </span>}
           </div>
         </div>
 
@@ -1132,7 +1137,7 @@ const StoreProductionChart: React.FC<StoreProductionChartProps> = ({
                   accountingBreakEven ? 'text-emerald-700' : 'text-amber-700'
                 }`}
               >
-                {formatValue(accountingTransactions, 'quantity')}
+                {latestHistory ? formatValue(accountingTransactions, 'quantity') : '—'}
               </strong>
             </div>
           </div>
@@ -1150,19 +1155,20 @@ const StoreProductionChart: React.FC<StoreProductionChartProps> = ({
                   businessBreakEven ? 'text-emerald-700' : 'text-amber-700'
                 }`}
               >
-                {formatValue(businessTransactions, 'quantity')}
+                {latestHistory ? formatValue(businessTransactions, 'quantity') : '—'}
               </strong>
             </div>
           </div>
         </div>
       </div>
 
-      <CertificationSummary
+      {referencePeriod && !latestHistory && <p className="px-3 pb-2 text-[10px] text-slate-500">Dados indisponíveis para os indicadores principais neste mês.</p>}
+      {!summaryOnly && <CertificationSummary
         certification={certification}
         tooltipId={`store-certification-${chaveLoja}`}
-      />
+      />}
 
-      <div className="border-t border-slate-100 px-3 py-3">
+      {!summaryOnly && <><div className="border-t border-slate-100 px-3 py-3">
         <div className="flex items-center justify-between gap-2">
           <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
             Informações rápidas
@@ -1206,6 +1212,7 @@ const StoreProductionChart: React.FC<StoreProductionChartProps> = ({
         </button>
       </div>
 
+      </>}
     </section>
   );
 };

@@ -529,6 +529,18 @@ export function clearMapDataCache() {
   pendingPointsRequests.clear();
 }
 
+export interface StoreAccountsDaily {
+  period: string;
+  available: boolean;
+  points: { day: number; value: number }[];
+}
+
+export async function fetchStoreAccountsDaily(chaveLoja: string, period: string, signal?: AbortSignal): Promise<StoreAccountsDaily> {
+  const response = await apiFetch(`${API_BASE_URL}/api/map/lojas/${encodeURIComponent(chaveLoja)}/contas-diarias?period=${encodeURIComponent(period)}`, { signal });
+  if (!response.ok) throw new Error('Não foi possível carregar as contas por dia útil.');
+  return response.json();
+}
+
 export async function fetchStoreProductionHistory(
   chaveLoja: string,
   signal?: AbortSignal

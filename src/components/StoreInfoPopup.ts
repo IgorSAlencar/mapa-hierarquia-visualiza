@@ -140,7 +140,7 @@ function detailItem(icon: string, label: string, value: string, modifier = '', d
   </div>`;
 }
 
-export function buildStorePopupHtml(info: StorePopupInfo): string {
+export function buildStorePopupHtml(info: StorePopupInfo, showManagement = true): string {
   const isClosed = Boolean(info.dataEncerramentoBacen);
   const tablet = info.statusTablet.toUpperCase() || 'NÃO INFORMADO';
   const tabletValue =
@@ -200,11 +200,11 @@ export function buildStorePopupHtml(info: StorePopupInfo): string {
             <i aria-hidden="true">|</i>
             <span title="${escapeHtml(info.segmento || 'Não informado')}">${escapeHtml(info.segmento || 'Não informado')}</span>
           </span>
-          <span class="store-popup-context-group store-popup-context-group--management">
+          ${showManagement ? `<span class="store-popup-context-group store-popup-context-group--management">
             <span title="${escapeHtml(info.descSupervisao || 'Não informado')}">${escapeHtml(info.descSupervisao || 'Não informado')}</span>
             <i aria-hidden="true">|</i>
             <span title="${escapeHtml(info.gerenteComercial || 'Não informado')}">${escapeHtml(info.gerenteComercial || 'Não informado')}</span>
-          </span>
+          </span>` : ''}
         </span>
       </span>
       <span class="store-popup-close" aria-hidden="true">${icons.close}</span>

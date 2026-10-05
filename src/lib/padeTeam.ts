@@ -18,15 +18,26 @@ export interface PadeTeamData {
   paceApplicable: boolean; paceCalendar: PadeBusinessCalendar | null;
 }
 export interface PadePlace { id: string; name: string; municipality: string; uf: string; coordinates: [number, number] | null }
-export interface PadeStore extends PadePlace { agencyId: string }
-export interface PadeAgency extends PadePlace { managers: PadeEntity[]; stores: PadeStore[] }
+export interface PadeStoreProduction {
+  monthly: number | null; accumulated: number | null; recentProduction: boolean | null;
+  months?: { period: number; value: number | null }[];
+}
+export interface PadeProductionSummary { value: number | null; producing: number; zero: number; unavailable: number }
+export interface PadeProductionTotals { monthly: PadeProductionSummary; accumulated: PadeProductionSummary }
+export interface PadePortfolioProduction extends PadeProductionTotals {
+  indicator: 270; period: string; monthlyReady: boolean; accumulatedReady: boolean; historyReady: boolean; failed: boolean;
+}
+export interface PadeStore extends PadePlace { agencyId: string; production?: PadeStoreProduction }
+export interface PadeAgency extends PadePlace { managers: PadeEntity[]; stores: PadeStore[]; production?: PadeProductionTotals }
 export interface PadePortfolio {
   generatedAt: string; basis: 'current'; agencies: PadeAgency[];
+  production?: PadePortfolioProduction;
   summary: { agencyCount: number; storeCount: number; unmappedAgencyCount: number; unmappedStoreCount: number };
 }
 export interface PadePlaceSelection { kind: 'agencia' | 'loja'; id: string }
 export interface PadePortfolioMapState {
   portfolio: PadePortfolio; entity: PadeEntity | null; label: string; focus: PadePlaceSelection | null; tick: number;
+  productionView?: PadeView;
 }
 export type PadeTeamSort = 'gap' | 'percentage' | 'near' | 'name';
 export const canOpenPadePanel = (user: AuthUser | null) => Boolean(user && !user.isAdmin && ['gerente_area', 'coordenador', 'supervisor'].includes(user.role));

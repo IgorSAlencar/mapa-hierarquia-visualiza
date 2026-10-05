@@ -103,8 +103,16 @@ function createMapMock() {
       paint.set(`${layerId}:${property}`, value);
     },
     setLayoutProperty() {},
-    setSlot() {},
-    moveLayer() {},
+    setSlot(layerId: string, slot?: string) {
+      const definition = layers.get(layerId);
+      if (definition) definition.slot = slot;
+    },
+    moveLayer(layerId: string) {
+      const definition = layers.get(layerId);
+      if (!definition) return;
+      layers.delete(layerId);
+      layers.set(layerId, definition);
+    },
     getCanvas() {
       return canvas;
     },
@@ -277,6 +285,37 @@ test('mantém callback numérico da API single-route', () => {
     14,
     ['match', ['get', 'kind'], 'route-origin', 12, 'route-destination', 12, 10],
   ]);
+});
+
+test('números ficam acima dos markers de seleção no Standard, inclusive em camadas reaproveitadas', () => {
+  const route = makeRoute('planejado-standard', 303, '2026-10-02');
+  route.saved = undefined;
+  const mock = createMapMock();
+  mock.map.addLayer({ id: 'planner-selected-lojas-cir', type: 'circle', source: 'selection' });
+
+  // O Standard desenha primeiro os slots do basemap e depois os overlays
+  // sem slot, independentemente da ordem em que foram adicionados.
+  const renderedLayerIds = () => [...mock.layers.values()]
+    .filter((definition) => definition.slot != null)
+    .concat([...mock.layers.values()].filter((definition) => definition.slot == null))
+    .map((definition) => definition.id);
+  const assertNumbersAboveSelection = () => {
+    const ids = renderedLayerIds();
+    assert.ok(ids.indexOf('visit-route-stops') > ids.indexOf('planner-selected-lojas-cir'));
+    assert.ok(ids.indexOf('visit-route-stop-numbers') > ids.indexOf('visit-route-stops'));
+  };
+
+  layer.syncVisitRouteOnMap(mock.map, route, null, () => undefined);
+  assertNumbersAboveSelection();
+
+  // Simula camadas antigas preservadas e um overlay adicionado depois.
+  mock.map.setSlot('visit-route-stops', 'top');
+  mock.map.setSlot('visit-route-stop-numbers', 'top');
+  mock.map.addLayer({ id: 'planner-hovered-loja-cir', type: 'circle', source: 'hover' });
+  layer.syncVisitRouteOnMap(mock.map, route, 1, () => undefined);
+  assertNumbersAboveSelection();
+  const ids = renderedLayerIds();
+  assert.ok(ids.indexOf('visit-route-stops') > ids.indexOf('planner-hovered-loja-cir'));
 });
 
 test('paradas do planejamento mantêm a numeração atual após reordenar o mesmo roteiro', () => {

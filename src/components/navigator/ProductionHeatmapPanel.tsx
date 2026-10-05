@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { SelectField } from '@/components/ui/select-field';
+import { SelectField, type SelectFieldOption } from '@/components/ui/select-field';
 import {
   AlertCircle,
   ArrowLeft,
@@ -364,6 +364,21 @@ const ProductionHeatmapPanel: React.FC<ProductionHeatmapPanelProps> = ({
     () => Array.from(new Set(selectableMetrics.map((item) => item.group))),
     [selectableMetrics]
   );
+  const metricOptions = useMemo<SelectFieldOption[]>(() => [
+    { value: '', label: 'Selecione uma produção' },
+    ...groups.flatMap<SelectFieldOption>((group) => {
+      const entries = selectableMetrics.filter((item) => item.group === group);
+      const total = entries.find((item) => item.productKey === 'credito' || item.id === 'segTotal');
+      if (total) return [{
+        value: total.id,
+        label: total.label,
+        group,
+        children: entries.filter((item) => item !== total)
+          .map((item) => ({ value: item.id, label: item.label, indented: true })),
+      }];
+      return entries.map((item) => ({ value: item.id, label: item.label, group }));
+    }),
+  ], [groups, selectableMetrics]);
   const selectedMetric = metrics.find((item) => item.id === selectedMetricId) ?? null;
   const selectedProductVariants = selectedMetric?.productKey
     ? metrics.filter((item) => item.productKey === selectedMetric.productKey)
@@ -483,8 +498,7 @@ const ProductionHeatmapPanel: React.FC<ProductionHeatmapPanelProps> = ({
               onValueChange={onMetricChange}
               aria-label="Indicador de produção"
               className="mt-0.5 h-8 text-[11px]"
-              options={[{ value: '', label: 'Selecione uma produção' }, ...groups.flatMap((group) => selectableMetrics
-                .filter((item) => item.group === group).map((item) => ({ value: item.id, label: item.label, group })))]}
+              options={metricOptions}
             />
           </span>
         </label>

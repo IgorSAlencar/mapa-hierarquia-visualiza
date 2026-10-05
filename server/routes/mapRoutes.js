@@ -11,6 +11,7 @@ import {
   ProductionHeatmapError,
   getStoreMapPoints,
   getStoreProductionHistory,
+  getStoreAccountsDaily,
 } from '../services/mapDataService.js';
 import { authCacheKey } from '../auth/scopeSql.js';
 import { getAuthorizedSupervisionAreas } from '../services/supervisionAreasService.js';
@@ -335,6 +336,23 @@ router.get('/production-heatmap/stores/export', async (req, res) => {
     }
     console.error('Erro ao exportar lojas do mapa de produção:', error);
     res.status(500).json({ message: 'Erro ao preparar a exportação das lojas.' });
+  }
+});
+
+router.get('/lojas/:chaveLoja/contas-diarias', async (req, res) => {
+  const chaveLoja = String(req.params.chaveLoja ?? '').trim();
+  const period = req.query.period;
+  if (!/^\d{1,18}$/.test(chaveLoja) || typeof period !== 'string' || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(period)) {
+    return res.status(400).json({ message: 'Loja ou período inválido.' });
+  }
+  try {
+    const data = await getStoreAccountsDaily(chaveLoja, period, req.user);
+    if (data == null) return res.status(404).json({ message: 'Loja não encontrada.' });
+    res.set('Cache-Control', 'private, no-store');
+    res.json(data);
+  } catch (error) {
+    console.error('Erro ao buscar contas diárias:', error);
+    res.status(503).json({ message: 'Não foi possível carregar as contas por dia útil.' });
   }
 });
 

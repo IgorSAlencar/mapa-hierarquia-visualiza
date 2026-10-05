@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Building2, Mail, MapPin, Maximize2, Minus, Network, Store, UserRound, X } from 'lucide-react';
 import type { AgencyPopupInfo } from '@/components/AgencyInfoPopup';
 import StoreProductionChart from '@/components/StoreProductionChart';
+import StoreAccountsDetail, { type PortfolioProductionDetail } from '@/components/StoreAccountsDetail';
 import type { StorePopupInfo } from '@/components/StoreInfoPopup';
 import { formatStorePopupDate } from '@/components/StoreInfoPopup';
 import {
@@ -20,13 +21,18 @@ const COMMERCIAL_LEVEL_LABEL = {
 function StoreSelectedInfoCard({
   storeSelection,
   onDismiss,
+  portfolioProduction,
 }: {
   storeSelection: StorePopupInfo;
   onDismiss: () => void;
+  portfolioProduction?: PortfolioProductionDetail;
 }) {
   // Sem chart: card já está no tamanho final. Com chart: só libera o alvo
   // do tutorial depois do skeleton sair e o layout estabilizar.
   const [tutorialFocusReady, setTutorialFocusReady] = useState(!storeSelection.chaveLoja);
+  const [standardView, setStandardView] = useState(false);
+  const accountsActive = Boolean(portfolioProduction);
+  useEffect(() => setStandardView(false), [storeSelection.chaveLoja, accountsActive]);
 
   useEffect(() => {
     setTutorialFocusReady(!storeSelection.chaveLoja);
@@ -39,11 +45,11 @@ function StoreSelectedInfoCard({
   return (
     <div
       data-tutorial={tutorialFocusReady ? 'map-store-selected' : undefined}
-      className="mt-2 rounded-xl border border-slate-200 bg-white shadow-md shadow-slate-900/5"
+      className={`mt-2 rounded-xl border border-slate-200 bg-white shadow-md shadow-slate-900/5 ${accountsActive ? 'flex max-h-[calc(100dvh-14rem)] flex-col lg:max-h-[calc(100dvh-25rem)]' : ''}`}
       role="region"
       aria-label={`Produção da loja ${storeSelection.nome}`}
     >
-      <div className="flex items-start gap-3 p-3">
+      <div className="flex shrink-0 items-start gap-3 p-3">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm">
           <Store className="h-5 w-5" aria-hidden />
         </span>
@@ -87,11 +93,14 @@ function StoreSelectedInfoCard({
         </button>
       </div>
 
+      <div className={accountsActive ? 'min-h-0 overflow-y-auto overscroll-contain' : undefined}>
       {storeSelection.chaveLoja ? (
         <StoreProductionChart
           chaveLoja={storeSelection.chaveLoja}
           cieloM0={storeSelection.cieloM0}
           propostaValor={storeSelection.propostaValor}
+          summaryOnly={accountsActive && !standardView}
+          referencePeriod={!standardView ? portfolioProduction?.selectedPeriod : undefined}
           onContentStable={handleChartContentStable}
         />
       ) : (
@@ -99,6 +108,14 @@ function StoreSelectedInfoCard({
           A chave da loja não foi informada; não é possível consultar a produção.
         </div>
       )}
+      {portfolioProduction && !standardView && <StoreAccountsDetail storeId={storeSelection.chaveLoja || ''} detail={portfolioProduction} />}
+      </div>
+      {accountsActive && <div className="shrink-0 border-t border-slate-100 p-3">
+        <button type="button" onClick={() => setStandardView((value) => !value)}
+          className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-100">
+          {standardView ? 'Voltar à visão de Contas' : 'Ver visão padrão da loja'}
+        </button>
+      </div>}
     </div>
   );
 }
@@ -446,6 +463,7 @@ function AgencySelectedInfoCard({
 }
 
 type MapOverlayMarkerInfoPanelProps = {
+  portfolioProduction?: PortfolioProductionDetail;
   storeFilterCodAg: string | null;
   storeFilterAgencyName: string | null;
   overlayMarkerSelection: AgencyPopupInfo | StorePopupInfo | null;
@@ -461,6 +479,7 @@ const MapOverlayMarkerInfoPanel: React.FC<MapOverlayMarkerInfoPanelProps> = ({
   storeCountOnMap,
   overlayLojasActive,
   onDismiss,
+  portfolioProduction,
 }) => {
   if (!storeFilterCodAg && !overlayMarkerSelection) {
     return null;
@@ -483,6 +502,7 @@ const MapOverlayMarkerInfoPanel: React.FC<MapOverlayMarkerInfoPanelProps> = ({
       <StoreSelectedInfoCard
         storeSelection={storeSelection}
         onDismiss={onDismiss}
+        portfolioProduction={portfolioProduction}
       />
     );
   }
