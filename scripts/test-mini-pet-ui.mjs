@@ -56,12 +56,14 @@ async function checkAutonomousLife(target, url, withInsights = false) {
         speech: speech?.textContent?.trim(), speechPointerEvents: speech ? getComputedStyle(speech).pointerEvents : null,
         speechInside: !speechRect || (speechRect.left >= workspace.left && speechRect.right <= workspace.right + 1 && speechRect.top >= workspace.top && speechRect.bottom <= workspace.bottom + 1),
         inside: rect.left >= workspace.left && rect.right <= workspace.right + 1 && rect.top >= workspace.top && rect.bottom <= workspace.bottom + 1,
-        overlap,
+        overlap, crossing: root.dataset.traversing === 'true', floorY: Number(root.dataset.floorY) + workspace.y,
+        controlPointerEvents: getComputedStyle(pet).pointerEvents,
       };
     });
     samples.push(sample); states.add(sample.state);
     assert.ok(sample.inside, 'autonomous pet stays inside the workspace');
-    assert.equal(sample.overlap, false, 'autonomous route avoids map controls');
+    if (sample.overlap) assert.ok(sample.crossing && sample.controlPointerEvents === 'none', 'only automatic hand contact can overlap controls, with click-through enabled');
+    if (!sample.crossing) assert.ok(Math.abs(sample.y - sample.floorY) < 1, 'ordinary movement stays on the floor lane');
     if (sample.speech) {
       if (!samples.at(-2)?.speech) speechStarts.push((step + 1) * 500);
       if (withInsights) {
@@ -77,12 +79,12 @@ async function checkAutonomousLife(target, url, withInsights = false) {
       await target.screenshot({ path: path.join(directory, 'desktop-autonomous-jump.png') });
       jumpSeen = true;
     }
-    if (!withInsights && step >= 100 && ['walking', 'waving', 'jumping', 'resting'].every((pose) => states.has(pose)) && speechSeen) break;
+    if (!withInsights && step >= 100 && ['walking', 'waving', 'climbing', 'resting'].every((pose) => states.has(pose)) && speechSeen && jumpSeen) break;
   }
   const range = (axis) => Math.max(...samples.map((sample) => sample[axis])) - Math.min(...samples.map((sample) => sample[axis]));
   assert.ok(range('x') > 100, `autonomous horizontal travel exceeds 100px (observed ${range('x').toFixed(1)})`);
-  assert.ok(range('y') > 100, `autonomous vertical travel exceeds 100px (observed ${range('y').toFixed(1)})`);
-  for (const pose of ['walking', 'waving', 'jumping', 'resting']) assert.ok(states.has(pose), `${pose} happens without user input`);
+  assert.ok(range('y') > 50, `vertical displacement clears this 44px HUD (observed ${range('y').toFixed(1)})`);
+  for (const pose of ['walking', 'waving', 'climbing', 'resting']) assert.ok(states.has(pose), `${pose} happens without user input`);
   assert.ok(speechSeen && jumpSeen, 'speech and jumping happen without any pointer command');
   if (withInsights) {
     assert.ok(speechStarts.length >= 2, 'performance insights appear autonomously');
@@ -159,7 +161,7 @@ try {
         .preview-location { position: absolute; top: 40%; left: 47%; font-size: 11px; color: #738879; }
         .preview-marker { position: absolute; top: 45%; left: 52%; width: 28px; height: 28px; border: 3px solid #fff; border-radius: 50%; background: #0284c7; color: #fff; box-shadow: 0 2px 8px #33415533; }
         .preview-topline { position: absolute; left: 16px; top: 16px; padding: 9px 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fffc; font-size: 11px; }
-        .programs-hud { position: absolute; bottom: 22px; left: 12px; display: flex; gap: 8px; align-items: center; width: 180px; height: 44px; padding: 8px 12px; border: 1px solid #e2e8f0; border-radius: 12px; background: white; box-shadow: 0 2px 8px #3341550d; font-size: 11px; }
+        .programs-hud { position: absolute; bottom: 22px; left: 45%; display: flex; gap: 8px; align-items: center; width: 220px; height: 44px; padding: 8px 12px; border: 1px solid #e2e8f0; border-radius: 12px; background: white; box-shadow: 0 2px 8px #3341550d; font-size: 11px; }
         .preview-controls { position: absolute; right: 12px; bottom: 22px; display: flex; gap: 6px; height: 44px; width: 88px; padding: 5px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; }
         .preview-controls button { width: 34px; border-radius: 7px; border: 0; background: #f1f5f9; color: #475569; }
         .preview-panel { position: absolute; right: 0; bottom: 0; width: min(380px, 90%); height: 280px; padding: 24px; background: #fff; border: 1px solid #cbd5e1; border-radius: 16px 0 0 0; }
@@ -277,8 +279,8 @@ try {
   // Changing the system preference while the component is mounted also stops movement.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.getByRole('button', { name: 'Ponto do mapa', exact: true }).click();
-  await state(page, 'idle');
-  await assertStationary(page, 'reduced motion disables walking', 1800);
+  await page.locator('.mini-pet[data-motion-paused="true"]').waitFor();
+  await assertStationary(page, 'reduced motion disables walking and freezes any ongoing climb', 1800);
   await character(page).click();
   assert.equal(await page.locator('.mini-pet__sprite').evaluate((element) => getComputedStyle(element).animationName), 'none');
   assert.equal(await page.locator('.mini-pet__shadow').evaluate((element) => getComputedStyle(element).animationName), 'none');
@@ -301,7 +303,7 @@ try {
   await character(page).click();
   await page.getByRole('button', { name: 'Usar movimento do sistema', exact: true }).click();
   await page.getByRole('button', { name: 'Ponto do mapa', exact: true }).click();
-  await state(page, 'idle');
+  await page.locator('.mini-pet[data-motion-paused="true"]').waitFor();
   await assertStationary(page, 'following system motion disables the explicit override', 1200);
   assert.equal(await page.locator('.mini-pet').getAttribute('data-motion-override'), 'false');
 
@@ -335,7 +337,7 @@ try {
   await character(noStorage).waitFor();
   await noStorage.close();
   assert.deepEqual(errors, [], 'no browser runtime errors');
-  console.log('Expressinho OK: exploração autônoma em X/Y, acenos/falas/saltos/descanso espontâneos, ausência de comandos de reação, hover, teclado/Escape, pausa e ocultação persistentes, mapa clicável, controles livres, transparência, movimento reduzido, armazenamento bloqueado e limpeza em StrictMode.');
+  console.log('Expressinho OK: caminhada horizontal, escalada automática do HUD, acenos/falas/descanso espontâneos, hover, teclado/Escape, pausa e ocultação persistentes, controles clicáveis, transparência, movimento reduzido, armazenamento bloqueado e limpeza em StrictMode.');
 } catch (error) {
   if (page) await page.screenshot({ path: path.join(directory, 'failure.png'), animations: 'disabled' });
   throw error;

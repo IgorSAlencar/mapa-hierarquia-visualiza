@@ -25,7 +25,7 @@ try {
     const OriginalMap = mapboxgl.Map;
     mapboxgl.Map = class extends OriginalMap {
       constructor(options) {
-        super({ ...options, localFontFamily: 'Arial', style: { version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#dcecf0' } }] } });
+        super({ ...options, localFontFamily: 'Arial', style: { version: 8, glyphs: 'https://example.test/fonts/{fontstack}/{range}.pbf', sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#dcecf0' } }] } });
       }
     };
     history.replaceState(null, '', '/');
@@ -64,11 +64,35 @@ try {
   await page.waitForTimeout(750);
   const end = await pet.boundingBox();
   assert.ok(Math.hypot(end.x - start.x, end.y - start.y) > 8, 'pet must autonomously walk inside the authenticated App');
+  assert.equal(end.y, start.y, 'ordinary walking in the real App stays horizontal');
   await page.getByRole('button', { name: 'Mostrar desempenho', exact: true }).click();
   await page.waitForTimeout(1500);
   const petBounds = await pet.boundingBox();
   const hudBounds = await page.locator('.programs-hud').boundingBox();
-  assert.ok(petBounds.x + petBounds.width <= hudBounds.x || petBounds.x >= hudBounds.x + hudBounds.width || petBounds.y + petBounds.height <= hudBounds.y || petBounds.y >= hudBounds.y + hudBounds.height, 'pet avoids expanded performance HUD');
+  const overlap = !(petBounds.x + petBounds.width <= hudBounds.x || petBounds.x >= hudBounds.x + hudBounds.width || petBounds.y + petBounds.height <= hudBounds.y || petBounds.y >= hudBounds.y + hudBounds.height);
+  if (overlap) assert.equal(await pet.evaluate(node=>getComputedStyle(node).pointerEvents), 'none', 'automatic hand contact does not block the real HUD');
+  // Exercise the actual 650px HUD rather than inferring integration from a
+  // smaller fixture. No movement/jump interaction occurs during the crossing.
+  await page.evaluate(()=>{Math.random=()=>0;});
+  const now = new Date(); await page.clock.install({time:now}); await page.clock.pauseAt(new Date(+now+1000));
+  const phases = new Set(); let landed = false; let previousCrossing = ''; let capturedPull = false;
+  for(let step=0;step<1200;step++) {
+    await page.clock.runFor(100);
+    const sample = await page.evaluate(()=> {
+      const root=document.querySelector('.mini-pet');const mover=root.querySelector('.mini-pet__mover');const hud=document.querySelector('.programs-hud');
+      const box=mover.getBoundingClientRect();const h=hud.getBoundingClientRect();const workspace=root.parentElement.getBoundingClientRect();
+      return {x:box.x,y:box.y,crossing:mover.dataset.crossing,traversing:root.dataset.traversing==='true',floor:Number(root.dataset.floorY)+workspace.y,left:h.x,right:h.right,top:h.top,state:root.dataset.state};
+    });
+    if(sample.traversing) {
+      phases.add(sample.crossing);
+      if(!capturedPull&&sample.crossing==='pull'&&sample.x<sample.right+20&&sample.x>sample.left-80){capturedPull=true;await page.screenshot({path:path.join(directory,'actual-hud-climb.png')});}
+    } else assert.equal(sample.y,sample.floor,'real App returns to its floor outside climbing');
+    if(previousCrossing==='land'&&!sample.traversing&&sample.x+72<=sample.left){landed=true;break;}
+    previousCrossing=sample.crossing;
+  }
+  assert.ok(landed,'the Expressinho crosses the actual HUD and lands on its other side');
+  assert.deepEqual(phases,new Set(['prepare','reach','pull','cross','descend','land']));
+  await page.clock.resume();
   await pet.click();
   await page.getByRole('dialog', { name: 'Expressinho', exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Pular', exact: true }).count(), 0, 'autonomous companion has no jump command');
@@ -87,6 +111,15 @@ try {
     assert.ok(menu.x >= 0 && menu.x + menu.width <= width && menu.y >= 81);
     await page.screenshot({ path: path.join(directory, `desktop-${width}.png`) });
     await page.keyboard.press('Escape');
+    await page.evaluate(()=>document.activeElement instanceof HTMLElement&&document.activeElement.blur());
+    await page.mouse.move(0,0);
+    const samples=[];const instant=new Date();await page.clock.install({time:instant});await page.clock.pauseAt(new Date(+instant+1000));
+    for(let step=0;step<160;step++){
+      await page.clock.runFor(100);
+      samples.push(await pet.boundingBox());
+    }
+    assert.ok(Math.max(...samples.map(s=>s.x))-Math.min(...samples.map(s=>s.x))>100, `Expressinho continues walking on ${width}px desktop with the HUD open`);
+    await page.clock.resume();
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('button', { name: /^Crédito concedido:.*Acumulado$/ }).click();
@@ -140,7 +173,7 @@ try {
   assert.equal(await page.getByRole('region', { name: 'Insights do Expressinho' }).count(), 0, 'team totals are not described as the user’s personal result');
   assert.equal(await page.locator('.mini-pet').getAttribute('data-insights'), 'false');
   assert.deepEqual(errors, []);
-  console.log('Expressinho integrado: caminhada e desktop 1440/1366/1024px; insights reais do painel mensal/acumulado, troca de indicador/mês, meta atingida, histórico incompleto, falha e fechamento sem dados antigos; sem erros. APIs e basemap simulados.');
+  console.log('Expressinho integrado: caminhada horizontal e escalada do HUD real; desktop 1440/1366/1024px; insights do painel mensal/acumulado, troca de indicador/mês, meta atingida, histórico incompleto, falha e fechamento sem dados antigos; sem erros. APIs e basemap simulados.');
 } catch (error) {
   if (page) await page.screenshot({ path: path.join(directory, 'failure.png') });
   throw error;

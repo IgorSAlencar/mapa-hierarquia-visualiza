@@ -1,7 +1,7 @@
 .mini-pet {
   position: absolute;
   inset: 0;
-  z-index: 18;
+  z-index: 35;
   overflow: hidden;
   pointer-events: none;
   font-family: inherit;
@@ -12,9 +12,18 @@
 .mini-pet__character { position: relative; display: block; width: 72px; height: 96px; padding: 0; border: 0; background: transparent; cursor: pointer; pointer-events: auto; touch-action: manipulation; border-radius: 18px; -webkit-tap-highlight-color: transparent; }
 .mini-pet__sprite, .mini-pet__avatar { display: block; background-image: var(--mini-pet-sprites); background-repeat: no-repeat; background-size: 400% 200%; background-position: 0 100%; }
 .mini-pet__sprite { position: relative; width: 72px; height: 96px; transform-origin: center bottom; }
-.mini-pet__shadow { position: absolute; left: 18px; bottom: 0; width: 36px; height: 5px; border-radius: 50%; background: rgb(15 23 42 / 12%); }
-.mini-pet__mover[data-pose='walking'] .mini-pet__sprite { width: 66px; height: 88px; margin-left: 3px; top: 3px; background-image: var(--mini-pet-walk-sprites); background-size: 400% 300%; background-position: var(--pet-walk-column, 0%) var(--pet-walk-row, 0%); transform: translateY(var(--pet-walk-offset-y, 0px)); }
-.mini-pet__mover[data-pose='walking'][data-direction='left'] .mini-pet__sprite { transform: translateY(var(--pet-walk-offset-y, 0px)) scaleX(-1); }
+.mini-pet__shadow { position: absolute; left: 18px; bottom: 0; width: 36px; height: 5px; border-radius: 50%; background: rgb(15 23 42 / 12%); transform: translateY(var(--pet-ground-offset, 0px)); }
+.mini-pet__mover[data-pose='walking'] .mini-pet__sprite { width: 66px; height: 88px; margin-left: 3px; top: 3px; background-image: var(--mini-pet-walk-sprites); background-size: 400% 300%; background-position: var(--pet-walk-column, 0%) var(--pet-walk-row, 0%); transform: translateY(calc(var(--pet-walk-offset-y, 0px) + var(--pet-ground-offset, 0px))); }
+.mini-pet__mover[data-pose='walking'][data-direction='left'] .mini-pet__sprite { transform: translateY(calc(var(--pet-walk-offset-y, 0px) + var(--pet-ground-offset, 0px))) scaleX(-1); }
+.mini-pet__climb { display: none; position: absolute; inset: 0; width: 72px; height: 96px; transform: translateY(var(--pet-ground-offset, 0px)); }
+.mini-pet__mover[data-pose='climbing'] .mini-pet__sprite { visibility: hidden; }
+.mini-pet__mover[data-pose='climbing'] .mini-pet__climb { display: block; }
+.mini-pet__mover[data-direction='left'] .mini-pet__climb { transform: translateY(var(--pet-ground-offset, 0px)) scaleX(-1); }
+/* Hands may overlap the ledge; controls underneath remain clickable throughout. */
+.mini-pet[data-traversing='true'][data-running='true'] .mini-pet__character { pointer-events: none; }
+.mini-pet__mover[data-crossing='reach'] .mini-pet__shadow,
+.mini-pet__mover[data-crossing='pull'] .mini-pet__shadow,
+.mini-pet__mover[data-crossing='descend'] .mini-pet__shadow { opacity: .3; transform: translateY(var(--pet-ground-offset, 0px)) scaleX(.65); }
 .mini-pet__mover[data-pose='waving'] .mini-pet__sprite { animation: mini-pet-wave .65s steps(1, end) 3; background-position: 33.333333% 100%; }
 .mini-pet__mover[data-pose='resting'] .mini-pet__sprite { background-position: 100% 100%; }
 .mini-pet__character:focus-visible, .mini-pet button:focus-visible { outline: 2px solid #0284c7; outline-offset: 3px; }
@@ -38,10 +47,6 @@
 .mini-pet__action { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 5px 0; border: 0; color: #687584; background: transparent; font-size: 10px; text-align: left; cursor: pointer; }
 .mini-pet__action:hover, .mini-pet__heading button:hover { color: #0369a1; }
 .mini-pet__action--enable { color: #0369a1; font-weight: 700; }
-.mini-pet[data-jumping='true'] .mini-pet__sprite { animation: mini-pet-jump .6s ease-out both; background-position: 66.666667% 100%; }
-.mini-pet[data-jumping='true'] .mini-pet__shadow { animation: mini-pet-jump-shadow .6s ease-out both; }
-.mini-pet__spark { display: none; position: absolute; top: -8px; right: 8px; color: #f0b44c; font-size: 17px; text-shadow: 1px 1px 0 #975c18; }
-.mini-pet[data-jumping='true'] .mini-pet__spark { display: block; animation: mini-pet-spark .6s ease-out both; }
 .mini-pet__sleep { display: none; position: absolute; top: -8px; right: 2px; color: #58758c; font-family: ui-monospace, monospace; font-size: 11px; letter-spacing: 2px; }
 .mini-pet__mover[data-pose='resting'] .mini-pet__sleep { display: block; }
 .mini-pet__restore { position: absolute; bottom: 0; right: 0; display: flex; align-items: center; justify-content: center; gap: 4px; width: 104px; min-height: 40px; padding: 4px; border: 1px solid #e2e8f0; border-radius: 20px; background: #fff; color: #64748b; box-shadow: 0 2px 8px rgb(15 23 42 / 6%); font-size: 9px; white-space: nowrap; cursor: pointer; pointer-events: auto; }
@@ -52,24 +57,8 @@
   0%, 100% { background-position: 33.333333% 100%; }
   50% { background-position: 66.666667% 100%; }
 }
-@keyframes mini-pet-jump {
-  0%, 100% { transform: translateY(0) scale(1); }
-  15% { transform: translateY(1px) scale(1.06, .94); }
-  48% { transform: translateY(-25px) scale(.97, 1.03); }
-  85% { transform: translateY(0) scale(1.04, .96); }
-}
-@keyframes mini-pet-jump-shadow {
-  0%, 100% { transform: scaleX(1); opacity: 1; }
-  48% { transform: scaleX(.65); opacity: .5; }
-}
-@keyframes mini-pet-spark {
-  0% { opacity: 0; transform: translateY(3px) scale(.5); }
-  40% { opacity: 1; }
-  100% { opacity: 0; transform: translateY(-24px) scale(1); }
-}
 @media (prefers-reduced-motion: reduce) {
   .mini-pet:not([data-motion-override='true']) .mini-pet__sprite,
-  .mini-pet:not([data-motion-override='true']) .mini-pet__shadow,
-  .mini-pet:not([data-motion-override='true']) .mini-pet__spark { animation: none !important; }
+  .mini-pet:not([data-motion-override='true']) .mini-pet__shadow { animation: none !important; }
   .mini-pet:not([data-motion-override='true']) .mini-pet__mover[data-pose='waving'] .mini-pet__sprite { background-position: 33.333333% 100%; }
 }
