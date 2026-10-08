@@ -1,5 +1,5 @@
 import { pool, sql } from '../db/sqlServer.js';
-import { createPadeProductReader, PADE_INDICATORS, currentPadePeriod, parsePadePeriod, periodToSnapshot, snapshotToPeriod } from '../domain/padePerformance.js';
+import { createPadeProductReader, PADE_INDICATORS, PADE_PROGRAMS, currentPadePeriod, parsePadePeriod, periodToSnapshot, snapshotToPeriod } from '../domain/padePerformance.js';
 import { TEAM_LEVELS, padeTeamScope, padePaceReference, parseTeamQuery, teamEntities, selectTeamStructure, teamCoverage, buildPadePortfolio } from '../domain/padeTeam.js';
 import { ApiError } from '../domain/apiError.js';
 import { productionMetricSql } from '../domain/productionMetrics.js';
@@ -35,9 +35,9 @@ async function readPadeBusinessDays(reference) {
     remainingBusinessDays: totalBusinessDays - elapsedBusinessDays };
 }
 
-async function context(user, query, { portfolio = false, maxSnapshot } = {}) {
+async function context(user, query, { portfolio = false, hierarchy = false, maxSnapshot } = {}) {
   const scope = padeTeamScope(user);
-  const selection = parseTeamQuery(query, { portfolio });
+  const selection = parseTeamQuery(query, { portfolio: portfolio || hierarchy });
   const req = request(scope);
   if (!portfolio) req.input('maxSnapshot', sql.Int, maxSnapshot);
   const selectionSql = selection.entityType === null ? '' : `AND h.${TEAM_LEVELS[selection.entityType].key} = @entityKey`;
@@ -139,6 +139,62 @@ export async function getPadeTeam(user, query, now = new Date()) {
   result.items = children.map((node) => ({ ...node, product: readers.get(childType)(selection.indicator, [node.entityKey]) }));
   result.coverage = { monthly: teamCoverage(result.items, 'monthly'), accumulated: teamCoverage(result.items, 'accumulated') };
   result.paceCalendar = await calendarPromise;
+  return result;
+}
+
+export async function getPadeHierarchy(user, query, now = new Date()) {
+  const scope = padeTeamScope(user);
+  if (![4, 5].includes(scope.type)) {
+    throw new ApiError('A hierarquia de desempenho é restrita à gestão e coordenação.', { status: 403, code: 'PADE_FORBIDDEN' });
+  }
+  const currentPeriod = currentPadePeriod(now);
+  const chosenPeriod = parsePadePeriod(query.period, currentPeriod);
+  // Não aceita seleções de entidades do cliente: toda a árvore vem do vínculo funcional.
+  const { ownKeys, selected, availablePeriods } = await context(user, {}, {
+    hierarchy: true, maxSnapshot: Math.min(20261201, periodToSnapshot(currentPeriod)),
+  });
+  const period = chosenPeriod ?? availablePeriods[0] ?? null;
+  if (chosenPeriod && !availablePeriods.includes(chosenPeriod)) {
+    throw new ApiError('Não há dados de desempenho para o mês selecionado.', { status: 404, code: 'PADE_PERIOD_NOT_FOUND' });
+  }
+  const structure = selected.filter((row) => ownKeys.includes(Number(row[scope.key])));
+  const coordinations = teamEntities(structure, 4);
+  if (scope.type === 4) {
+    for (const entityKey of ownKeys) {
+      if (!coordinations.some((node) => node.entityKey === entityKey)) {
+        coordinations.push({ entityType: 4, entityKey, label: `Coordenação ${entityKey}`, name: '', roleLabel: TEAM_LEVELS[4].label });
+      }
+    }
+    coordinations.sort((a, b) => a.entityKey - b.entityKey);
+  }
+  const nodes = coordinations.flatMap((coordination) => [
+    { ...coordination, parentKey: null },
+    ...teamEntities(structure.filter((row) => Number(row.CHAVE_COORDENACAO) === coordination.entityKey), 3)
+      .map((node) => ({ ...node, parentKey: coordination.entityKey })),
+  ]);
+  const programs = PADE_PROGRAMS.map(({ id, indicator, label, title, color }) => ({ id, indicator, label, title, color }));
+  const result = { period, availablePeriods, programs, rows: [] };
+  if (!period || !nodes.length) return result;
+  const data = await pool.request()
+    .input('entities', sql.NVarChar(sql.MAX), JSON.stringify(nodes.map(({ entityType, entityKey }) => ({ entityType, entityKey }))))
+    .input('indicators', sql.NVarChar(sql.MAX), JSON.stringify(programs.map((program) => program.indicator)))
+    .input('snapshot', sql.Int, periodToSnapshot(period)).query(`
+      CREATE TABLE #PadeEntities (entityType int NOT NULL, entityKey int NOT NULL, PRIMARY KEY (entityType, entityKey));
+      INSERT INTO #PadeEntities (entityType, entityKey)
+      SELECT DISTINCT entityType, entityKey FROM OPENJSON(@entities) WITH (entityType int, entityKey int);
+
+      SELECT s.TIPO_ENTIDADE, s.CHAVE, s.IND, s.DT_DATA, s.APURACAO, s.META, s.REALIZADO
+      FROM PADE..TB_SUPERA_2026 s
+      INNER JOIN #PadeEntities entity ON entity.entityType = s.TIPO_ENTIDADE AND entity.entityKey = s.CHAVE
+      WHERE s.IND IN (SELECT CONVERT(int, value) FROM OPENJSON(@indicators))
+        AND s.DT_DATA BETWEEN 20260101 AND @snapshot AND s.DT_DATA % 100 = 1;
+    `);
+  const readers = new Map([3, 4].map((type) => [type,
+    createPadeProductReader(data.recordset.filter((row) => Number(row.TIPO_ENTIDADE) === type), period),
+  ]));
+  result.rows = nodes.map((node) => ({ ...node,
+    products: programs.map((program) => readers.get(node.entityType)(program.indicator, [node.entityKey])),
+  }));
   return result;
 }
 

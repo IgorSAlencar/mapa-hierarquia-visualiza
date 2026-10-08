@@ -6,7 +6,7 @@ import type { ExpressinhoReport } from '@/lib/expressinhoInsights';
 import { formatTeamNowUpdatedAt, type TeamNowMapView } from '@/lib/teamNow';
 import { ProgramsHud } from '@/components/ProgramsHud';
 import PadeTeamPanel from '@/components/navigator/PadeTeamPanel';
-import { canOpenPadePanel, type PadeSelection, type PadePortfolioMapState, type PadePlaceSelection } from '@/lib/padeTeam';
+import { canOpenPadePanel, type PadeEntity, type PadeSelection, type PadePortfolioMapState, type PadePlaceSelection } from '@/lib/padeTeam';
 import { canViewPadePerformance } from '@/lib/padePerformance';
 import NavigatorPanel, { type NavigatorSection } from '@/components/navigator/NavigatorPanel';
 import CompararAreasPanel from '@/components/navigator/CompararAreasPanel';
@@ -161,6 +161,7 @@ const Index = () => {
   const [teamRouteMapSelection, setTeamRouteMapSelection] = useState<TeamRouteMapSelection | null>(null);
   const [teamRouteMapError, setTeamRouteMapError] = useState<string | null>(null);
   const [padeSelection, setPadeSelection] = useState<PadeSelection>({ indicator: null, view: 'accumulated' });
+  const [padeInitialPath, setPadeInitialPath] = useState<PadeEntity[]>([]);
   const [expressinhoReport, setExpressinhoReport] = useState<ExpressinhoReport | null>(null);
   const [padePortfolioState, setPadePortfolioState] = useState<PadePortfolioMapState | null>(null);
   const [padeExpanded, setPadeExpanded] = useState(true);
@@ -591,6 +592,7 @@ const Index = () => {
   const handleSelectSection = (section: NavigatorSection | null) => {
     if (section === 'pade-equipe' && !canOpenPadePanel(user)) return;
     if (section !== 'pade-equipe') {
+      setPadeInitialPath([]);
       setPadePortfolioState(null); setPadeMapError(null);
       if (activeSection === 'pade-equipe') {
         setPadeSelection((current) => ({ ...current, indicator: null }));
@@ -1016,7 +1018,7 @@ const Index = () => {
       {/* Visitas substitui o painel Navegar e reutiliza sua posição enquanto o menu fica recolhido. */}
       {!treatmentOpen && visitasRoteirosPanel}
       {!treatmentOpen && activeSection === 'pade-equipe' && user && canOpenPadePanel(user) && (
-        <PadeTeamPanel user={user} selection={padeSelection} onSelectionChange={setPadeSelection}
+        <PadeTeamPanel user={user} selection={padeSelection} onSelectionChange={setPadeSelection} initialPath={padeInitialPath}
           onExpressinhoReport={setExpressinhoReport}
           onClose={() => handleSelectSection(null)} onExpandedChange={setPadeExpanded}
           mapState={padePortfolioState} onMapChange={handlePadeMapChange} mapError={padeMapError} />
@@ -1356,7 +1358,9 @@ const Index = () => {
           <span>{teamNowView.stale ? 'Dados desatualizados · ' : ''}{teamNowView.generatedAt ? `Atualizado às ${formatTeamNowUpdatedAt(teamNowView.generatedAt)}` : 'Carregando equipe…'}</span>
         </div>}
         {activeSection === null && canViewPadePerformance(user) && <ProgramsHud user={user} selection={padeSelection}
-          onSelectionChange={setPadeSelection} onOpenPanel={(selection) => { setPadeSelection(selection); handleSelectSection('pade-equipe'); }} />}
+          onSelectionChange={setPadeSelection} onOpenPanel={(selection, path = []) => {
+            setPadeSelection(selection); setPadeInitialPath(path); handleSelectSection('pade-equipe');
+          }} />}
         {activeSection === 'visitas' && routeMapView && routeMapView.items.length > 0 && (
           <div
             className={cn(

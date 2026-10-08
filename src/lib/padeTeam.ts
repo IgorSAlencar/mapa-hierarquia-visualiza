@@ -6,6 +6,14 @@ export { formatPadeValue as formatPadeBalance } from './padePerformance.ts';
 export interface PadeSelection { indicator: number | null; period?: string; view: PadeView }
 export interface PadeEntity { entityType: 3 | 4 | 5; entityKey: number | null; label: string; name: string; roleLabel: string }
 export interface PadeTeamItem extends PadeEntity { entityKey: number; product: PadeProduct }
+export interface PadeHierarchyRow extends PadeEntity {
+  entityType: 3 | 4; entityKey: number; parentKey: number | null; products: PadeProduct[];
+}
+export interface PadeHierarchyData {
+  period: string | null; availablePeriods: string[];
+  programs: { id: string; indicator: number; label: string; title: string; color: string }[];
+  rows: PadeHierarchyRow[];
+}
 export interface PadeCoverage { total: number; evaluable: number; achieved: number; unavailable: number }
 export interface PadeBusinessCalendar {
   asOfDate: string; totalBusinessDays: number; elapsedBusinessDays: number; remainingBusinessDays: number;

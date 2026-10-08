@@ -1,6 +1,6 @@
 import { apiFetch } from '@/lib/apiClient';
 import type { PadePerformance } from './padePerformance';
-import type { PadeEntity, PadePortfolio, PadeTeamData } from './padeTeam';
+import type { PadeEntity, PadePortfolio, PadeTeamData, PadeHierarchyData } from './padeTeam';
 
 export async function fetchPadePerformance(period?: string, signal?: AbortSignal): Promise<PadePerformance> {
   const params = new URLSearchParams();
@@ -25,6 +25,11 @@ function entityParams(entity?: PadeEntity | null) {
     params.set('entityType', String(entity.entityType)); params.set('entityKey', String(entity.entityKey));
   }
   return params;
+}
+export function fetchPadeHierarchy(period?: string, signal?: AbortSignal) {
+  const params = new URLSearchParams();
+  if (period) params.set('period', period);
+  return readPade<PadeHierarchyData>('hierarquia', params, signal);
 }
 export function fetchPadeTeam({ indicator, period, entity, level, signal }: {
   indicator: number; period?: string; entity?: PadeEntity | null; level: 'direct' | 'commercial'; signal?: AbortSignal;

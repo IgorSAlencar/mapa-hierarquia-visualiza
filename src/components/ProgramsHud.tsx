@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Eye, EyeOff, LoaderCircle, RefreshCw, UserRound, Users, X } from 'lucide-react';
 import type { AuthUser } from '@/lib/authApi';
@@ -7,9 +7,11 @@ import {
   canViewPadePerformance, formatPadePercentage, formatPadePeriod, formatPadeValue,
   padeRingProgress, PADE_STATUS_DETAIL, PADE_STATUS_LABEL,
 } from '@/lib/padePerformance';
-import { canOpenPadePanel, type PadeSelection } from '@/lib/padeTeam';
+import { canOpenPadePanel, type PadeEntity, type PadeSelection } from '@/lib/padeTeam';
 import './ProgramsHud.css';
 import { SelectField } from '@/components/ui/select-field';
+import PadeRing from './PadeRing';
+import PadeHierarchyDialog from './PadeHierarchyDialog';
 
 const HUD_HIDDEN_STORAGE_KEY = 'mapa-programas-hud-oculto';
 
@@ -17,7 +19,7 @@ interface ProgramsHudProps {
   user: AuthUser;
   selection?: PadeSelection;
   onSelectionChange?: (selection: PadeSelection) => void;
-  onOpenPanel?: (selection: PadeSelection) => void;
+  onOpenPanel?: (selection: PadeSelection, path?: PadeEntity[]) => void;
 }
 export function ProgramsHud(props: ProgramsHudProps) {
   const { user } = props;
@@ -184,6 +186,8 @@ function ProgramsHudContent({ user, selection: controlled, onSelectionChange, on
                 options={data.availablePeriods.map((value) => ({ value, label: formatPadePeriod(value) }))} />
             )}
             <span className="programs-hud__scope" title={scopeLabel}>{scopeLabel}</span>
+            <PadeHierarchyDialog user={user} selection={selection} referencePeriod={data?.period}
+              onSelectionChange={(next) => updateSelection(next)} onOpenPanel={onOpenPanel} />
           </div>
           <div className="programs-hud__dock" aria-busy={isFetching}>
             {isPending || isError || !programs.length ? (
@@ -206,9 +210,7 @@ function ProgramsHudContent({ user, selection: controlled, onSelectionChange, on
                         type="button" key={program.id} ref={(element) => { programRefs.current[program.id] = element; }}
                         onClick={() => updateSelection({ indicator: program.indicator })} aria-pressed={selected?.id === program.id}
                         aria-label={program.title + ': ' + result + ' · ' + viewLabel}>
-                        <span className="programs-hud__ring" style={{ '--ring-color': metric.percentage === null ? '#a8b8ce' : program.color, '--ring-progress': padeRingProgress(metric.percentage) + '%' } as CSSProperties}>
-                          <span>{formatPadePercentage(metric.percentage)}</span>
-                        </span>
+                        <PadeRing className="programs-hud__ring" percentage={metric.percentage} color={program.color} />
                         <span className="programs-hud__label">{program.label}</span>
                       </button>
                     );

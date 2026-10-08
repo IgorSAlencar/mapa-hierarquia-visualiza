@@ -11,7 +11,7 @@ import express from 'express';
 import { createServer } from 'vite';
 import { pool, poolConnect } from '../server/db/sqlServer.js';
 import { findEligibleUser } from '../server/repositories/authRepository.js';
-import { getPadeTeam } from '../server/repositories/padeTeamRepository.js';
+import { getPadeTeam, getPadeHierarchy } from '../server/repositories/padeTeamRepository.js';
 import { requireAuth } from '../server/auth/authMiddleware.js';
 import { createSession, destroySession, SESSION_COOKIE } from '../server/auth/sessionStore.js';
 import padeRoutes from '../server/routes/padeRoutes.js';
@@ -20,6 +20,7 @@ import commercialStructureRoutes from '../server/routes/commercialStructureRoute
 import expressoRoutes from '../server/routes/expressoRoutes.js';
 
 const { chromium } = await import(process.argv[2] ? pathToFileURL(path.resolve(process.argv[2])).href : 'playwright');
+const hierarchyOnly = process.argv.includes('--hierarchy-only');
 const directory = path.resolve('.pade-team-ui.local');
 const desktopOnly = process.argv.includes('--desktop-only');
 await mkdir(directory, { recursive: true });
@@ -130,6 +131,50 @@ try {
     return card;
   };
 
+  if (hierarchyOnly) {
+    for (const role of ['gerente_area', 'coordenador']) {
+      const hierarchy = await getPadeHierarchy(users[role], {});
+      const commercial = hierarchy.rows.find((row) => row.entityType === 3);
+      const coordination = hierarchy.rows.find((row) => row.entityType === 4 && row.entityKey === commercial?.parentKey);
+      assert.ok(coordination && commercial, 'Perfil de teste precisa de coordenação e comercial vinculados.');
+      await visitAs(role);
+      await page.locator('.programs-hud__program').first().waitFor();
+      const modal = page.getByRole('dialog', { name: 'Desempenho da equipe', exact: true });
+      const panel = page.getByRole('complementary', { name: 'Desempenho da equipe', exact: true });
+      for (const target of [coordination, commercial]) {
+        await page.getByRole('button', { name: 'Desempenho da equipe', exact: true }).click();
+        await modal.locator('table').waitFor();
+        await modal.getByRole('button', { name: 'Mensal', exact: true }).click();
+        if (target.entityType === 3) {
+          await modal.locator(`tr[data-entity-type="4"][data-entity-key="${coordination.entityKey}"] .pade-hierarchy__expand`).click();
+        }
+        const row = modal.locator(`tr[data-entity-type="${target.entityType}"][data-entity-key="${target.entityKey}"]`);
+        await row.locator('.pade-hierarchy__person-name').click();
+        assert.equal(await row.getAttribute('data-focused'), 'true');
+        const response = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return url.pathname.endsWith('/api/pade/equipe') && url.searchParams.get('entityType') === String(target.entityType)
+            && url.searchParams.get('entityKey') === String(target.entityKey) && response.ok();
+        });
+        await row.locator('.pade-hierarchy__metric').first().click();
+        const body = await (await response).json();
+        await panel.locator('.pade-team__context h3').waitFor(); await waitTeam();
+        assert.equal(body.entity.entityType, target.entityType);
+        assert.equal(body.entity.entityKey, target.entityKey);
+        assert.equal(await panel.locator('.pade-team__context h3').innerText(), target.name || 'Gerente não informado');
+        assert.equal(await panel.getByLabel('Mês da equipe').getAttribute('data-select-value'), hierarchy.period);
+        assert.equal(await panel.getByRole('button', { name: 'Mensal', exact: true }).getAttribute('aria-pressed'), 'true');
+        assert.equal(await panel.locator('.pade-team__result strong').innerText(), percent(body.product.monthly.percentage));
+        assert.equal(await page.locator('.pade-hierarchy').count(), 0);
+        await page.screenshot({ path: path.join(directory, `hierarquia-${role}-${target.entityType}.png`), animations: 'disabled' });
+        await panel.getByRole('button', { name: 'Fechar desempenho da equipe', exact: true }).click();
+        await assertHudSelectionCleared();
+      }
+      console.log(`${role}: clique no círculo abre Index/painel lateral no gerente selecionado, com mês/visão e destaque da linha validados no SQL real.`);
+    }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(mapErrors, []);
+  } else {
   await visitAs('gerente_area');
   await page.waitForFunction(() => window.__padeMap?.getLayer('region-overlay-agencias-cir'));
   await page.getByRole('button', { name: 'Mostrar agências no mapa', exact: true }).click();
@@ -305,6 +350,7 @@ try {
   assert.deepEqual(mapErrors, []);
   console.log(desktopOnly ? 'UI desktop OK: carteira, gráfico de Contas com linha comparativa, seleção de mês/ano, erro/retry, mapa, indicadores e visão padrão. Nenhum teste de celular executado.' : 'UI equipe OK: desktop e mobile.');
   console.log('Capturas: ' + directory);
+  }
 } catch (error) {
   if (page) { await page.screenshot({ path: path.join(directory, 'failure.png') }); console.error((await page.locator('body').innerText()).slice(-3500)); }
   throw error;

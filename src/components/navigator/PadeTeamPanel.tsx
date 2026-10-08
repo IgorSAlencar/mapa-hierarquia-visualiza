@@ -25,6 +25,7 @@ interface Props {
   mapState: PadePortfolioMapState | null; onMapChange: Dispatch<SetStateAction<PadePortfolioMapState | null>>;
   mapError?: string | null;
   onExpressinhoReport?: (report: ExpressinhoReport | null) => void;
+  initialPath?: PadeEntity[];
 }
 
 function indicatorOptions(indicators: { indicator: number; label: string }[]): SelectFieldOption[] {
@@ -91,13 +92,19 @@ function PaceSummary({ product, view, calendar, personal }: { product: PadeProdu
 
 export default function PadeTeamPanel(props: Props) {
   if (!canOpenPadePanel(props.user)) return null;
-  return <PadeTeamContent key={`${props.user.role}:${props.user.funcional}`} {...props} />;
+  return <PadeTeamContent key={`${props.user.role}:${props.user.funcional}:${props.initialPath?.map((node) => `${node.entityType}:${node.entityKey}`).join('/') ?? ''}`} {...props} />;
 }
 
-function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpandedChange, mapState, onMapChange, mapError, onExpressinhoReport }: Props) {
+function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpandedChange, mapState, onMapChange, mapError, onExpressinhoReport, initialPath }: Props) {
   const personal = user.role === 'supervisor';
   const [minimized, setMinimized] = useState(false);
-  const [path, setPath] = useState<PadeEntity[]>([]);
+  const [path, setPath] = useState<PadeEntity[]>(() => initialPath ?? []);
+  const panelRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!initialPath?.length) return;
+    const frame = requestAnimationFrame(() => panelRef.current?.querySelector<HTMLButtonElement>('button')?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [initialPath]);
   const [level, setLevel] = useState<'direct' | 'commercial'>('direct');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<PadeTeamSort>('gap');
@@ -213,7 +220,7 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
     {personal ? <UserRound size={18} /> : <Users size={18} />}<span>{personal ? 'Meu desempenho' : 'Equipe'}</span><ChevronRight size={16} />
   </button>;
 
-  return <aside className="pade-team" aria-labelledby="pade-team-title">
+  return <aside ref={panelRef} className="pade-team" aria-labelledby="pade-team-title">
     <header className="pade-team__header">
       <button type="button" className="pade-team__icon-button" onClick={() => path.length ? navigate(path.slice(0, -1)) : close()} aria-label={path.length ? 'Voltar ao nível anterior' : 'Voltar ao desempenho'}><ArrowLeft size={17} /></button>
       <span className="pade-team__icon">{personal ? <UserRound size={20} /> : <Users size={20} />}</span>
