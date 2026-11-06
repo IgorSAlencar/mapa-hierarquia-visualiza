@@ -9515,7 +9515,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
   return (
     <div className="relative h-full rounded-lg overflow-hidden">
-      <div ref={mapContainer} className="absolute inset-0" />
+      <div ref={mapContainer} data-map-canvas className="absolute inset-0" />
       {(
         tutorialMapDemoMode === 'agency-focus'
         || tutorialMapDemoMode === 'store-focus'
@@ -9575,7 +9575,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
       )}
       <div
         className={cn(
-          'absolute top-4 z-20 w-[min(95vw,380px)] transition-[left,opacity] duration-300',
+          'absolute top-4 z-20 w-[min(95vw,380px)] bg-transparent transition-[left] duration-300',
           padePortfolioActive && activeOverlayMarkerSelection?.kind === 'loja'
             && 'z-40 max-h-[calc(100%-2rem)] overflow-y-auto overscroll-contain lg:max-h-none lg:overflow-visible',
           leftManagementPanelExpanded
@@ -9827,7 +9827,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
             </button>
             ) : null}
           </div>
-          {(!(plannerMode && plannerAgencyFocus) || activeOverlayMarkerSelection?.kind === 'loja') && (
+          {!distanceAnalysisMode && (!(plannerMode && plannerAgencyFocus) || activeOverlayMarkerSelection?.kind === 'loja') && (
             <MapOverlayMarkerInfoPanel
               storeFilterCodAg={padePortfolioState || teamRouteMapState ? null : storeFilterCodAg}
               storeFilterAgencyName={padePortfolioState || teamRouteMapState ? null : storeFilterAgencyName}

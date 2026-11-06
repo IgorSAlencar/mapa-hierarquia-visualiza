@@ -14,6 +14,13 @@
   backdrop-filter: none !important;
 }
 
+/* Mantém o WebGL em uma camada estável quando overlays transparentes mudam.
+ * A promoção fica apenas no canvas, sem alterar a pilha dos popups/painéis. */
+[data-map-canvas] .mapboxgl-canvas {
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
 /* Design system para aplicação de mapa comercial */
 
 @layer base {

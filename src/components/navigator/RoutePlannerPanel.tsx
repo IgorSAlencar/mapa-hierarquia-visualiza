@@ -847,6 +847,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
   const bottomDock = (
     <section
       data-route-planner-bottom-dock
+      data-expressinho-platform
       className="pointer-events-auto absolute bottom-3 left-1/2 z-20 w-[min(900px,calc(100vw-24px))] -translate-x-1/2 overflow-hidden rounded-xl border border-slate-200 bg-white font-sans text-slate-700 shadow-xl shadow-slate-900/15"
     >
       <div className="border-b border-slate-200 bg-slate-50 px-3 py-2.5">
@@ -959,6 +960,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
     >
       <section
         data-route-planner-summary-dock
+        data-expressinho-platform
         data-tutorial="routes-summary"
         aria-label="Resumo do roteiro selecionado"
         className="route-summary-dock pointer-events-auto flex w-full flex-nowrap items-center justify-start gap-2 overflow-hidden rounded-2xl border border-slate-200 bg-white p-2.5 font-sans text-slate-700 shadow-2xl shadow-slate-900/20"
@@ -1060,7 +1062,8 @@ const RoutePlannerPanel: React.FC<Props> = ({
       setResultsMinimized(false);
     }}
     className={floatingSuggestion ? cn(
-      'absolute top-4 z-20 w-[min(250px,calc(100vw-102px))] transition-[right] duration-500 ease-out',
+      'absolute z-20 w-[min(320px,calc(100vw-102px))] transition-[right] duration-500 ease-out',
+      !resultsMinimized && viewportWidth < 1280 ? 'top-28' : 'top-4',
       resultsMinimized ? 'right-[86px]' : 'right-[calc(min(96vw,480px)+82px)]'
     ) : undefined}
   />;

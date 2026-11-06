@@ -8,10 +8,11 @@
   color: #334155;
 }
 
-.mini-pet__mover { position: absolute; top: 0; left: 0; width: 72px; height: 96px; will-change: transform; }
+/* Movimento 2D evita uma textura GPU transparente persistente sobre o WebGL. */
+.mini-pet__mover { position: absolute; top: 0; left: 0; width: 72px; height: 96px; background: transparent; }
 .mini-pet__character { position: relative; display: block; width: 72px; height: 96px; padding: 0; border: 0; background: transparent; cursor: pointer; pointer-events: auto; touch-action: manipulation; border-radius: 18px; -webkit-tap-highlight-color: transparent; }
 .mini-pet__sprite, .mini-pet__avatar { display: block; background-image: var(--mini-pet-sprites); background-repeat: no-repeat; background-size: 400% 200%; background-position: 0 100%; }
-.mini-pet__sprite { position: relative; width: 72px; height: 96px; transform-origin: center bottom; }
+.mini-pet__sprite { position: relative; width: 72px; height: 96px; transform-origin: center bottom; transform: translateY(var(--pet-ground-offset, 0px)); }
 .mini-pet__shadow { position: absolute; left: 18px; bottom: 0; width: 36px; height: 5px; border-radius: 50%; background: rgb(15 23 42 / 12%); transform: translateY(var(--pet-ground-offset, 0px)); }
 .mini-pet__mover[data-pose='walking'] .mini-pet__sprite { width: 66px; height: 88px; margin-left: 3px; top: 3px; background-image: var(--mini-pet-walk-sprites); background-size: 400% 300%; background-position: var(--pet-walk-column, 0%) var(--pet-walk-row, 0%); transform: translateY(calc(var(--pet-walk-offset-y, 0px) + var(--pet-ground-offset, 0px))); }
 .mini-pet__mover[data-pose='walking'][data-direction='left'] .mini-pet__sprite { transform: translateY(calc(var(--pet-walk-offset-y, 0px) + var(--pet-ground-offset, 0px))) scaleX(-1); }
@@ -49,8 +50,9 @@
 .mini-pet__action--enable { color: #0369a1; font-weight: 700; }
 .mini-pet__sleep { display: none; position: absolute; top: -8px; right: 2px; color: #58758c; font-family: ui-monospace, monospace; font-size: 11px; letter-spacing: 2px; }
 .mini-pet__mover[data-pose='resting'] .mini-pet__sleep { display: block; }
-.mini-pet__restore { position: absolute; bottom: 0; right: 0; display: flex; align-items: center; justify-content: center; gap: 4px; width: 104px; min-height: 40px; padding: 4px; border: 1px solid #e2e8f0; border-radius: 20px; background: #fff; color: #64748b; box-shadow: 0 2px 8px rgb(15 23 42 / 6%); font-size: 9px; white-space: nowrap; cursor: pointer; pointer-events: auto; }
-.mini-pet__restore:hover { color: #0369a1; border-color: #bae6fd; }
+.mini-pet__restore { position: absolute; bottom: 0; left: 4px; display: block; width: 64px; height: 64px; padding: 0; border: 0; background: transparent; cursor: pointer; pointer-events: auto; }
+.mini-pet__restore .expressinho-portrait { filter: drop-shadow(0 2px 0 rgb(15 23 42 / 18%)); }
+.mini-pet__restore:hover .expressinho-portrait { filter: drop-shadow(0 2px 0 #448b76); }
 .mini-pet__avatar { width: 18px; height: 24px; flex: none; }
 
 @keyframes mini-pet-wave {

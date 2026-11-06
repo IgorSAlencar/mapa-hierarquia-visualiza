@@ -56,9 +56,11 @@ try {
     } else if (url.pathname === '/api/pade/carteira') data = { generatedAt: new Date().toISOString(), basis: 'current', agencies: [], summary: { agencyCount: 0, storeCount: 0, unmappedAgencyCount: 0, unmappedStoreCount: 0 } };
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
   });
+  await page.clock.install();
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/.mini-pet-app.local/index.html`);
   await page.locator('[data-map-workspace] .mini-pet[data-ready="true"]').waitFor();
   const pet = page.getByRole('button', { name: 'Conversar com Expressinho' });
+  await page.clock.fastForward(60000);
   await page.waitForFunction(() => document.querySelector('.mini-pet')?.getAttribute('data-state') === 'walking');
   const start = await pet.boundingBox();
   await page.waitForTimeout(750);
@@ -75,23 +77,29 @@ try {
   // smaller fixture. No movement/jump interaction occurs during the crossing.
   await page.evaluate(()=>{Math.random=()=>0;});
   const now = new Date(); await page.clock.install({time:now}); await page.clock.pauseAt(new Date(+now+1000));
-  const phases = new Set(); let landed = false; let previousCrossing = ''; let capturedPull = false;
-  for(let step=0;step<1200;step++) {
-    await page.clock.runFor(100);
+  await page.evaluate(() => {
+    window.realClimbPhases = new Set(); window.realClimbLandedLeft = false;
+    const mover = document.querySelector('.mini-pet__mover');
+    new MutationObserver(() => {
+      if (mover.dataset.crossing) window.realClimbPhases.add(mover.dataset.crossing);
+      if (mover.dataset.crossing === 'land' && mover.getBoundingClientRect().right <= document.querySelector('.programs-hud').getBoundingClientRect().left) window.realClimbLandedLeft = true;
+    }).observe(mover, { attributes: true, attributeFilter: ['data-crossing'] });
+  });
+  let landed = false; let capturedPull = false;
+  for(let step=0;step<1500;step++) {
+    await page.clock.runFor(500);
     const sample = await page.evaluate(()=> {
       const root=document.querySelector('.mini-pet');const mover=root.querySelector('.mini-pet__mover');const hud=document.querySelector('.programs-hud');
       const box=mover.getBoundingClientRect();const h=hud.getBoundingClientRect();const workspace=root.parentElement.getBoundingClientRect();
-      return {x:box.x,y:box.y,crossing:mover.dataset.crossing,traversing:root.dataset.traversing==='true',floor:Number(root.dataset.floorY)+workspace.y,left:h.x,right:h.right,top:h.top,state:root.dataset.state};
+      return {x:box.x,y:box.y,crossing:mover.dataset.crossing,traversing:root.dataset.traversing==='true',floor:Number(root.dataset.floorY)+workspace.y,left:h.x,right:h.right,top:h.top,state:root.dataset.state,landedLeft:window.realClimbLandedLeft};
     });
     if(sample.traversing) {
-      phases.add(sample.crossing);
       if(!capturedPull&&sample.crossing==='pull'&&sample.x<sample.right+20&&sample.x>sample.left-80){capturedPull=true;await page.screenshot({path:path.join(directory,'actual-hud-climb.png')});}
     } else assert.equal(sample.y,sample.floor,'real App returns to its floor outside climbing');
-    if(previousCrossing==='land'&&!sample.traversing&&sample.x+72<=sample.left){landed=true;break;}
-    previousCrossing=sample.crossing;
+    if(sample.landedLeft&&!sample.traversing&&sample.x+72<=sample.left){landed=true;break;}
   }
   assert.ok(landed,'the Expressinho crosses the actual HUD and lands on its other side');
-  assert.deepEqual(phases,new Set(['prepare','reach','pull','cross','descend','land']));
+  assert.deepEqual(new Set(await page.evaluate(()=>[...window.realClimbPhases])),new Set(['prepare','reach','pull','cross','descend','land']));
   await page.clock.resume();
   await pet.click();
   await page.getByRole('dialog', { name: 'Expressinho', exact: true }).waitFor();
@@ -114,8 +122,8 @@ try {
     await page.evaluate(()=>document.activeElement instanceof HTMLElement&&document.activeElement.blur());
     await page.mouse.move(0,0);
     const samples=[];const instant=new Date();await page.clock.install({time:instant});await page.clock.pauseAt(new Date(+instant+1000));
-    for(let step=0;step<160;step++){
-      await page.clock.runFor(100);
+    for(let step=0;step<180;step++){
+      await page.clock.runFor(500);
       samples.push(await pet.boundingBox());
     }
     assert.ok(Math.max(...samples.map(s=>s.x))-Math.min(...samples.map(s=>s.x))>100, `Expressinho continues walking on ${width}px desktop with the HUD open`);

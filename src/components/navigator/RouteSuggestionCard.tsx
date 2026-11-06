@@ -4,6 +4,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { SUGGESTED_VISIT_MINUTES, SUGGESTION_MARGIN_MINUTES, type RouteSuggestionResult } from '@/lib/routeSuggestion';
+import ExpressinhoDialogue from '@/components/mini-pet/ExpressinhoDialogue';
 
 interface Props {
   result: RouteSuggestionResult | null;
@@ -39,6 +40,7 @@ export default function RouteSuggestionCard({
 }: Props) {
   const [collapsed, setCollapsed] = useState(compact);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [explanationOpen, setExplanationOpen] = useState(false);
   const fieldId = useId();
   const [hour, minute] = endTime.split(':');
   const ready = result?.status === 'ready';
@@ -46,23 +48,27 @@ export default function RouteSuggestionCard({
   const title = adjusted ? 'Roteiro ajustado' : 'Roteiro sugerido';
   const shownAgenda = adjusted ? agendaMinutes : result?.agendaMinutes ?? 0;
   const subtitle = busy ? 'Calculando visitas e percurso...' : adjusted ? 'Sua seleção foi preservada' : ready ? 'Você pode ajustar a seleção' : pending ? 'Aguardando as oportunidades...' : 'Revise os critérios da sugestão';
+  const message = pending ? (busy ? 'Estou comparando oportunidades e conferindo o tempo do percurso.' : 'Vou sugerir as visitas assim que as oportunidades estiverem disponíveis.')
+    : exceedsLimit ? 'Essa seleção passa do horário limite. Vamos ajustar as lojas ou o tempo disponível?'
+    : adjusted && metricsLoading ? 'Mantive sua seleção. Estou conferindo o tempo da agenda com essas lojas.'
+    : adjusted && metricsApproximate ? 'Sua seleção foi preservada. O tempo da agenda ainda é uma estimativa; revise o percurso antes de confirmar.'
+    : adjusted ? `Combinado: ${selectedCount} loja${selectedCount === 1 ? '' : 's'} na sua seleção. Você pode revisar ou pedir outra sugestão.`
+    : ready ? `Encontrei ${selectedCount} loja${selectedCount === 1 ? '' : 's'} para sua agenda até ${endTime}. Quer conferir as visitas?`
+    : result?.message || 'Revise o percurso e os critérios para sugerirmos suas visitas.';
+  const explanation = `Comparo o foco ${focus.toLocaleLowerCase('pt-BR')} com as oportunidades e o tempo por estrada. Reservo ${SUGGESTED_VISIT_MINUTES} min por visita e ${SUGGESTION_MARGIN_MINUTES} min de margem.${hasDestination ? ' Também considero o destino e o desvio permitido.' : ''}`;
 
   return (
-    <section data-route-suggestion aria-label="Roteiro sugerido" className={cn('pointer-events-auto relative isolate overflow-hidden rounded-2xl border border-slate-200 bg-white p-3.5 font-sans text-slate-700 shadow-lg shadow-slate-900/10', emphasize && 'route-intro-suggestion', className)}>
-      <div className="flex items-start gap-2.5">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-600">
-          {pending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-        </span>
-        <div className="min-w-0 flex-1">
-          <h3 className="text-xs font-semibold text-slate-900">{title}</h3>
-          <p className="mt-0.5 text-[11px] leading-snug text-slate-500">{collapsed && ready && !busy ? `${selectedCount} lojas · até ${endTime}` : subtitle}</p>
-        </div>
-        <button type="button" aria-label={collapsed ? 'Expandir sugestão de roteiro' : 'Recolher sugestão de roteiro'} aria-expanded={!collapsed} onClick={() => setCollapsed(value => !value)} className="-mr-1 -mt-1 rounded-lg p-1.5 text-slate-400 hover:bg-slate-50 hover:text-violet-600">
+    <section data-route-suggestion aria-label="Roteiro sugerido" className={cn('pointer-events-none relative font-sans text-slate-700', className)}>
+      <ExpressinhoDialogue compact announce portraitSide="right" boxClassName={cn('pointer-events-auto', emphasize && 'expressinho-dialogue__box--emphasized')}
+        context={<h3 className="flex items-center gap-1">{pending && <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden="true" />}{title}</h3>}
+        message={collapsed ? ready && !busy ? `${selectedCount} loja${selectedCount === 1 ? '' : 's'} · até ${endTime}` : subtitle : explanationOpen ? `${explanation}${!ready || adjusted || pending ? ` ${message}` : ''}` : message}
+        toolbar={<button type="button" aria-label={collapsed ? 'Expandir sugestão de roteiro' : 'Recolher sugestão de roteiro'} aria-expanded={!collapsed} onClick={() => setCollapsed(value => !value)}>
           {collapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <Minus className="h-3.5 w-3.5" />}
-        </button>
-      </div>
-      {!collapsed && <>
-        <div className="mt-3" aria-live="polite">
+        </button>}>
+        {!collapsed && <>
+        <button type="button" className="expressinho-dialogue__response" aria-expanded={explanationOpen} onClick={() => setExplanationOpen(value => !value)}>{explanationOpen ? 'Voltar à sugestão' : ready && !pending && !adjusted ? 'Como você escolheu?' : 'Como funciona a sugestão?'}</button>
+        <div className="w-full border-t border-slate-300/60 pt-2">
+        <div>
           {ready || adjusted ? <>
             <p className="text-xs font-semibold text-slate-900">{selectedCount} loja{selectedCount === 1 ? '' : 's'} {adjusted ? 'selecionada' : 'pré-selecionada'}{selectedCount === 1 ? '' : 's'}</p>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-500 tabular-nums">
@@ -71,12 +77,11 @@ export default function RouteSuggestionCard({
                 {!adjusted && ready && hasDestination && ` · +${result.detourMinutes} min de desvio`}
               </>}
             </p>
-          </> : !pending && <p className="text-[11px] leading-relaxed text-slate-500">{result?.message}</p>}
+          </> : null}
           {adjusted && result && !ready && !pending && <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">{result.message}</p>}
           {exceedsLimit && !busy && <p className="mt-1.5 text-[11px] text-amber-700">A seleção ultrapassa o horário limite. Ajuste as lojas ou a agenda.</p>}
         </div>
-        <p className="mt-2 text-[10px] leading-relaxed text-violet-600">Foco: {focus}</p>
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
           <button type="button" disabled={selectedCount === 0} onClick={onViewStores} className="text-[11px] font-medium text-violet-700 hover:text-violet-900 disabled:text-slate-400">Ver lojas</button>
           <Popover open={settingsOpen} onOpenChange={setSettingsOpen}>
             <PopoverTrigger asChild>
@@ -109,12 +114,14 @@ export default function RouteSuggestionCard({
                 </Select>
               </div>}
               <p className="mt-3 text-[11px] leading-relaxed text-slate-500">Saída às {startTime} · {SUGGESTED_VISIT_MINUTES} min por visita · {SUGGESTION_MARGIN_MINUTES} min de margem.</p>
-              <button type="button" disabled={busy} onClick={() => { setSettingsOpen(false); onRegenerate(); }} className="mt-3 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-violet-600 text-[11px] font-semibold text-white hover:bg-violet-700 disabled:opacity-50"><Sparkles className="h-3.5 w-3.5" />Refazer sugestão</button>
+              <button type="button" disabled={busy} onClick={() => { setSettingsOpen(false); onRegenerate(); }} className="mt-3 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-violet-600 text-[11px] font-semibold text-white hover:bg-violet-700 disabled:opacity-50"><Sparkles className="h-3.5 w-3.5" />Aplicar e refazer</button>
             </PopoverContent>
           </Popover>
-          {(adjusted || (!pending && !ready)) && <button type="button" disabled={busy} onClick={onRegenerate} className="text-[11px] font-medium text-violet-700 hover:text-violet-900 disabled:text-slate-400">{result?.status === 'unavailable' ? 'Tentar novamente' : 'Refazer sugestão'}</button>}
+          <button type="button" disabled={pending} aria-label={result?.status === 'unavailable' ? 'Tentar novamente' : 'Refazer sugestão'} onClick={onRegenerate} className="text-[11px] font-medium text-violet-700 hover:text-violet-900 disabled:text-slate-400">{result?.status === 'unavailable' ? 'Tentar novamente' : 'Refazer'}</button>
+        </div>
         </div>
       </>}
+      </ExpressinhoDialogue>
     </section>
   );
 }

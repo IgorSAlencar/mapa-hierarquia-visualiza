@@ -104,7 +104,7 @@ function ProgramsHudContent({ user, selection: controlled, onSelectionChange, on
   const scrollPrograms = (direction: -1 | 1) => scrollerRef.current?.scrollBy({ left: direction * 260, behavior: 'smooth' });
 
   return (
-    <aside className="programs-hud" ref={hudRef} aria-label="Painel de desempenho dos programas">
+    <aside data-expressinho-platform className="programs-hud" ref={hudRef} aria-label="Painel de desempenho dos programas">
       {hidden ? (
         <button className="programs-hud__restore" type="button" onClick={() => setHudHidden(false)}>
           <Eye size={16} aria-hidden="true" /> Mostrar desempenho

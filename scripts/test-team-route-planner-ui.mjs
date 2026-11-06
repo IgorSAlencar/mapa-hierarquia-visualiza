@@ -40,6 +40,7 @@ try {
     import TeamRoutePlannerPanel from '../src/components/navigator/TeamRoutePlannerPanel';
     import RoutePlanningJourney from '../src/components/navigator/RoutePlanningJourney';
     import RoutePlannerPanel from '../src/components/navigator/RoutePlannerPanel';
+    import { collectExpressinhoObstacles } from '../src/lib/expressinhoObstacles';
     import { canPlanTeamRoutes } from '../src/lib/teamRoutePlanning';
     import '../src/index.css';
     const OriginalMap = mapboxgl.Map;
@@ -50,6 +51,7 @@ try {
       this.on('load',()=>{ this.addSource('fixture-overlay',{type:'geojson',data:{type:'FeatureCollection',features:[]}}); this.addLayer({id:'structure-fixture',type:'circle',source:'fixture-overlay'}); });
     } };
     const markers = [];
+    window.collectRouteSurfaces = () => collectExpressinhoObstacles(document.querySelector('[data-map-workspace]'), null);
     const noop = () => {};
     function IndividualPlannerHarness() {
       const [generation,setGeneration] = useState(0), [origin,setOrigin] = useState(null), [destination,setDestination] = useState(null);
@@ -345,12 +347,14 @@ try {
   }
   // Gerar oportunidades limpa as camadas gerais, preservando o percurso e suas lojas.
   await page.goto(`${root}?role=supervisor&mode=individual`);
+  assert.equal(await page.locator('.route-planning-journey .expressinho-portrait').count(), 0);
   await page.getByRole('button', { name: 'Começar', exact: true }).click();
   await page.getByRole('button', { name: 'Continuar', exact: true }).click();
   await page.getByPlaceholder('Buscar agência por código ou nome...').fill('1234');
   await page.getByRole('option', { name: '1234 - Paulista', exact: true }).click();
   await page.getByPlaceholder('Buscar agência de destino...').fill('5678');
   await page.getByRole('option', { name: '5678 - Pinheiros', exact: true }).click();
+  assert.equal(await page.locator('.route-planning-journey [data-expressinho-dialogue]').count(), 0, 'the character is reserved for the recommendation card, not the setup steps');
   const agencyToggle = page.getByRole('button', { name: 'Mostrar agências no mapa', exact: true });
   const storeToggle = page.getByRole('button', { name: 'Mostrar lojas no mapa', exact: true });
   await agencyToggle.click();
@@ -358,6 +362,29 @@ try {
   await storeToggle.click();
   await page.waitForFunction(() => document.querySelector('[data-tutorial="map-stores-toggle"]')?.getAttribute('aria-pressed') === 'true');
   await page.getByRole('button', { name: 'Gerar oportunidades', exact: true }).click();
+  await page.locator('[data-route-planner-summary-dock]').waitFor();
+  assert.equal(await page.evaluate(() => {
+    const r=document.querySelector('[data-route-planner-summary-dock]').getBoundingClientRect(),w=document.querySelector('[data-map-workspace]').getBoundingClientRect();
+    return window.collectRouteSurfaces().some(rect=>Math.abs(rect.left-(r.left-w.left))<.5&&Math.abs(rect.right-(r.right-w.left))<.5&&Math.abs(rect.top-(r.top-w.top))<.5);
+  }),true,'the actual summary dock is one complete platform, including its plain metrics');
+  const suggestion = page.getByRole('region', { name: 'Roteiro sugerido', exact: true });
+  await suggestion.getByRole('status').filter({ hasText: /Encontrei \d+ loja/ }).waitFor();
+  await suggestion.getByRole('button', { name: 'Como você escolheu?' }).click();
+  assert.match(await suggestion.getByRole('status').textContent(), /40 min por visita e 20 min de margem/);
+  await suggestion.getByRole('button', { name: 'Voltar à sugestão' }).click();
+  await page.screenshot({ path: path.join(directory, 'individual-expressinho-rpg.png') });
+  await suggestion.getByRole('button', { name: 'Ver lojas', exact: true }).click();
+  await page.locator('[data-route-planner-results]').waitFor();
+  for (const width of [1366, 1024]) {
+    await page.setViewportSize({ width, height: 768 });
+    await page.waitForTimeout(700);
+    const card = await suggestion.boundingBox();
+    assert.ok(card.x >= 0 && card.x + card.width <= width && card.y + card.height <= 768, `RPG recommendation fits ${width}px with results open`);
+    const search = await page.getByPlaceholder('Estado, município, agência ou loja...').boundingBox();
+    assert.ok(!search || card.x + card.width <= search.x || card.x >= search.x + search.width || card.y >= search.y + search.height || card.y + card.height <= search.y, 'character dialogue does not cover map search');
+    assert.equal(await suggestion.locator('.expressinho-portrait').evaluate(image => image.src.endsWith('expressinho-portrait-v2.png') && image.complete && image.naturalWidth > 0), true);
+    await page.screenshot({ path: path.join(directory, `individual-expressinho-rpg-${width}.png`) });
+  }
   await page.waitForFunction(() => ['map-agencies-toggle','map-stores-toggle'].every(id => document.querySelector('[data-tutorial="'+id+'"]')?.getAttribute('aria-pressed') === 'false'));
   await page.waitForFunction(() => {
     const m = window.__teamRouteMap;

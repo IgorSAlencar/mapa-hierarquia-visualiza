@@ -1,0 +1,29 @@
+.expressinho-portrait { display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.expressinho-dialogue { --portrait-size: 64px; display: grid; grid-template-columns: var(--portrait-size) minmax(0, 1fr); align-items: start; gap: 12px; color: #34485f; font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; }
+.expressinho-dialogue__portrait { width: var(--portrait-size); aspect-ratio: 1; padding: 3px; border: 2px solid #33465c; background: #e8eeeb; box-shadow: 3px 3px 0 #c2d0cb; }
+.expressinho-dialogue__box { position: relative; min-width: 0; padding: 10px 12px; border: 2px solid #33465c; background: #fffdf5; box-shadow: inset 0 0 0 2px #fff, 3px 3px 0 #c7d0d5; }
+.expressinho-dialogue__box::before { content: ''; position: absolute; top: 18px; left: -7px; width: 8px; height: 8px; border-left: 2px solid #33465c; border-bottom: 2px solid #33465c; background: #fffdf5; transform: rotate(45deg); }
+.expressinho-dialogue--portrait-right { grid-template-columns: minmax(0, 1fr) var(--portrait-size); }
+.expressinho-dialogue--portrait-right .expressinho-dialogue__portrait { grid-column: 2; grid-row: 1; }
+.expressinho-dialogue--portrait-right .expressinho-dialogue__box { grid-column: 1; grid-row: 1; }
+.expressinho-dialogue--portrait-right .expressinho-dialogue__box::before { left: auto; right: -7px; transform: rotate(225deg); }
+.expressinho-dialogue__heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 14px; color: #357967; font-size: 10px; line-height: 1.3; letter-spacing: .08em; text-transform: uppercase; }
+.expressinho-dialogue__heading button { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin: -5px -6px -5px 0; padding: 0; border: 0; background: transparent; color: #64748b; cursor: pointer; }
+.expressinho-dialogue__context { margin-top: 4px; color: #64748b; font-size: 10px; line-height: 1.4; }
+.expressinho-dialogue__context h3 { margin: 0; font: inherit; font-weight: 700; color: #33465c; }
+.expressinho-dialogue .expressinho-dialogue__text { margin: 7px 0 0; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.expressinho-dialogue__responses { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-top: 9px; }
+.expressinho-dialogue__response { border: 0; padding: 3px 0; background: transparent; color: #26755f; font: inherit; font-size: 10px; line-height: 1.4; text-align: left; cursor: pointer; }
+.expressinho-dialogue__response::before { content: '▸ '; }
+.expressinho-dialogue__response:hover { color: #164f40; text-decoration: underline; text-underline-offset: 3px; }
+.expressinho-dialogue button:focus-visible { outline: 2px solid #0284c7; outline-offset: 3px; }
+.expressinho-dialogue--compact { --portrait-size: 48px; gap: 10px; }
+.expressinho-dialogue--compact .expressinho-dialogue__box { padding: 8px 10px; }
+.expressinho-dialogue__box--emphasized { animation: expressinho-dialogue-emphasis 1.2s ease-out; }
+@keyframes expressinho-dialogue-emphasis {
+  0%, 100% { border-color: #33465c; }
+  45% { border-color: #448b76; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .expressinho-dialogue__box--emphasized { animation: none; }
+}

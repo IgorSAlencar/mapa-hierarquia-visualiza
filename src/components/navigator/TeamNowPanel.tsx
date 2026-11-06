@@ -73,12 +73,12 @@ export default function TeamNowPanel({ onMapChange, selectedIds, onSelect, onRou
     finally { if (request === routeRequest.current) setOpening(null); }
   };
   return <section className="space-y-4 p-4" aria-label="Equipe agora" data-team-now>
-    <div className="rounded-xl border border-blue-100 bg-blue-50 p-3">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-bold text-blue-900">Localização prevista pela agenda</p>
-        <button type="button" onClick={refresh} disabled={loading} aria-label="Atualizar equipe" className="rounded-lg p-2 text-blue-700 hover:bg-blue-100 disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></button>
+    <div className="flex items-center justify-between gap-2">
+      <div className="min-w-0 text-[10px] leading-4 text-slate-500">
+        <p>Localização prevista pela agenda</p>
+        <p>{data ? `Atualizado às ${formatTeamNowUpdatedAt(data.generatedAt, data.timeZone)} · horário de Brasília` : 'Consultando a agenda da equipe…'}</p>
       </div>
-      <p className="mt-1 text-[11px] text-blue-700">{data ? `Atualizado às ${formatTeamNowUpdatedAt(data.generatedAt, data.timeZone)} · horário de Brasília` : 'Consultando a agenda da equipe…'}</p>
+      <button type="button" onClick={refresh} disabled={loading} aria-label="Atualizar equipe" title="Atualizar equipe" className="shrink-0 rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-blue-700 disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
     </div>
     {error && <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><AlertCircle className="mr-1 inline h-4 w-4" />{data ? 'Dados desatualizados. ' : ''}{error}<button type="button" className="mt-2 block font-bold underline" onClick={refresh}>Tentar novamente</button></div>}
     <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-label="Panorama da equipe">
@@ -126,8 +126,10 @@ export default function TeamNowPanel({ onMapChange, selectedIds, onSelect, onRou
       </div>
     </div>
     <div className="space-y-2">
-      <SelectField aria-label="Gerência da equipe" value={gerencia} onValueChange={(value) => { clearSelection(); setGerencia(value); setCoordenacao(''); }} options={[{ value: '', label: 'Todas as gerências' }, ...gerencias]} />
-      <SelectField aria-label="Ger. Comercial III da equipe" value={coordenacao} onValueChange={(value) => { clearSelection(); setCoordenacao(value); }} options={[{ value: '', label: 'Todos os Ger. Comercial III' }, ...coordenacoes]} />
+      <div className="grid grid-cols-2 gap-2">
+        <SelectField aria-label="Gerência da equipe" className="px-2 text-[11px]" value={gerencia} onValueChange={(value) => { clearSelection(); setGerencia(value); setCoordenacao(''); }} options={[{ value: '', label: 'Todas as gerências' }, ...gerencias]} />
+        <SelectField aria-label="Ger. Comercial III da equipe" className="px-2 text-[11px]" value={coordenacao} onValueChange={(value) => { clearSelection(); setCoordenacao(value); }} options={[{ value: '', label: 'Todos os Ger. Comercial III' }, ...coordenacoes]} />
+      </div>
       <label className="relative block"><Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" /><input aria-label="Buscar Ger. Comercial" value={query} onChange={(event) => { clearSelection(); setQuery(event.target.value); }} placeholder="Buscar Ger. Comercial" className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs" /></label>
       {status && <button type="button" onClick={() => { clearSelection(); setStatus(''); }} className="text-xs font-semibold text-blue-700">Mostrar todas as situações</button>}
     </div>
@@ -150,7 +152,7 @@ export default function TeamNowPanel({ onMapChange, selectedIds, onSelect, onRou
       {data && items.length === 0 && <p className="p-4 text-xs text-slate-500">Nenhum gerente neste filtro.</p>}
       {items.map((item) => <button type="button" key={item.id} aria-pressed={selectedIds.includes(item.id)} onClick={() => select([item.id])} className={`flex w-full items-start gap-2 border-b px-3 py-3 text-left last:border-0 hover:bg-blue-50 ${selectedIds.includes(item.id) ? 'bg-blue-50' : ''}`}>
         <MapPin className="mt-0.5 h-4 w-4 shrink-0" style={{ color: TEAM_NOW_COLORS[item.status] }} />
-        <span className="min-w-0"><strong className="block text-xs text-slate-900">{item.owner.nome}</strong><span className="mt-1 block text-[11px] text-slate-600">{TEAM_NOW_LABELS[item.status]}</span>{item.reason && <span className="mt-1 block text-[11px] text-slate-500">{item.reason}</span>}</span>
+        <span className="min-w-0"><strong className="block text-xs text-slate-900">{item.owner.descricaoSupervisao || `Região ${item.owner.chaveSupervisao}`}</strong><span className="mt-0.5 block text-[11px] text-slate-500">{item.owner.nome}</span><span className="mt-1 block text-[11px] text-slate-600">{TEAM_NOW_LABELS[item.status]}</span>{item.reason && <span className="mt-1 block text-[11px] text-slate-500">{item.reason}</span>}</span>
       </button>)}
     </div>
   </section>;

@@ -220,7 +220,7 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
     {personal ? <UserRound size={18} /> : <Users size={18} />}<span>{personal ? 'Meu desempenho' : 'Equipe'}</span><ChevronRight size={16} />
   </button>;
 
-  return <aside ref={panelRef} className="pade-team" aria-labelledby="pade-team-title">
+  return <aside ref={panelRef} data-expressinho-platform className="pade-team" aria-labelledby="pade-team-title">
     <header className="pade-team__header">
       <button type="button" className="pade-team__icon-button" onClick={() => path.length ? navigate(path.slice(0, -1)) : close()} aria-label={path.length ? 'Voltar ao nível anterior' : 'Voltar ao desempenho'}><ArrowLeft size={17} /></button>
       <span className="pade-team__icon">{personal ? <UserRound size={20} /> : <Users size={20} />}</span>

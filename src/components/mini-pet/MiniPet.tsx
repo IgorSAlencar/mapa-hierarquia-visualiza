@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
-import { EyeOff, Moon, Play, X } from 'lucide-react';
+import { Minus, Moon, Play, X } from 'lucide-react';
 import { isPetPathClear, isPetPositionFree, type PetPoint, type PetWorld } from '@/lib/miniPet';
-import { chooseHorizontalDestination, findHorizontalHome, planObstacleCrossing, sampleObstacleCrossing, crossingStillExists, type ObstacleCrossing } from '@/lib/expressinhoPlatformer';
+import { chooseCalmDestination, chooseHorizontalDestination, findHorizontalHome, planObstacleCrossing, sampleObstacleCrossing, crossingStillExists, supportingPlatform, type ObstacleCrossing } from '@/lib/expressinhoPlatformer';
+import { collectExpressinhoObstacles } from '@/lib/expressinhoObstacles';
 import { drawExpressinhoClimb } from '@/lib/expressinhoClimbFrames';
 import './miniPet.css';
 import type { ExpressinhoReport } from '@/lib/expressinhoInsights';
 import ExpressinhoInsights from './ExpressinhoInsights';
+import { EXPRESSINHO_PORTRAIT, ExpressinhoPortrait } from './ExpressinhoDialogue';
 
 type Preference = 'active' | 'resting' | 'hidden';
 type Pose = 'idle' | 'walking' | 'waving' | 'resting' | 'climbing';
@@ -20,6 +22,8 @@ const WALK_STRIDE = 48;
 // Generated rows have slightly different sole baselines; align their planted feet.
 const WALK_ROW_OFFSETS = [0, 1.05, 2.74];
 const WIDTH = 72;
+const FIRST_WALK_DELAY = 30000;
+const REST_BETWEEN_WALKS = 30000;
 const REACTIONS: { pose: Pose; duration: number; text?: string }[] = [
   { pose: 'waving', duration: 2600, text: 'Oi! Vim te fazer companhia.' },
   { pose: 'idle', duration: 2000 },
@@ -67,7 +71,7 @@ export default function MiniPet({ performance = null }: { performance?: Expressi
   const climbCanvas = useRef<HTMLCanvasElement>(null);
   const climbImage = useRef<HTMLImageElement | null>(null);
   const direction = useRef(-1);
-  const life = useRef({ pose: 'idle' as Pose, until: 0, target: null as PetPoint | null, approach: null as ObstacleCrossing | null, crossing: null as ObstacleCrossing | null, crossingElapsed: 0, climbFrame: 0, groundOffset: 0, speed: 48, reaction: 0, nextSpeechAt: 0, walkedDistance: 0 });
+  const life = useRef({ pose: 'idle' as Pose, until: 0, reactionUntil: 0, roamGoal: null as PetPoint | null, target: null as PetPoint | null, approach: null as ObstacleCrossing | null, crossing: null as ObstacleCrossing | null, crossingElapsed: 0, climbFrame: 0, groundOffset: 0, speed: 26, reaction: 0, nextSpeechAt: 0, walkedDistance: 0 });
   const returningFocus = useRef(false);
   const menuId = useId();
 
@@ -82,9 +86,9 @@ export default function MiniPet({ performance = null }: { performance?: Expressi
 
   useEffect(() => {
     let loaded = 0;
-    const images = [SPRITES, WALK_SPRITES, CLIMB_SPRITES].map((src) => {
+    const images = [SPRITES, WALK_SPRITES, CLIMB_SPRITES, EXPRESSINHO_PORTRAIT].map((src) => {
       const image = new Image();
-      image.onload = () => { if (++loaded === 3) setReady(true); };
+      image.onload = () => { if (++loaded === 4) setReady(true); };
       if (src === CLIMB_SPRITES) climbImage.current = image;
       image.src = src;
       return image;
@@ -110,12 +114,7 @@ export default function MiniPet({ performance = null }: { performance?: Expressi
     if (!workspace) return;
     const measure = () => {
       const bounds = workspace.getBoundingClientRect();
-      const obstacles = Array.from(workspace.querySelectorAll<HTMLElement>(
-        'button, input, select, aside, nav, [role="dialog"], [role="complementary"], [data-tutorial="main-navigation"], .programs-hud, .programs-hud__detail, [data-route-planner-bottom-dock], [data-map-bottom-controls]'
-      )).filter((element) => !root.current?.contains(element) && element.getClientRects().length > 0)
-        .map((element) => element.getBoundingClientRect())
-        .filter((rect) => rect.width > 0 && rect.height > 0)
-        .map((rect) => ({ left: rect.left - bounds.left, top: rect.top - bounds.top, right: rect.right - bounds.left, bottom: rect.bottom - bounds.top }));
+      const obstacles = collectExpressinhoObstacles(workspace, root.current);
       const next: PetWorld = { width: bounds.width, height: bounds.height, obstacles };
       setWorld((previous) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
     };
@@ -138,18 +137,21 @@ export default function MiniPet({ performance = null }: { performance?: Expressi
     const layoutChanged = measuredWorld.current !== world;
     measuredWorld.current = world;
     const crossingValid = currentLife.crossing && crossingStillExists(currentLife.crossing, world);
+    const unsupported = position.current && !currentLife.crossing && Math.abs(position.current.y - (world.height - 108)) > .5 && !supportingPlatform(world, position.current);
     // Hand contact intentionally overlaps the obstacle edge. Preserve an ongoing
     // climb across measurements and pauses; rehome only when its platform changes.
     const stranded = layoutChanged && position.current && !currentLife.crossing && !chooseHorizontalDestination(world, position.current, () => .5);
-    if (preference === 'hidden' || !position.current || stranded || (currentLife.crossing ? !crossingValid : !isPetPositionFree(position.current, world))) {
-      const near = position.current ? { x: position.current.x, y: floorY.current ?? position.current.y } : undefined;
+    if (preference === 'hidden' || !position.current || unsupported || stranded || (currentLife.crossing ? !crossingValid : !isPetPositionFree(position.current, world))) {
+      const near = position.current ? { x: position.current.x, y: world.height - 108 } : undefined;
       position.current = findHorizontalHome(world, preference === 'hidden' ? undefined : near);
       floorY.current = position.current?.y ?? null;
       currentLife.target = null;
+      currentLife.roamGoal = null;
       currentLife.approach = null;
       currentLife.crossing = null;
       currentLife.groundOffset = 0;
       currentLife.pose = 'idle';
+      currentLife.until = 0;
     }
     setHasSpace(!!position.current);
     if (!position.current) return;
@@ -170,7 +172,13 @@ export default function MiniPet({ performance = null }: { performance?: Expressi
     layoutBubbles.current = arrangeBubbles;
     const paint = (pose: Pose) => {
       const point = position.current!;
-      node.style.transform = `translate3d(${point.x}px, ${point.y}px, 0)`;
+      const support = supportingPlatform(world, point);
+      if (!currentLife.crossing) currentLife.groundOffset = support ? 15 : 0;
+      node.dataset.supported = String(!!support);
+      node.dataset.supportLeft = support ? String(support.left) : '';
+      node.dataset.supportRight = support ? String(support.right) : '';
+      node.dataset.supportTop = support ? String(support.top) : '';
+      node.style.transform = `translate(${point.x}px, ${point.y}px)`;
       node.dataset.pose = pose;
       node.dataset.direction = direction.current < 0 ? 'left' : 'right';
       node.dataset.crossing = currentLife.crossing ? sampleObstacleCrossing(currentLife.crossing, currentLife.crossingElapsed).phase : '';
@@ -206,22 +214,28 @@ export default function MiniPet({ performance = null }: { performance?: Expressi
     }
     // Keep valid routes across layout measurements instead of restarting the pet each second.
     if (!currentLife.crossing && currentLife.target) {
-      currentLife.approach = isPetPathClear(position.current, currentLife.target, world) ? null : planObstacleCrossing(world, position.current, currentLife.target);
-      if (!currentLife.approach && !isPetPathClear(position.current, currentLife.target, world)) currentLife.target = null;
+      const needsTraversal = position.current.y !== currentLife.target.y || !isPetPathClear(position.current, currentLife.target, world);
+      currentLife.approach = needsTraversal ? planObstacleCrossing(world, position.current, currentLife.target) : null;
+      if (needsTraversal && !currentLife.approach) currentLife.target = null;
     }
     if (!currentLife.target && !currentLife.crossing) {
-      currentLife.pose = 'idle';
-      currentLife.until = window.performance.now() + 850;
+      if (!currentLife.until) {
+        currentLife.pose = 'idle';
+        currentLife.until = window.performance.now() + FIRST_WALK_DELAY;
+      }
     }
     let frame = 0;
+    let idleTimer = 0;
     let previousTime = 0;
     const arrive = (time: number) => {
       const reaction = REACTIONS[currentLife.reaction % REACTIONS.length];
       currentLife.reaction += 1;
       currentLife.target = null;
       currentLife.approach = null;
+      if (currentLife.roamGoal && Math.hypot(currentLife.roamGoal.x - position.current!.x, currentLife.roamGoal.y - position.current!.y) < 1) currentLife.roamGoal = null;
       currentLife.pose = reaction.pose;
-      currentLife.until = time + reaction.duration + Math.random() * 1200;
+      currentLife.reactionUntil = time + reaction.duration;
+      currentLife.until = time + REST_BETWEEN_WALKS + Math.random() * 25000;
       if (reaction.text && time >= currentLife.nextSpeechAt) {
         const report = performanceRef.current;
         setSpeech(report ? report.insights[insightIndex.current++ % report.insights.length].text : reaction.text);
@@ -242,9 +256,10 @@ export default function MiniPet({ performance = null }: { performance?: Expressi
         if (sample.walking) currentLife.walkedDistance += Math.abs(sample.point.x - previous.x);
         if (sample.done) {
           currentLife.crossing = null;
+          floorY.current = position.current.y;
           currentLife.groundOffset = 0;
           currentLife.pose = 'walking';
-          currentLife.approach = currentLife.target && !isPetPathClear(position.current, currentLife.target, world) ? planObstacleCrossing(world, position.current, currentLife.target) : null;
+          currentLife.approach = currentLife.target && (position.current.y !== currentLife.target.y || !isPetPathClear(position.current, currentLife.target, world)) ? planObstacleCrossing(world, position.current, currentLife.target) : null;
         }
       } else if (currentLife.target) {
         const point = position.current!;
@@ -273,24 +288,33 @@ export default function MiniPet({ performance = null }: { performance?: Expressi
             currentLife.pose = 'walking';
           } else {
             currentLife.target = null;
+            currentLife.roamGoal = null;
             currentLife.approach = null;
             currentLife.pose = 'idle';
-            currentLife.until = time + 1000;
+            currentLife.until = time + REST_BETWEEN_WALKS;
           }
         }
       } else if (time >= currentLife.until) {
-        currentLife.target = chooseHorizontalDestination(world, position.current!);
-        currentLife.approach = currentLife.target && !isPetPathClear(position.current!, currentLife.target, world) ? planObstacleCrossing(world, position.current!, currentLife.target) : null;
-        currentLife.speed = 42 + Math.random() * 16;
+        if (currentLife.roamGoal && (!isPetPositionFree(currentLife.roamGoal, world) || (currentLife.roamGoal.y !== world.height - 108 && !supportingPlatform(world, currentLife.roamGoal)))) currentLife.roamGoal = null;
+        currentLife.roamGoal ??= chooseHorizontalDestination(world, position.current!);
+        currentLife.target = chooseCalmDestination(world, position.current!, Math.random, currentLife.roamGoal);
+        if (!currentLife.target) currentLife.roamGoal = null;
+        currentLife.approach = currentLife.target && (position.current!.y !== currentLife.target.y || !isPetPathClear(position.current!, currentLife.target, world)) ? planObstacleCrossing(world, position.current!, currentLife.target) : null;
+        currentLife.speed = 24 + Math.random() * 6;
         currentLife.pose = currentLife.target ? 'walking' : 'idle';
-        currentLife.until = time + 2500;
+        currentLife.until = time + REST_BETWEEN_WALKS;
+      } else if (time >= currentLife.reactionUntil) {
+        currentLife.pose = 'idle';
       }
       paint(currentLife.pose);
-      frame = requestAnimationFrame(tick);
+      if (!currentLife.target && !currentLife.crossing && currentLife.until > time) {
+        const nextChange = Math.min(currentLife.until, currentLife.reactionUntil > time ? currentLife.reactionUntil : currentLife.until);
+        idleTimer = window.setTimeout(() => { frame = requestAnimationFrame(tick); }, Math.min(1000, Math.max(16, nextChange - time)));
+      } else frame = requestAnimationFrame(tick);
     };
     paint(currentLife.pose);
     frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    return () => { cancelAnimationFrame(frame); window.clearTimeout(idleTimer); };
   }, [world, preference, motionPaused, reducedMotion, hovered, focused, menuOpen, pageVisible]);
 
   useEffect(() => {
@@ -354,8 +378,8 @@ export default function MiniPet({ performance = null }: { performance?: Expressi
           if (!event.currentTarget.contains(event.relatedTarget as Node)) { setFocused(false); setMenuOpen(false); }
         }}>
         {preference === 'hidden' ? (
-          <button ref={restore} className="mini-pet__restore" type="button" aria-label="Mostrar Expressinho" onClick={() => changePreference('active')}>
-            <span className="mini-pet__avatar" aria-hidden="true" /><span>Expressinho</span>
+          <button ref={restore} className="mini-pet__restore" type="button" aria-label="Mostrar Expressinho" title="Expressinho · retomar passeio" onClick={() => changePreference('active')}>
+            <ExpressinhoPortrait />
           </button>
         ) : (
           <>
@@ -382,7 +406,7 @@ export default function MiniPet({ performance = null }: { performance?: Expressi
                 {preference === 'resting' ? <Play size={14} aria-hidden="true" /> : <Moon size={14} aria-hidden="true" />}
                 {preference === 'resting' ? 'Retomar passeio' : 'Pausar passeio'}
               </button>
-              <button type="button" className="mini-pet__action" onClick={() => changePreference('hidden')}><EyeOff size={14} aria-hidden="true" />Ocultar Expressinho</button>
+              <button type="button" className="mini-pet__action" onClick={() => changePreference('hidden')}><Minus size={14} aria-hidden="true" />Minimizar Expressinho</button>
               </div>
             </div>}
           </>

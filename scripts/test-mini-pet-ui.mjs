@@ -16,7 +16,10 @@ await mkdir(directory, { recursive: true });
 const character = (target) => target.getByRole('button', { name: 'Conversar com Expressinho', exact: true });
 const dialog = (target) => target.getByRole('dialog', { name: 'Expressinho', exact: true });
 const ready = (target) => target.locator('.mini-pet[data-ready="true"]').waitFor({ state: 'visible' });
-const state = (target, value) => target.waitForFunction((next) => document.querySelector('.mini-pet')?.dataset.state === next, value);
+const state = async (target, value) => {
+  if (value === 'walking') await target.clock.fastForward(60000);
+  return target.waitForFunction((next) => document.querySelector('.mini-pet')?.dataset.state === next, value);
+};
 const intersects = (a, b) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 async function assertStationary(target, label, duration = 450) {
   const before = await character(target).boundingBox();
@@ -37,8 +40,8 @@ async function checkAutonomousLife(target, url, withInsights = false) {
   await ready(target);
   const samples = []; const states = new Set(); let speechSeen = false; let jumpSeen = false;
   const speechStarts = [];
-  // No mouse, keyboard, focus or click occurs during these two virtual minutes.
-  for (let step = 0; step < (withInsights ? 480 : 240); step += 1) {
+  // Observe several calm outings without mouse, keyboard, focus or clicks.
+  for (let step = 0; step < (withInsights ? 1200 : 900); step += 1) {
     await target.clock.runFor(500);
     const sample = await target.evaluate(() => {
       const pet = document.querySelector('.mini-pet__character');
@@ -168,7 +171,7 @@ try {
       \`}</style>
         <header className="preview-header"><span className="preview-logo">M</span><div><strong>Mapa de atuação</strong><small>Prévia local · Expressinho</small></div></header>
         <main data-map-workspace className="preview-map">
-          <div className="preview-region" /><span className="preview-location">São Paulo</span>
+          <div className="preview-region" data-expressinho-ignore /><span className="preview-location">São Paulo</span>
           <div className="preview-topline">Visão geral dos territórios</div>
           <button type="button" className="preview-marker" aria-label="Ponto do mapa" onClick={() => { window.mapClicks = (window.mapClicks || 0) + 1; }}>•</button>
           <div className="programs-hud" data-test-obstacle><span style={{ color: '#16a34a' }}>●</span> Programas no mapa</div>
@@ -192,6 +195,7 @@ try {
   await page.close();
   page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await watch(page);
+  await page.clock.install();
   await page.goto(url);
   await ready(page);
   const spriteAlpha = await page.locator('.mini-pet__sprite').evaluate(async (element) => {
@@ -259,7 +263,7 @@ try {
   await page.getByRole('button', { name: 'Ponto do mapa', exact: true }).click();
   await state(page, 'walking');
   await character(page).click();
-  await page.getByRole('button', { name: 'Ocultar Expressinho', exact: true }).click();
+  await page.getByRole('button', { name: 'Minimizar Expressinho', exact: true }).click();
   const restore = page.getByRole('button', { name: 'Mostrar Expressinho', exact: true });
   await restore.waitFor();
   assert.equal(await character(page).count(), 0);
@@ -293,9 +297,13 @@ try {
   await page.waitForTimeout(650);
   const enabledEnd = await character(page).boundingBox();
   assert.ok(Math.hypot(enabledEnd.x - enabledStart.x, enabledEnd.y - enabledStart.y) > 8, 'explicit pet motion choice overrides reduced motion without changing the system');
-  const enabledFrame = await page.locator('.mini-pet__mover').getAttribute('data-walk-frame');
-  await page.waitForTimeout(200);
-  assert.notEqual(await page.locator('.mini-pet__mover').getAttribute('data-walk-frame'), enabledFrame, 'walking frames advance with the motion choice');
+  // The actor may reach a panel during this check and switch from walking to climbing.
+  const enabledFrame = await page.locator('.mini-pet__mover').evaluate(node => `${node.dataset.pose}:${node.dataset.pose === 'climbing' ? node.dataset.climbFrame : node.dataset.walkFrame}`);
+  await page.waitForFunction(before => {
+    const node = document.querySelector('.mini-pet__mover');
+    const pose = node?.dataset.pose;
+    return ['walking', 'climbing'].includes(pose) && `${pose}:${pose === 'climbing' ? node.dataset.climbFrame : node.dataset.walkFrame}` !== before;
+  }, enabledFrame, { timeout: 10000 });
   await page.reload();
   await ready(page);
   await state(page, 'walking');
@@ -332,7 +340,7 @@ try {
   await noStorage.getByRole('button', { name: 'Pausar passeio', exact: true }).click();
   await state(noStorage, 'resting');
   await character(noStorage).click();
-  await noStorage.getByRole('button', { name: 'Ocultar Expressinho', exact: true }).click();
+  await noStorage.getByRole('button', { name: 'Minimizar Expressinho', exact: true }).click();
   await noStorage.getByRole('button', { name: 'Mostrar Expressinho', exact: true }).click();
   await character(noStorage).waitFor();
   await noStorage.close();

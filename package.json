@@ -4,9 +4,12 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "test:map-overlay-transparency": "node scripts/test-map-overlay-transparency.mjs",
     "test:mini-pet": "node --experimental-strip-types --test src/lib/miniPet.test.ts",
     "test:expressinho-platformer": "node --experimental-strip-types --test src/lib/expressinhoPlatformer.test.ts",
     "test:expressinho-platformer-ui": "node scripts/test-expressinho-platformer.mjs",
+    "test:expressinho-dialogue": "node scripts/test-expressinho-dialogue.mjs",
+    "test:expressinho-surfaces": "node scripts/test-expressinho-surfaces.mjs",
     "test:expressinho-insights": "node --experimental-strip-types --test src/lib/expressinhoInsights.test.ts",
     "test:expressinho-walk": "node scripts/test-expressinho-walk.mjs",
     "test:mini-pet-ui": "node scripts/test-mini-pet-ui.mjs",
