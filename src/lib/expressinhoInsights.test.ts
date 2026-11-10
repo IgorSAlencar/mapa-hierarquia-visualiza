@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildExpressinhoReport } from './expressinhoInsights.ts';
+import { buildExpressinhoReport, pickExpressinhoAnnouncement } from './expressinhoInsights.ts';
 import type { PadeTeamData } from './padeTeam';
 import type { PadeMetric } from './padePerformance';
 
@@ -66,4 +66,22 @@ test('dados ausentes não geram insights; contexto e chave mudam por usuário, m
   assert.notEqual(first.key, buildExpressinhoReport(source, 'monthly', '456')!.key);
   source.period = null; assert.equal(buildExpressinhoReport(source, 'monthly', '123'), null);
   source.period = '2026-13'; assert.equal(buildExpressinhoReport(source, 'monthly', '123'), null);
+});
+
+test('falas automáticas usam indicadores e não repetem o mesmo resultado ao reabrir o painel', () => {
+  const source = data();
+  const report = buildExpressinhoReport(source, 'monthly', '123')!;
+  const spoken = new Set<string>();
+  const first = pickExpressinhoAnnouncement(report, spoken)!;
+  assert.match(first.text, /20%.*Faltam 80/);
+  spoken.add(first.key);
+  const second = pickExpressinhoAnnouncement(report, spoken)!;
+  assert.match(second.text, /por dia útil/);
+  spoken.add(second.key);
+  assert.equal(pickExpressinhoAnnouncement({ ...report, key: 'reopened' }, spoken), null);
+  source.product!.monthly = metric(25);
+  assert.match(pickExpressinhoAnnouncement(buildExpressinhoReport(source, 'monthly', '123'), spoken)!.text, /25%.*Faltam 75/);
+  source.product!.monthly.status = 'missing_data';
+  assert.equal(pickExpressinhoAnnouncement(buildExpressinhoReport(source, 'monthly', '123'), spoken), null);
+  assert.equal(pickExpressinhoAnnouncement(null, spoken), null);
 });

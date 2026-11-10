@@ -7,6 +7,17 @@ export interface ExpressinhoReport {
   context: string; insights: ExpressinhoInsight[]; note: string;
 }
 
+/** Speak about real changes once per session; missing data stays in the manual conversation. */
+export function pickExpressinhoAnnouncement(report: ExpressinhoReport | null, spoken: ReadonlySet<string>): { key: string; text: string } | null {
+  if (!report) return null;
+  for (const insight of report.insights) {
+    if (insight.id === 'unavailable') continue;
+    const key = JSON.stringify([report.owner, report.indicator, report.period, report.view, insight.id, insight.text]);
+    if (!spoken.has(key)) return { key, text: insight.text };
+  }
+  return null;
+}
+
 /** Uses the same metric and business-day calculation as Meu desempenho. */
 export function buildExpressinhoReport(data: PadeTeamData | undefined, view: PadeView, owner: string): ExpressinhoReport | null {
   const product = data?.product;

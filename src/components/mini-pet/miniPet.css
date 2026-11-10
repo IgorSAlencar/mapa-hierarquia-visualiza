@@ -20,6 +20,11 @@
 .mini-pet__mover[data-pose='climbing'] .mini-pet__sprite { visibility: hidden; }
 .mini-pet__mover[data-pose='climbing'] .mini-pet__climb { display: block; }
 .mini-pet__mover[data-direction='left'] .mini-pet__climb { transform: translateY(var(--pet-ground-offset, 0px)) scaleX(-1); }
+.mini-pet__held { display: none; position: absolute; left: -12px; top: -12px; width: 96px; height: 120px; pointer-events: none; }
+.mini-pet__mover[data-pose='held'] .mini-pet__sprite { visibility: hidden; }
+.mini-pet__mover[data-pose='held'] .mini-pet__held { display: block; }
+.mini-pet[data-held='true'] .mini-pet__character { cursor: grabbing; }
+.mini-pet[data-held='true'] .mini-pet__shadow { opacity: .18; transform: translateY(10px) scale(.6); }
 /* Hands may overlap the ledge; controls underneath remain clickable throughout. */
 .mini-pet[data-traversing='true'][data-running='true'] .mini-pet__character { pointer-events: none; }
 .mini-pet__mover[data-crossing='reach'] .mini-pet__shadow,
@@ -28,6 +33,10 @@
 .mini-pet__mover[data-pose='waving'] .mini-pet__sprite { animation: mini-pet-wave .65s steps(1, end) 3; background-position: 33.333333% 100%; }
 .mini-pet__mover[data-pose='resting'] .mini-pet__sprite { background-position: 100% 100%; }
 .mini-pet__character:focus-visible, .mini-pet button:focus-visible { outline: 2px solid #0284c7; outline-offset: 3px; }
+.mini-pet__character { touch-action: none; user-select: none; }
+.mini-pet[data-dragging='true'] .mini-pet__character { cursor: grabbing; }
+.mini-pet[data-dragging='true'] .mini-pet__shadow { opacity: .25; transform: translateY(10px) scale(.75); }
+.mini-pet[data-falling='true'] .mini-pet__character { pointer-events: none; }
 
 .mini-pet__menu, .mini-pet__speech { position: absolute; left: var(--pet-bubble-left, -77px); width: 226px; padding: 9px 11px; border: 2px solid #33465c; border-radius: 3px; background: #fffdf5; box-shadow: 4px 4px 0 rgb(36 55 77 / 18%); font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; }
 .mini-pet__menu { top: var(--pet-menu-top, -153px); pointer-events: auto; }

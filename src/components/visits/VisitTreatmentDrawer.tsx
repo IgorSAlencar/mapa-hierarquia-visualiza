@@ -19,6 +19,8 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Progress } from '@/components/ui/progress';
 import { Textarea } from '@/components/ui/textarea';
+import { TimePicker } from '@/components/ui/time-picker';
+import HistoricalPeriodDatePicker from '@/components/navigator/HistoricalPeriodDatePicker';
 import { cn } from '@/lib/utils';
 import { randomUuid } from '@/lib/randomUuid';
 import type { VisitRoute, VisitStop } from '@/data/visitRoutes';
@@ -441,6 +443,7 @@ const VisitTreatmentDrawer: React.FC<VisitTreatmentDrawerProps> = ({
     : 0;
   const productsComplete = visit ? areVisitProductsComplete(visit.products) : false;
   const terminal = visit ? isTerminalVisitStatus(visit.status) : false;
+  const completionError = step === 2 && visit && draft && !terminal ? error : null;
 
   return (
     <aside
@@ -530,7 +533,7 @@ const VisitTreatmentDrawer: React.FC<VisitTreatmentDrawerProps> = ({
             <Loader2 className="mr-2 h-5 w-5 animate-spin" /> Carregando visita...
           </div>
         )}
-        {!loading && error && (
+        {!loading && error && !completionError && (
           <div role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
             {error}
           </div>
@@ -588,35 +591,23 @@ const VisitTreatmentDrawer: React.FC<VisitTreatmentDrawerProps> = ({
                       </div>
                     </div>
                     <div className="grid gap-3 p-4 sm:grid-cols-2">
-                      <Field label="Data da visita">
-                        <input
-                          className="field"
-                          type="date"
-                          value={draft.visitDate}
-                          onChange={(event) => {
-                            const date = event.target.value;
-                            patchDraft({
-                              visitDate: date,
-                              startedAt: combineLocalDateTime(date, localTimeInput(draft.startedAt)),
-                            });
-                          }}
-                        />
-                      </Field>
-                      <Field label="Horário do check-in">
-                        <input
-                          className="field"
-                          type="time"
-                          value={localTimeInput(draft.startedAt)}
-                          onChange={(event) => patchDraft({
-                            startedAt: combineLocalDateTime(
-                              draft.visitDate || today(),
-                              event.target.value
-                            ),
-                          })}
-                        />
-                      </Field>
+                      <HistoricalPeriodDatePicker
+                        label="Data da visita"
+                        value={draft.visitDate}
+                        onChange={(date) => patchDraft({
+                          visitDate: date,
+                          startedAt: combineLocalDateTime(date, localTimeInput(draft.startedAt)),
+                        })}
+                      />
+                      <TimePicker
+                        label="Horário do check-in"
+                        value={localTimeInput(draft.startedAt)}
+                        onChange={(time) => patchDraft({
+                          startedAt: combineLocalDateTime(draft.visitDate || today(), time),
+                        })}
+                      />
                       <Button
-                        className="w-full sm:col-span-2"
+                        className="w-full bg-blue-600 text-white shadow-sm shadow-blue-200 hover:bg-blue-700 focus-visible:ring-blue-500 sm:col-span-2"
                         onClick={() => void confirmCheckin()}
                         disabled={saving || draftSaving || !draft.visitDate || !localTimeInput(draft.startedAt)}
                       >
@@ -857,15 +848,15 @@ const VisitTreatmentDrawer: React.FC<VisitTreatmentDrawerProps> = ({
                   </span>
                 </label>
                 {draft.needsReturn && (
-                  <Field label="Data prevista para retorno">
-                    <input
-                      className="field max-w-xs"
-                      type="date"
-                      min={today()}
+                  <div className="max-w-xs">
+                    <HistoricalPeriodDatePicker
+                      label="Data prevista para retorno"
+                      minDate={today()}
+                      futureHint
                       value={draft.returnDate}
-                      onChange={(event) => patchDraft({ returnDate: event.target.value })}
+                      onChange={(date) => patchDraft({ returnDate: date })}
                     />
-                  </Field>
+                  </div>
                 )}
 
                 <Disclosure
@@ -874,58 +865,56 @@ const VisitTreatmentDrawer: React.FC<VisitTreatmentDrawerProps> = ({
                   icon={<CalendarClock className="h-4 w-4" />}
                   title="Data e horários"
                   summary={`${dateTimeLabel(draft.startedAt)} · término automático`}
+                  compact
                 >
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <Field label="Data da visita">
-                      <input
-                        className="field"
-                        type="date"
-                        value={draft.visitDate}
-                        onChange={(event) => {
-                          const date = event.target.value;
-                          patchDraft({
-                            visitDate: date,
-                            startedAt: combineLocalDateTime(date, localTimeInput(draft.startedAt)),
-                            endedAt: draft.endedAt
-                              ? combineLocalDateTime(date, localTimeInput(draft.endedAt))
-                              : '',
-                          });
-                        }}
-                      />
-                    </Field>
-                    <Field label="Horário de início">
-                      <input
-                        className="field"
-                        type="time"
-                        value={localTimeInput(draft.startedAt)}
-                        onChange={(event) => patchDraft({
-                          startedAt: combineLocalDateTime(draft.visitDate, event.target.value),
-                        })}
-                      />
-                    </Field>
-                    <div className="sm:col-span-2">
-                      <Field label="Horário de término">
-                        <input
-                          className="field"
-                          type="time"
-                          value={localTimeInput(draft.endedAt)}
-                          onChange={(event) => patchDraft({
-                            endedAt: event.target.value
-                              ? combineLocalDateTime(draft.visitDate, event.target.value)
-                              : '',
-                          })}
-                        />
-                      </Field>
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        Se ficar vazio, será preenchido com o horário da conclusão.
-                      </p>
-                    </div>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <HistoricalPeriodDatePicker
+                      label="Data da visita"
+                      value={draft.visitDate}
+                      onChange={(date) => {
+                        patchDraft({
+                          visitDate: date,
+                          startedAt: combineLocalDateTime(date, localTimeInput(draft.startedAt)),
+                          endedAt: draft.endedAt
+                            ? combineLocalDateTime(date, localTimeInput(draft.endedAt))
+                            : '',
+                        });
+                      }}
+                    />
+                    <TimePicker
+                      label="Horário de início"
+                      compact
+                      value={localTimeInput(draft.startedAt)}
+                      onChange={(time) => patchDraft({
+                        startedAt: combineLocalDateTime(draft.visitDate, time),
+                      })}
+                    />
+                    <TimePicker
+                      label="Horário de término"
+                      compact
+                      clearable
+                      value={localTimeInput(draft.endedAt)}
+                      onChange={(time) => patchDraft({
+                        endedAt: time
+                          ? combineLocalDateTime(draft.visitDate, time)
+                          : '',
+                      })}
+                    />
+                    <p className="text-[11px] text-slate-500 sm:col-span-3">
+                      Término em branco: preenchido ao concluir.
+                    </p>
                   </div>
                 </Disclosure>
 
+                {completionError && (
+                  <div id="visit-completion-error" role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+                    {completionError}
+                  </div>
+                )}
                 <Button
                   size="lg"
-                  className="w-full"
+                  className="w-full bg-blue-600 text-white shadow-sm shadow-blue-200 hover:bg-blue-700 focus-visible:ring-blue-500"
+                  aria-describedby={completionError ? 'visit-completion-error' : undefined}
                   disabled={saving || draftSaving || treatmentCompletionIssues({
                     checkin: visit.checkin,
                     products: visit.products,
@@ -1192,6 +1181,7 @@ function Disclosure({
   title,
   summary,
   children,
+  compact = false,
 }: {
   open: boolean;
   onToggle: () => void;
@@ -1199,13 +1189,14 @@ function Disclosure({
   title: string;
   summary: string;
   children: React.ReactNode;
+  compact?: boolean;
 }) {
   return (
     <div className="overflow-hidden rounded-2xl border border-slate-200">
       <button
         type="button"
         onClick={onToggle}
-        className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-50"
+        className={cn('flex w-full items-center gap-3 text-left hover:bg-slate-50', compact ? 'px-3 py-2.5' : 'px-4 py-3')}
         aria-expanded={open}
       >
         <span className="text-blue-700">{icon}</span>
@@ -1215,7 +1206,7 @@ function Disclosure({
         </span>
         {open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
       </button>
-      {open && <div className="border-t border-slate-200 p-4">{children}</div>}
+      {open && <div className={cn('border-t border-slate-200', compact ? 'p-3' : 'p-4')}>{children}</div>}
     </div>
   );
 }
@@ -1337,23 +1328,25 @@ function ProductCard({
       )}
 
       {addressed === true && (
-        <Disclosure
-          open={detailsOpen}
-          onToggle={() => setDetailsOpen((value) => !value)}
-          icon={<Pencil className="h-4 w-4" />}
-          title="Mais detalhes"
-          summary={notes || (followUp ? 'Com acompanhamento' : 'Opcional')}
-        >
-          {addressed && (
-            <label className="mb-3 flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold">
-              <Checkbox checked={followUp} onCheckedChange={(value) => setFollowUp(value === true)} />
-              Necessita acompanhamento
-            </label>
-          )}
-          <Field label="Observação opcional">
-            <Textarea rows={3} value={notes} onChange={(event) => setNotes(event.target.value)} />
-          </Field>
-        </Disclosure>
+        <div className="mt-4">
+          <Disclosure
+            open={detailsOpen}
+            onToggle={() => setDetailsOpen((value) => !value)}
+            icon={<Pencil className="h-4 w-4" />}
+            title="Mais detalhes"
+            summary={notes || (followUp ? 'Com acompanhamento' : 'Opcional')}
+          >
+            {addressed && (
+              <label className="mb-3 flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold">
+                <Checkbox checked={followUp} onCheckedChange={(value) => setFollowUp(value === true)} />
+                Necessita acompanhamento
+              </label>
+            )}
+            <Field label="Observação opcional">
+              <Textarea rows={3} value={notes} onChange={(event) => setNotes(event.target.value)} />
+            </Field>
+          </Disclosure>
+        </div>
       )}
 
       <div className="mt-4 flex items-center justify-end gap-2">
@@ -1364,6 +1357,7 @@ function ProductCard({
         )}
         <Button
           size="sm"
+          className="bg-blue-600 text-white shadow-sm shadow-blue-200 hover:bg-blue-700 focus-visible:ring-blue-500"
           disabled={saving || invalid}
           onClick={() => void onSave(addressed
             ? { status: 'TRATADO', result, notes, needsFollowUp: followUp }

@@ -2,11 +2,13 @@
 
 Companheiro em pixel art inspirado nas cinco referências fornecidas pelo usuário. Fica no mapa autenticado (`src/pages/Index.tsx`) e passeia livremente em duas dimensões pela área disponível. O foco desta versão é desktop.
 
-- Escolhe destinos pelo mapa, caminha em ambos os eixos, muda de direção e faz pequenas pausas. A trajetória inteira evita os controles, com margem de segurança.
+- Caminha horizontalmente com aceleração e frenagem suaves, em passeios de até 360 pixels separados por pausas de 30 a 55 segundos. Salta ou escala as barras e os cards visíveis, inclusive quando o hub está expandido, sem usar áreas ocultas como plataformas.
 - Para quando o mouse se aproxima ou recebe foco pelo teclado.
-- Por iniciativa própria, alterna entre passear, acenar, dar pequenos pulos e descansar. Balões de jogo 2D aparecem com intervalo mínimo de dois minutos entre falas automáticas e desaparecem sozinhos, sem bloquear cliques. Não há botões para comandar ações.
+- Dorme somente depois de dois minutos sem mouse, teclado ou rolagem na aplicação. Acorda ao receber uma nova interação; se estiver no ar, termina a aterrissagem antes de dormir. Pausas dos passeios não acionam sono nem ocultação automática.
+- As falas automáticas usam os indicadores disponíveis, com intervalo mínimo de dois minutos e sem repetir a mesma observação durante a sessão. Sem contexto de indicadores, não emite cumprimentos automáticos.
+- Segurar e arrastar reposiciona o personagem. Ao soltar, ele cai até a primeira plataforma visível abaixo ou até a linha normal de caminhada. O gesto não abre a conversa; um clique simples continua abrindo. Com movimento reduzido, a aterrissagem é imediata.
 - Clicar no personagem abre uma saudação, os insights disponíveis e os controles de pausa/visibilidade.
-- **Pausar passeio** e **Ocultar Expressinho** são lembrados neste navegador. O botão **Expressinho** traz o personagem de volta.
+- **Pausar passeio** e **Minimizar Expressinho** são lembrados neste navegador. O retrato do personagem traz o Expressinho de volta.
 - Clique fora ou Escape fecha o balão. O mapa continua recebendo cliques fora do personagem e do balão.
 - Respeita movimento reduzido, pausa em abas ocultas e remove timers/eventos ao sair do mapa. Sem som ou chamadas de IA. Os insights usam os dados autorizados de Meu desempenho.
 - Se o sistema pedir movimento reduzido, o balão explica por que o Expressinho está parado. **Ativar movimento do Expressinho** habilita o passeio somente do Expressinho e lembra a escolha; **Usar movimento do sistema** volta a respeitar a preferência. Não altera configurações do Windows ou do navegador.

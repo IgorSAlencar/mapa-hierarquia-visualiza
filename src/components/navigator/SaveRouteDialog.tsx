@@ -272,12 +272,7 @@ const SaveRouteDialog: React.FC<Props> = ({ route, onSaved }) => {
                 </p>
               </fieldset>
 
-              {isCommercialManager ? (
-                <p className="flex items-center gap-2 text-xs text-slate-600">
-                  {loadingOwners ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserRound className="h-4 w-4" />}
-                  {loadingOwners ? 'Carregando responsável...' : selectedOwner?.nome ?? 'Responsável indisponível'}
-                </p>
-              ) : <div>
+              {!isCommercialManager && <div>
                 <p className="text-xs font-semibold text-slate-700">Gerente Comercial responsável</p>
                 <button
                   type="button"

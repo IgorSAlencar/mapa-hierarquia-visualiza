@@ -87,6 +87,7 @@ try {
   });
   let landed = false; let capturedPull = false;
   for(let step=0;step<1500;step++) {
+    if(step%80===0)await page.mouse.move(10+step%3,20);
     await page.clock.runFor(500);
     const sample = await page.evaluate(()=> {
       const root=document.querySelector('.mini-pet');const mover=root.querySelector('.mini-pet__mover');const hud=document.querySelector('.programs-hud');
@@ -134,10 +135,9 @@ try {
   await page.getByRole('button', { name: 'Meu desempenho', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'Meu desempenho', exact: true });
   const insights = panel.getByRole('region', { name: 'Insights do Expressinho' });
-  await insights.waitFor();
-  assert.match(await insights.textContent(), /45%.*Faltam R\$ 1\.100/s);
-  await insights.getByRole('button', { name: 'Próximo insight' }).click();
-  assert.match(await insights.textContent(), /No mensal,.*R\$ 80 por dia/s);
+  await panel.locator('.pade-team__summary').waitFor();
+  assert.equal(await insights.count(), 0, 'personal result has no Expressinho advice card');
+  assert.match(await panel.locator('.pade-team__summary').textContent(), /45%.*FaltamR\$ 1\.100/s);
   await pet.click();
   const conversation = page.getByRole('dialog', { name: 'Expressinho', exact: true });
   assert.match(await conversation.textContent(), /Crédito concedido · Acumulado/);
@@ -154,15 +154,15 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.keyboard.press('Escape');
   await panel.getByRole('button', { name: 'Mensal', exact: true }).click();
-  assert.match(await insights.textContent(), /20%.*Faltam R\$ 800/s);
+  assert.match(await panel.locator('.pade-team__summary').textContent(), /20%.*FaltamR\$ 800/s);
   await chooseSelectValue(page, panel.getByRole('combobox', { name: 'Meu indicador' }), 270);
-  await page.waitForFunction(() => document.querySelector('.pade-team .expressinho-insights__text')?.textContent.includes('Meta atingida'));
-  assert.equal(await insights.getByRole('button', { name: 'Próximo insight' }).count(), 0);
+  await panel.locator('.pade-team__remaining--card').getByText('Meta atingida', { exact: true }).waitFor();
+  assert.equal(await insights.count(), 0);
   await pet.click(); assert.match(await conversation.textContent(), /Contas · Mensal.*Meta atingida/s);
   await page.keyboard.press('Escape');
   await chooseSelectValue(page, panel.getByRole('combobox', { name: 'Mês do meu desempenho' }), '2026-09');
-  await page.waitForFunction(() => document.querySelector('.pade-team .expressinho-insights__text')?.textContent.includes('Falta o mês anterior'));
-  assert.doesNotMatch(await insights.textContent(), /Meta atingida|Faltam R\$/);
+  await panel.getByText('Falta o mês anterior para calcular a visão mensal.', { exact: true }).waitFor();
+  assert.doesNotMatch(await panel.locator('.pade-team__summary').textContent(), /Meta atingida|Faltam/);
   failTeam = true;
   await chooseSelectValue(page, panel.getByRole('combobox', { name: 'Meu indicador' }), 272);
   await panel.getByRole('alert').waitFor();

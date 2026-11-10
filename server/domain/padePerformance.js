@@ -132,10 +132,12 @@ export function createPadeProductReader(rows, period) {
   const index = indexRows(rows);
   const snapshot = periodToSnapshot(period);
   return (indicator, entityKeys) => {
+    const program = PADE_PROGRAMS.find((program) => program.indicator === indicator || program.children.includes(indicator));
     const keys = [...new Set(entityKeys)];
     const values = keys.map((key) => entityMetrics(index, key, indicator, snapshot));
     return {
       indicator,
+      color: program?.color,
       label: PRODUCT_LABELS.get(indicator) ?? PADE_PROGRAMS.find((program) => program.indicator === indicator)?.title ?? String(indicator),
       unit: FINANCIAL_INDICATORS.has(indicator) ? 'currency_millions' : 'quantity_thousands',
       positionIndicator: POSITION_INDICATORS.has(indicator),

@@ -12,6 +12,7 @@ interface HistoricalPeriodDatePickerProps {
   onChange: (value: string) => void;
   align?: 'start' | 'end';
   futureHint?: boolean;
+  minDate?: string;
   maxDate?: string;
   shortcutLabel?: string;
 }
@@ -45,15 +46,18 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
   onChange,
   align = 'start',
   futureHint = false,
+  minDate,
   maxDate,
   shortcutLabel,
 }) => {
   const [open, setOpen] = useState(false);
   const selectedDate = useMemo(() => parseLocalDate(value), [value]);
+  const firstAllowedDate = minDate ? parseLocalDate(minDate) : undefined;
   const lastAllowedDate = maxDate ? parseLocalDate(maxDate) : undefined;
 
   const selectDate = (date: Date) => {
     const next = toLocalIsoDate(date);
+    if (minDate && next < minDate) return;
     if (maxDate && next > maxDate) return;
     onChange(next);
     setOpen(false);
@@ -110,7 +114,11 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
             locale={ptBR}
             selected={selectedDate}
             defaultMonth={selectedDate}
-            disabled={lastAllowedDate ? { after: lastAllowedDate } : undefined}
+            disabled={[
+              ...(firstAllowedDate ? [{ before: firstAllowedDate }] : []),
+              ...(lastAllowedDate ? [{ after: lastAllowedDate }] : []),
+            ]}
+            fromDate={firstAllowedDate}
             toDate={lastAllowedDate}
             onSelect={(date) => {
               if (date) selectDate(date);

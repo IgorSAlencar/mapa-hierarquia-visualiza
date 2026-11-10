@@ -10,6 +10,8 @@
     "test:expressinho-platformer-ui": "node scripts/test-expressinho-platformer.mjs",
     "test:expressinho-dialogue": "node scripts/test-expressinho-dialogue.mjs",
     "test:expressinho-surfaces": "node scripts/test-expressinho-surfaces.mjs",
+    "test:expressinho-hub": "node scripts/test-expressinho-hub.mjs",
+    "test:expressinho-held": "node scripts/test-expressinho-held.mjs",
     "test:expressinho-insights": "node --experimental-strip-types --test src/lib/expressinhoInsights.test.ts",
     "test:expressinho-walk": "node scripts/test-expressinho-walk.mjs",
     "test:mini-pet-ui": "node scripts/test-mini-pet-ui.mjs",

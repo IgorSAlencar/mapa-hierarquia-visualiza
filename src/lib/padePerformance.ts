@@ -12,6 +12,7 @@ export interface PadeMetric {
 }
 export interface PadeProduct {
   indicator: number;
+  color?: string;
   label: string;
   unit: PadeUnit;
   positionIndicator: boolean;

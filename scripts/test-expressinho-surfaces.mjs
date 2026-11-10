@@ -23,12 +23,14 @@ try {
     </main></>;}createRoot(document.getElementById('root')).render(<App/>);
     window.collectSolid=()=>collectExpressinhoObstacles(document.querySelector('main'),document.querySelector('.mini-pet'));
   `);
-  vite=await createServer({server:{host:'127.0.0.1',port:0,open:false}});await vite.listen();browser=await chromium.launch({headless:true});
+  vite=await createServer({server:{host:'127.0.0.1',port:0,open:false,hmr:false,watch:null}});await vite.listen();browser=await chromium.launch({headless:true});
   const url=`http://127.0.0.1:${vite.httpServer.address().port}/.expressinho-surfaces.local/index.html`;
   const errors=[];
   const cases=['route','performance','generic'].flatMap(mode=>[false,true].map(crowded=>({mode,crowded,edge:false})));
   cases.push({mode:'performance',crowded:false,edge:true});
+  const selectedCase=process.argv.find(value=>value.startsWith('--case='))?.slice(7);
   for(const {mode,crowded,edge} of cases){
+    if(selectedCase&&selectedCase!==mode+(crowded?'-crowded':'')+(edge?'-edge':''))continue;
     page=await browser.newPage({viewport:{width:edge?1253:1440,height:900}});page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(()=>{Math.random=()=>0;});
     const time=new Date();await page.clock.install({time});await page.clock.pauseAt(new Date(+time+1000));
     await page.goto(url+'?mode='+mode+(crowded?'&crowded=1':'')+(edge?'&edge=1':''));await page.locator('.mini-pet[data-ready="true"]').waitFor();
@@ -36,10 +38,12 @@ try {
     assert.ok(measured.rectangles.some(r=>Math.abs(r.left-measured.bar.left)<.1&&Math.abs(r.right-measured.bar.right)<.1&&Math.abs(r.top-measured.bar.top)<.1),'full painted div is detected');
     assert.equal(measured.rectangles.filter(r=>r.left>=measured.bar.left&&r.right<=measured.bar.right&&r.top>=measured.bar.top&&r.bottom<=measured.bar.bottom).length,1,'nested buttons do not split the bar');
     assert.ok(!measured.rectangles.some(r=>r.left===0&&r.right===(edge?1253:1440)&&r.top===620),'transparent layout wrappers never become imaginary platforms');
-    const supported=[];let captured=false;let normalSupported=0;let climbed=false;let descended=false;let quiet=0;let previous=null;
+    const supported=[],trace=[];let captured=false;let normalSupported=0;let climbed=false;let descended=false;let quiet=0;let previous=null;
     for(let step=0;step<1200;step++){
+      if(step%80===0)await page.mouse.move(10+step%3,20);
       await page.clock.runFor(500);
       const s=await page.evaluate(()=>{const n=document.querySelector('.mini-pet__mover'),r=n.getBoundingClientRect(),w=document.querySelector('main').getBoundingClientRect(),root=n.parentElement;return {x:r.left-w.left,y:r.top-w.top,walking:n.dataset.pose==='walking',phase:n.dataset.crossing,crossing:root.dataset.traversing==='true',supported:n.dataset.supported==='true',top:Number(n.dataset.supportTop),center:r.left-w.left+36,offset:parseFloat(n.style.getPropertyValue('--pet-ground-offset'))};});
+      trace.push({time:step*500,...s});
       if(s.phase==='pull')climbed=true;
       if(previous&&Math.hypot(s.x-previous.x,s.y-previous.y)<.1&&!s.crossing)quiet++;
       if(step<58)assert.ok(!s.walking&&!s.crossing,'first 29 seconds are quiet');
@@ -48,7 +52,8 @@ try {
       if(s.walking&&s.supported&&Math.abs(s.top-measured.bar.top)<.5){supported.push(s);if(!s.crossing)normalSupported++;assert.ok(s.center>=measured.bar.left-1&&s.center<=measured.bar.right+1);assert.equal(s.offset,15);if(!captured&&Math.abs(s.center-(measured.bar.left+measured.bar.right)/2)<32){captured=true;await page.screenshot({path:path.join(directory,mode+(crowded?'-supported':'-climbing')+'.png')});}}
       if(crowded&&!s.crossing&&s.y<712)assert.ok(s.supported,'elevated walks always have a real supporting div');
     }
-    if(supported.length<=20)console.log({mode,crowded,measured,final:await page.locator('.mini-pet__mover').evaluate(node=>({data:{...node.dataset},transform:node.style.transform}))});
+    await writeFile(path.join(directory,mode+(crowded?'-crowded':'')+'-trace.json'),JSON.stringify(trace));
+    if(supported.length<=20)console.log({mode,crowded,measured,supported:supported.length,final:await page.locator('.mini-pet__mover').evaluate(node=>({data:{...node.dataset},transform:node.style.transform}))});
     assert.ok(supported.length>20,`actor walks on the ${mode} div top (crowded=${crowded})`);
     assert.ok(Math.max(...supported.map(s=>s.center))-Math.min(...supported.map(s=>s.center))> (measured.bar.right-measured.bar.left)*.75,'walking covers the whole white bar, including blank metrics');
     assert.ok(captured);await page.close();page=null;

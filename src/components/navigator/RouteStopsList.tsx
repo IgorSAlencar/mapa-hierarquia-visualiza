@@ -274,6 +274,7 @@ const RouteStopsList: React.FC<RouteStopsListProps> = ({
         {route.stops.map((stop) => {
           const style = STOP_STATUS_STYLE[stop.status];
           const isSelected = selectedStopId === stop.id;
+          const canOpenTreatment = Boolean(onTreatStop && stop.currentVisitId && stop.active !== false);
           return (
             <li
               key={stop.id}
@@ -334,7 +335,15 @@ const RouteStopsList: React.FC<RouteStopsListProps> = ({
               )}
               <button
                 type="button"
-                onClick={() => onStopSelect(stop.id)}
+                onClick={() => {
+                  if (canOpenTreatment) {
+                    onTreatStop?.(stop);
+                  } else {
+                    onStopSelect(stop.id);
+                  }
+                }}
+                data-tutorial={canOpenTreatment ? 'visit-treatment' : undefined}
+                aria-label={`Abrir visita de ${stop.nome}: ${style.label}`}
                 className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
               >
                 <span
@@ -358,16 +367,6 @@ const RouteStopsList: React.FC<RouteStopsListProps> = ({
                   {style.label}
                 </span>
               </button>
-              {onTreatStop && stop.currentVisitId && stop.active !== false && (
-                <button
-                  type="button"
-                  onClick={() => onTreatStop(stop)}
-                  data-tutorial="visit-treatment"
-                  className="m-1.5 shrink-0 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[10px] font-bold text-blue-700 hover:bg-blue-100"
-                >
-                  {stop.visitStatus === 'EM_ANDAMENTO' ? 'Continuar' : 'Registrar'}
-                </button>
-              )}
             </li>
           );
         })}

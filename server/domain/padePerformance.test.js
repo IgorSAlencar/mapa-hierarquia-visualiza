@@ -67,6 +67,11 @@ test('total do produto vem do indicador pai, sem somar filhos ou metrica PADE li
   const result = program([row(1, 100, 180, { ATG_PADE: 1.5 }), row(1, 1000, 500, { IND: 280 })], 'credito', '2026-01');
   assert.equal(result.monthly.percentage, 180);
   assert.equal(result.items[0].monthly.percentage, 50);
+  assert.equal(result.color, '#f04464');
+  assert.equal(result.items[0].color, result.color);
+  for (const item of buildPadePrograms([], '2026-01', [1])) {
+    for (const child of item.items) assert.equal(child.color, item.color);
+  }
   assert.equal(program([row(1, 1000, 500, { IND: 280 })], 'credito', '2026-01').monthly.status, 'missing_data');
 });
 

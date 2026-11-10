@@ -1568,11 +1568,9 @@ export async function fetchStoreProductionHistory(chaveLoja) {
         ISNULL(A.QTD_PLANO_ODONTO, 0)
           + ISNULL(A.QTD_DEPENDENTES_ODONTO, 0) AS qtdDental,
 
-        ISNULL(A.QTD_SUPER_PROTEGIDO, 0)
-          + ISNULL(A.QTD_SUPERPROTEGIDO_PLATAFORMA, 0) AS qtdSuper,
+        ${productionMetricSql('qtdSuper', 'A')} AS qtdSuper,
 
-        ISNULL(A.QTD_SEG_CARTAO_DEB_CTA, 0)
-          + ISNULL(A.QTD_SEG_CARTAO_DEB_DESBL, 0) AS qtdSegDebito,
+        ${productionMetricSql('qtdSegDebito', 'A')} AS qtdSegDebito,
 
         CASE
           WHEN TRY_CONVERT(int, A.PERIODO) > 202606
@@ -1596,16 +1594,7 @@ export async function fetchStoreProductionHistory(chaveLoja) {
           + ISNULL(A.VLR_LIME_DTLHES_EMPRESTIMO_PLATAFORMA, 0)
           + ISNULL(A.VLR_CREDITO_PARCEL_DTLHES_EMPRESTIMO, 0) AS vlrCred,
 
-        ISNULL(A.QTD_MICROSSEGUROS, 0)
-          + ISNULL(A.QTD_MICRO_VIVAVIDA, 0)
-          + ISNULL(A.QTD_SUPER_PROTEGIDO, 0)
-          + ISNULL(A.QTD_SUPERPROTEGIDO_PLATAFORMA, 0)
-          + ISNULL(A.QTD_SEG_RESIDENCIAL, 0)
-          + ISNULL(A.QTD_TITULO_EXP_SORTE, 0)
-          + ISNULL(A.QTD_PLANO_ODONTO, 0)
-          + ISNULL(A.QTD_DEPENDENTES_ODONTO, 0)
-          + ISNULL(A.QTD_SEG_CARTAO_DEB_CTA, 0)
-          + ISNULL(A.QTD_SEG_CARTAO_DEB_DESBL, 0) AS segTotal
+        ${productionMetricSql('segTotal', 'A')} AS segTotal
       FROM DATAWAREHOUSE..TB_INDICADORES_BE AS A
       LEFT JOIN (
         SELECT

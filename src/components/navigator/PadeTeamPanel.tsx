@@ -1,16 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Building2, ChevronDown, ChevronRight, Loader2, MapPin, Minus, Search, Store, UserRound, Users, X } from 'lucide-react';
+import { ArrowLeft, Building2, Check, ChevronDown, ChevronRight, Coins, Loader2, MapPin, Minus, Search, Store, Target, TrendingUp, UserRound, Users, X } from 'lucide-react';
 import type { AuthUser } from '@/lib/authApi';
 import { fetchPadePortfolio, fetchPadeTeam } from '@/lib/padeApi';
-import { formatPadePercentage, formatPadePeriod, formatPadeValue, PADE_STATUS_DETAIL, PADE_STATUS_LABEL, type PadeProduct, type PadeView } from '@/lib/padePerformance';
+import { formatPadePercentage, formatPadePeriod, formatPadeValue, padeRingProgress, PADE_STATUS_DETAIL, PADE_STATUS_LABEL, type PadeProduct, type PadeView } from '@/lib/padePerformance';
 import { calculatePadePace, canManagePadeTeam, canOpenPadePanel, formatPadeBalance, remainingPadeTarget, selectPadeTeamRows, type PadeBusinessCalendar, type PadeEntity, type PadePlaceSelection, type PadePortfolioMapState, type PadeSelection, type PadeTeamSort } from '@/lib/padeTeam';
 import './PadeTeamPanel.css';
 import { SelectField, type SelectFieldOption } from '@/components/ui/select-field';
 import { filterPortfolioAgencies, formatPortfolioAccounts, formatPortfolioPeriod, portfolioStatusLabel, portfolioStoreStatus, type PortfolioProductionFilter } from '@/lib/padePortfolioProduction';
 import type { PadeProductionSummary } from '@/lib/padeTeam';
 import { buildExpressinhoReport, type ExpressinhoReport } from '@/lib/expressinhoInsights';
-import ExpressinhoInsights from '@/components/mini-pet/ExpressinhoInsights';
 
 function PortfolioTotals({ summary }: { summary?: PadeProductionSummary }) {
   if (!summary) return null;
@@ -48,17 +47,55 @@ function indicatorOptions(indicators: { indicator: number; label: string }[]): S
   return options;
 }
 
+function SummaryValue({ value }: { value: string }) {
+  const containerRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    const text = container?.firstElementChild as HTMLSpanElement | null;
+    if (!container || !text) return;
+    const fit = () => {
+      const width = text.getBoundingClientRect().width;
+      const fontSize = parseFloat(getComputedStyle(text).fontSize);
+      if (width > 0 && container.clientWidth > 0) {
+        text.style.fontSize = `${Math.min(14, fontSize * Math.max(0, container.clientWidth - 8) / width)}px`;
+      }
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(container);
+    let active = true;
+    void document.fonts.ready.then(() => { if (active) fit(); });
+    return () => { active = false; observer.disconnect(); };
+  }, [value]);
+  return <span ref={containerRef} className="pade-team__fitted-value"><span>{value}</span></span>;
+}
+
 function ProductSummary({ product, view, personal }: { product: PadeProduct; view: PadeView; personal: boolean }) {
   const metric = product[view];
   const remaining = remainingPadeTarget(metric);
+  const percentage = formatPadePercentage(metric.percentage);
   return <section className="pade-team__summary" aria-label={personal ? 'Seu resultado' : 'Resultado da entidade'}>
-    <div className="pade-team__result"><strong>{formatPadePercentage(metric.percentage)}</strong><span>da meta</span></div>
-    <dl className="pade-team__totals">
-      <div><dt>Meta</dt><dd>{formatPadeValue(metric.target, product.unit)}</dd></div>
-      <div><dt>Realizado</dt><dd>{formatPadeValue(metric.delivered, product.unit)}</dd></div>
-    </dl>
-    <p className="pade-team__remaining">{remaining === null ? PADE_STATUS_LABEL[metric.status]
-      : remaining === 0 ? 'Meta atingida' : <>Faltam <strong>{formatPadeBalance(remaining, product.unit)}</strong> para {personal ? 'sua meta' : 'a meta'}</>}</p>
+    <div className="pade-team__summary-grid" style={{ '--pade-summary-color': product.color ?? '#64748b' } as CSSProperties}>
+      <div className="pade-team__result pade-team__result--ring">
+        <svg viewBox="0 0 112 112" aria-hidden="true" style={{ color: product.color ?? '#a8b8ce' }}>
+          <circle className="pade-team__ring-track" cx="56" cy="56" r="49" />
+          <circle className="pade-team__ring-progress" cx="56" cy="56" r="49" pathLength="100"
+            strokeDasharray={`${padeRingProgress(metric.percentage)} 100`} transform="rotate(-90 56 56)" />
+        </svg>
+        <div className="pade-team__ring-label"><strong style={{ fontSize: `${Math.min(25, 130 / percentage.length)}px` }}>
+          {metric.percentage === null ? percentage : <>{percentage.slice(0, -1)}<span className="pade-team__percent-symbol">%</span></>}
+        </strong><span>da meta</span></div>
+      </div>
+      <dl className="pade-team__totals pade-team__totals--stacked">
+        <div><dt><Target size={19} aria-hidden="true" />Meta</dt><dd><SummaryValue value={formatPadeValue(metric.target, product.unit)} /></dd></div>
+        <div><dt><Coins size={19} aria-hidden="true" />Realizado</dt><dd><SummaryValue value={formatPadeValue(metric.delivered, product.unit)} /></dd></div>
+      </dl>
+      <div className="pade-team__remaining pade-team__remaining--card" data-unavailable={remaining === null || undefined} data-achieved={remaining === 0 || undefined}>
+        {remaining === null ? <p>{PADE_STATUS_LABEL[metric.status]}</p>
+          : remaining === 0 ? <><Check size={19} aria-hidden="true" /><strong>Meta atingida</strong></>
+            : <><p><TrendingUp size={18} aria-hidden="true" />Faltam</p><strong><SummaryValue value={formatPadeBalance(remaining, product.unit)} /></strong><span>para {personal ? 'sua meta' : 'a meta'}</span></>}
+      </div>
+    </div>
     {metric.status !== 'ok' && <p className="pade-team__muted">{PADE_STATUS_DETAIL[metric.status]}</p>}
     {product.positionIndicator && <p className="pade-team__muted">Indicador de posição: valor do período nas duas visões.</p>}
   </section>;
@@ -250,7 +287,6 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
         <section className="pade-team__context"><span>{data.entity.roleLabel}</span><h3>{currentTitle}</h3>{data.entity.entityKey !== null && <p>{data.entity.label}</p>}</section>
         {data.product ? <ProductSummary product={data.product} view={selection.view} personal={personal} /> : <p className="pade-team__message">Ainda não há dados de desempenho para este período.</p>}
         {data.product && data.paceApplicable && <PaceSummary product={data.product} view={selection.view} calendar={data.paceCalendar} personal={personal} />}
-        {expressinhoReport && <ExpressinhoInsights report={expressinhoReport} />}
         <div className="pade-team__locate"><button type="button" onClick={() => void locate()} disabled={portfolioQuery.isFetching}><MapPin size={15} />{portfolioQuery.isFetching ? 'Carregando carteira…' : 'Localizar carteira no mapa'}</button></div>
         {canManagePadeTeam(user) && data.entity.entityType > 3 && <section className="pade-team__list" aria-label="Integrantes da equipe">
           <div className="pade-team__section-title"><h3>{data.entity.entityType === 5 && level === 'direct' ? 'Gerentes Comerciais III' : 'Gerentes Comerciais'}</h3><span>{coverage?.total} integrantes</span></div>
@@ -271,11 +307,32 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
           {!rows.length && <p className="pade-team__message">Nenhum integrante encontrado neste filtro.</p>}
           <div className="pade-team__rows">{rows.map((item) => {
             const metric = item.product[selection.view]; const remaining = remainingPadeTarget(metric);
+            const percentage = formatPadePercentage(metric.percentage);
             const pace = data.paceCalendar && !item.product.positionIndicator ? calculatePadePace(item.product.monthly, data.paceCalendar) : null;
-            return <button className="pade-team__row" type="button" key={`${item.entityType}:${item.entityKey}`} onClick={() => navigate([...path, item])} aria-label={`Ver ${item.roleLabel}: ${item.name || `gerente não informado, ${item.label}`}`}>
-              <span className="pade-team__row-head"><span><strong>{item.name || 'Gerente não informado'}</strong><small>{item.label} · {item.entityKey}</small></span><span className={remaining === 0 ? 'pade-team__achieved' : ''}>{metric.percentage === null ? PADE_STATUS_LABEL[metric.status] : formatPadePercentage(metric.percentage)}<ChevronRight size={14} /></span></span>
-              <span className="pade-team__row-values">{formatPadeValue(metric.delivered, item.product.unit)} de {formatPadeValue(metric.target, item.product.unit)}</span>
-              <span className="pade-team__row-gap">{remaining === null ? PADE_STATUS_DETAIL[metric.status] : remaining === 0 ? 'Meta atingida' : `Faltam ${formatPadeBalance(remaining, item.product.unit)}`}</span>
+            return <button className="pade-team__row" type="button" key={`${item.entityType}:${item.entityKey}`} onClick={() => navigate([...path, item])} aria-label={`Ver ${item.roleLabel}: ${item.name || `gerente não informado, ${item.label}`}`}
+              style={{ '--pade-row-color': remaining === 0 ? '#16804a' : item.product.color ?? '#64748b' } as CSSProperties}>
+              <span className="pade-team__row-head"><span><strong>{item.name || 'Gerente não informado'}</strong><small>{item.label} · {item.entityKey}</small></span>
+                <span className="pade-team__row-result">
+                  {metric.percentage === null ? <span className="pade-team__row-status">{PADE_STATUS_LABEL[metric.status]}</span>
+                    : <span className="pade-team__row-ring" aria-label={`${percentage} da meta`}>
+                      <svg viewBox="0 0 40 40" aria-hidden="true">
+                        <circle className="pade-team__ring-track" cx="20" cy="20" r="17" />
+                        <circle className="pade-team__ring-progress" cx="20" cy="20" r="17" pathLength="100"
+                          strokeDasharray={`${padeRingProgress(metric.percentage)} 100`} transform="rotate(-90 20 20)" />
+                      </svg>
+                      <span style={{ fontSize: `${Math.min(10, 49 / percentage.length)}px` }}>{percentage}</span>
+                    </span>}
+                  <ChevronRight size={13} aria-hidden="true" />
+                </span>
+              </span>
+              <span className="pade-team__row-values">
+                <span><small><Target size={13} aria-hidden="true" />Meta</small><b>{formatPadeValue(metric.target, item.product.unit)}</b></span>
+                <span><small><Coins size={13} aria-hidden="true" />Realizado</small><b>{formatPadeValue(metric.delivered, item.product.unit)}</b></span>
+              </span>
+              <span className="pade-team__row-gap" data-achieved={remaining === 0 || undefined}>
+                {remaining === null ? PADE_STATUS_DETAIL[metric.status] : remaining === 0 ? <><Check size={11} aria-hidden="true" />Meta atingida</>
+                  : <><TrendingUp size={13} aria-hidden="true" />Faltam <strong>{formatPadeBalance(remaining, item.product.unit)}</strong></>}
+              </span>
               {pace?.status === 'accelerate' && <span className="pade-team__row-pace">
                 <strong>Precisa acelerar no mês</strong>
                 <span>Ritmo atual: <b>{formatPadeValue(pace.currentDaily!, item.product.unit)}</b> por dia útil decorrido</span>

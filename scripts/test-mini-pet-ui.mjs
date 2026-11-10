@@ -40,8 +40,9 @@ async function checkAutonomousLife(target, url, withInsights = false) {
   await ready(target);
   const samples = []; const states = new Set(); let speechSeen = false; let jumpSeen = false;
   const speechStarts = [];
-  // Observe several calm outings without mouse, keyboard, focus or clicks.
+  // Ordinary header activity keeps the application awake; no character commands occur.
   for (let step = 0; step < (withInsights ? 1200 : 900); step += 1) {
+    if(step%80===0)await target.mouse.move(10+step%3,20);
     await target.clock.runFor(500);
     const sample = await target.evaluate(() => {
       const pet = document.querySelector('.mini-pet__character');
@@ -64,6 +65,8 @@ async function checkAutonomousLife(target, url, withInsights = false) {
       };
     });
     samples.push(sample); states.add(sample.state);
+    assert.notEqual(sample.state, 'resting', 'active users do not trigger scheduled sleep');
+    if(!withInsights)assert.equal(sample.speech, undefined, 'no generic automatic greeting');
     assert.ok(sample.inside, 'autonomous pet stays inside the workspace');
     if (sample.overlap) assert.ok(sample.crossing && sample.controlPointerEvents === 'none', 'only automatic hand contact can overlap controls, with click-through enabled');
     if (!sample.crossing) assert.ok(Math.abs(sample.y - sample.floorY) < 1, 'ordinary movement stays on the floor lane');
@@ -82,13 +85,13 @@ async function checkAutonomousLife(target, url, withInsights = false) {
       await target.screenshot({ path: path.join(directory, 'desktop-autonomous-jump.png') });
       jumpSeen = true;
     }
-    if (!withInsights && step >= 100 && ['walking', 'waving', 'climbing', 'resting'].every((pose) => states.has(pose)) && speechSeen && jumpSeen) break;
+    if (!withInsights && step >= 100 && ['walking', 'waving', 'climbing'].every((pose) => states.has(pose)) && jumpSeen) break;
   }
   const range = (axis) => Math.max(...samples.map((sample) => sample[axis])) - Math.min(...samples.map((sample) => sample[axis]));
   assert.ok(range('x') > 100, `autonomous horizontal travel exceeds 100px (observed ${range('x').toFixed(1)})`);
   assert.ok(range('y') > 50, `vertical displacement clears this 44px HUD (observed ${range('y').toFixed(1)})`);
-  for (const pose of ['walking', 'waving', 'climbing', 'resting']) assert.ok(states.has(pose), `${pose} happens without user input`);
-  assert.ok(speechSeen && jumpSeen, 'speech and jumping happen without any pointer command');
+  for (const pose of ['walking', 'waving', 'climbing']) assert.ok(states.has(pose), `${pose} happens without commands`);
+  assert.ok(jumpSeen && (!withInsights || speechSeen), 'jumping and contextual insights happen without character commands');
   if (withInsights) {
     assert.ok(speechStarts.length >= 2, 'performance insights appear autonomously');
     for (let index = 1; index < speechStarts.length; index++) assert.ok(speechStarts[index] - speechStarts[index - 1] >= 120000, 'performance insights preserve the two-minute speech interval');

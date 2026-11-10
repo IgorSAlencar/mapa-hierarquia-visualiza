@@ -39,6 +39,7 @@ export default function RouteSuggestionCard({
   onEndTimeChange, onMaxDetourChange, onRegenerate, onViewStores, className, compact = false, emphasize = false,
 }: Props) {
   const [collapsed, setCollapsed] = useState(compact);
+  const [dialogueOpen, setDialogueOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [explanationOpen, setExplanationOpen] = useState(false);
   const fieldId = useId();
@@ -60,6 +61,7 @@ export default function RouteSuggestionCard({
   return (
     <section data-route-suggestion aria-label="Roteiro sugerido" className={cn('pointer-events-none relative font-sans text-slate-700', className)}>
       <ExpressinhoDialogue compact announce portraitSide="right" boxClassName={cn('pointer-events-auto', emphasize && 'expressinho-dialogue__box--emphasized')}
+        open={dialogueOpen} onOpenChange={open => { setDialogueOpen(open); setSettingsOpen(false); }}
         context={<h3 className="flex items-center gap-1">{pending && <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden="true" />}{title}</h3>}
         message={collapsed ? ready && !busy ? `${selectedCount} loja${selectedCount === 1 ? '' : 's'} · até ${endTime}` : subtitle : explanationOpen ? `${explanation}${!ready || adjusted || pending ? ` ${message}` : ''}` : message}
         toolbar={<button type="button" aria-label={collapsed ? 'Expandir sugestão de roteiro' : 'Recolher sugestão de roteiro'} aria-expanded={!collapsed} onClick={() => setCollapsed(value => !value)}>
