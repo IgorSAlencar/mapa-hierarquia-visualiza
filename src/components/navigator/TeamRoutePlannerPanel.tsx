@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, CheckCircle2, ChevronRight, Clock3, ListChecks, Loader2, Map as MapIcon, MapPin, RotateCcw, Search, SlidersHorizontal, Sparkles, Store, UsersRound, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, CheckCircle2, Clock3, ListChecks, Loader2, Map as MapIcon, MapPin, RotateCcw, Search, SlidersHorizontal, Sparkles, Store, UsersRound, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { SelectField } from '@/components/ui/select-field';
 import { useAuth } from '@/context/AuthContext';
@@ -55,15 +55,8 @@ export default function TeamRoutePlannerPanel({ onClose, onViewRoutes, onMapChan
     <DialogContent className="team-routes" onInteractOutside={event => event.preventDefault()}>
       <header className="team-routes__header">
         <span className="team-routes__hero-icon"><UsersRound size={23} aria-hidden /></span>
-        <div className="min-w-0 flex-1"><p className="team-routes__eyebrow">PLANEJAMENTO COMERCIAL</p><DialogTitle>Roteiros da equipe</DialogTitle>
+        <div className="team-routes__heading min-w-0 flex-1"><p className="team-routes__eyebrow">PLANEJAMENTO COMERCIAL</p><DialogTitle>Roteiros da equipe</DialogTitle>
           <DialogDescription>Direcione as visitas de cada gerente em um só lugar.</DialogDescription></div>
-        <button type="button" className="team-routes__icon-button" aria-label="Fechar planejamento da equipe" disabled={planner.saving} onClick={close}><X size={20} /></button>
-      </header>
-
-      <div className="team-routes__overview">
-        <section className="team-routes__guide" aria-label="Como planejar os roteiros">
-          <div className="team-routes__steps"><span><b>1</b> Defina o percurso</span><ChevronRight size={14} aria-hidden /><span><b>2</b> Revise as sugestões</span><ChevronRight size={14} aria-hidden /><span><b>3</b> Confirme os roteiros</span></div>
-        </section>
         <section className="team-routes__summary" aria-label="Resumo da equipe">
           <p className="team-routes__overview-label">Visão geral da equipe</p>
           <dl className="team-routes__counts" aria-live="polite">
@@ -72,7 +65,8 @@ export default function TeamRoutePlannerPanel({ onClose, onViewRoutes, onMapChan
             <div className={cn('team-routes__metric', saved > 0 && 'team-routes__metric--saved')}><dt><CheckCircle2 size={14} aria-hidden /> Salvos</dt><dd>{saved}</dd></div>
           </dl>
         </section>
-      </div>
+        <button type="button" className="team-routes__icon-button" aria-label="Fechar planejamento da equipe" disabled={planner.saving} onClick={close}><X size={20} /></button>
+      </header>
 
       <fieldset className="team-routes__schedule" disabled={planner.saving || rows.some(row => row.attempted)}>
         <legend className="sr-only">Agenda comum aos roteiros</legend>

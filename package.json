@@ -4,6 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "test:notification-grouping": "node --test server/domain/routePendingNotification.test.js",
+    "test:notification-grouping-sql": "node --experimental-test-module-mocks scripts/test-notification-grouping-sql.mjs",
+    "test:notification-route-ui": "node scripts/test-notification-route-ui.mjs",
     "test:map-overlay-transparency": "node scripts/test-map-overlay-transparency.mjs",
     "test:mini-pet": "node --experimental-strip-types --test src/lib/miniPet.test.ts",
     "test:expressinho-platformer": "node --experimental-strip-types --test src/lib/expressinhoPlatformer.test.ts",

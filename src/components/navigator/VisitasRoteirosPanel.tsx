@@ -638,12 +638,6 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
         onRouteChange(null); onRouteMapViewChange(null); setRetroactiveView('list');
       }}
     >
-      {user?.role === 'supervisor' && <div className="shrink-0 border-b px-4 py-2">
-        <button type="button" className="w-full rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50" onClick={() => {
-          onRouteChange(null); onRouteMapViewChange(null); setRetroactiveView('create');
-        }}>Registrar histórico</button>
-      </div>}
-
       {journeyMode !== 'now' && <div className="shrink-0 border-b border-slate-200 bg-white px-4 py-3">
         <HierarchyBreadcrumb steps={breadcrumbSteps} />
       </div>}
@@ -704,22 +698,24 @@ const VisitasRoteirosPanel: React.FC<VisitasRoteirosPanelProps> = ({
             onSelect={onTeamNowSelect} onRouteChange={onRouteChange} />
         ) : ownerSel ? (
           <div>
-            <section className="border-b border-slate-200 bg-white px-4 py-4">
-              <div className="flex items-center gap-3">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-sm font-bold text-blue-700">
-                  {initials(ownerSel.nome)}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                    {user?.role === 'supervisor' ? 'Minha agenda' : 'Responsável selecionado'}
-                  </p>
-                  <h3 className="mt-0.5 truncate text-sm font-bold text-slate-950">{ownerSel.nome}</h3>
-                  <p className="mt-0.5 truncate text-xs text-slate-500">
-                    {ownerSel.descricaoSupervisao ?? `Ger. Comercial ${ownerSel.chaveSupervisao}`}
-                  </p>
+            {user?.role !== 'supervisor' && (
+              <section className="border-b border-slate-200 bg-white px-4 py-4">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-sm font-bold text-blue-700">
+                    {initials(ownerSel.nome)}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                      Responsável selecionado
+                    </p>
+                    <h3 className="mt-0.5 truncate text-sm font-bold text-slate-950">{ownerSel.nome}</h3>
+                    <p className="mt-0.5 truncate text-xs text-slate-500">
+                      {ownerSel.descricaoSupervisao ?? `Ger. Comercial ${ownerSel.chaveSupervisao}`}
+                    </p>
+                  </div>
                 </div>
-              </div>
-            </section>
+              </section>
+            )}
 
             <section data-tutorial="visits-filters" className="border-b border-slate-200 bg-slate-50 px-4 py-4">
               <div className="flex items-center justify-between gap-3">

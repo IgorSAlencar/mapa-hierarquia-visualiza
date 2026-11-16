@@ -77,7 +77,12 @@ function metric(target, delivered) {
 // Consolida duplicatas da mesma entidade antes de qualquer diferenca ou percentual.
 function indexRows(rows) {
   const index = new Map();
+  const firstSnapshots = new Map();
   for (const row of rows) {
+    // O início pertence à entidade + indicador, inclusive se a primeira linha tiver dados inválidos.
+    const entityIndicator = `${row.CHAVE}:${row.IND}`;
+    const snapshot = Number(row.DT_DATA);
+    firstSnapshots.set(entityIndicator, Math.min(firstSnapshots.get(entityIndicator) ?? snapshot, snapshot));
     const key = `${row.CHAVE}:${row.IND}:${row.DT_DATA}`;
     const target = numberOrNull(row.META);
     const delivered = numberOrNull(row.REALIZADO);
@@ -90,19 +95,20 @@ function indexRows(rows) {
       description: String(row.DESC_IND ?? '').trim(),
     });
   }
-  return index;
+  return { index, firstSnapshots };
 }
 
-function entityMetrics(index, entity, indicator, snapshot) {
+function entityMetrics({ index, firstSnapshots }, entity, indicator, snapshot) {
+  const month = Math.floor(snapshot / 100) % 100;
   const get = (date) => index.get(`${entity}:${indicator}:${date}`);
   const current = get(snapshot);
   const valid = (row) => row && row.target !== null && row.delivered !== null && ['A', 'M'].includes(row.basis);
   if (!valid(current)) return { monthly: unavailable('missing_data'), accumulated: unavailable('missing_data') };
   const own = metric(current.target, current.delivered);
   if (POSITION_INDICATORS.has(indicator)) return { monthly: own, accumulated: own };
-  const month = Math.floor(snapshot / 100) % 100;
+  const firstMonth = Math.floor(firstSnapshots.get(`${entity}:${indicator}`) / 100) % 100;
   if (current.basis === 'M') {
-    const history = Array.from({ length: month }, (_, i) => get(PADE_YEAR * 10000 + (i + 1) * 100 + 1));
+    const history = Array.from({ length: month - firstMonth + 1 }, (_, i) => get(PADE_YEAR * 10000 + (firstMonth + i) * 100 + 1));
     const complete = history.every((row) => valid(row) && row.basis === 'M');
     return {
       monthly: own,
@@ -111,9 +117,9 @@ function entityMetrics(index, entity, indicator, snapshot) {
         : unavailable('incomplete_history'),
     };
   }
-  const previous = month > 1 ? get(snapshot - 100) : null;
+  const previous = month > firstMonth ? get(snapshot - 100) : null;
   return {
-    monthly: month === 1 ? own : valid(previous) && previous.basis === 'A'
+    monthly: month === firstMonth ? own : valid(previous) && previous.basis === 'A'
       ? metric(current.target - previous.target, current.delivered - previous.delivered)
       : unavailable('missing_previous'),
     accumulated: own,

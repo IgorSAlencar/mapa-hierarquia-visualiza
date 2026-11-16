@@ -1,5 +1,10 @@
 import { ApiError } from '../domain/apiError.js';
 import {
+  isRoutePendingNotification,
+  routePendingActions,
+  routePendingSummary,
+} from '../domain/routePendingNotification.js';
+import {
   optionalText,
   requireOffsetTimestamp,
   requiredText,
@@ -53,6 +58,7 @@ function version(value) {
 }
 
 function resolveActions(row) {
+  if (isRoutePendingNotification(row)) return routePendingActions(row);
   const actions = parseJson(row.ACOES_JSON, [])
     .map((item) => String(item).toUpperCase())
     .filter((action) => action && action !== 'ABRIR_MAPA');
@@ -63,34 +69,37 @@ function resolveActions(row) {
 }
 
 function notificationDto(row) {
+  const grouped = Boolean(row.AGRUPADA_POR_ROTEIRO);
   return {
     id: String(row.ID),
     type: String(row.TIPO),
     title: String(row.TITULO),
     message: String(row.MENSAGEM),
-    priority: String(row.PRIORIDADE),
-    status: String(row.USUARIO_STATUS),
+    priority: grouped && row.CRITICA_GRUPO ? 'CRITICA' : String(row.PRIORIDADE),
+    status: String(grouped ? row.STATUS_GRUPO : row.USUARIO_STATUS),
     occurrenceStatus: String(row.STATUS),
-    entityType: String(row.ENTIDADE_TIPO),
-    entityId: String(row.ENTIDADE_ID),
+    entityType: grouped ? 'ROTEIRO' : String(row.ENTIDADE_TIPO),
+    entityId: String(grouped ? row.ROTEIRO_ID : row.ENTIDADE_ID),
     routeId: row.ROTEIRO_ID == null ? null : String(row.ROTEIRO_ID),
-    visitId: row.VISITA_ID == null ? null : String(row.VISITA_ID),
-    visitProductId: row.VISITA_PRODUTO_ID == null ? null : String(row.VISITA_PRODUTO_ID),
-    storeKey: row.CHAVE_LOJA == null ? null : String(row.CHAVE_LOJA),
-    destination: parseJson(row.DESTINO_JSON, {}),
+    visitId: grouped || row.VISITA_ID == null ? null : String(row.VISITA_ID),
+    visitProductId: grouped || row.VISITA_PRODUTO_ID == null ? null : String(row.VISITA_PRODUTO_ID),
+    storeKey: grouped || row.CHAVE_LOJA == null ? null : String(row.CHAVE_LOJA),
+    destination: grouped ? { section: 'visitas', routeId: String(row.ROTEIRO_ID), openTreatment: false }
+      : parseJson(row.DESTINO_JSON, {}),
     actions: resolveActions(row),
     createdAt: iso(row.CRIADO_EM_UTC),
     availableAt: iso(row.DISPONIVEL_EM_UTC),
     expiresAt: iso(row.EXPIRA_EM_UTC),
     firstDeliveredAt: iso(row.PRIMEIRA_ENTREGA_EM_UTC),
-    lastDeliveredAt: iso(row.ULTIMA_ENTREGA_EM_UTC),
+    lastDeliveredAt: iso(grouped ? row.ENTREGA_GRUPO_EM_UTC : row.ULTIMA_ENTREGA_EM_UTC),
     deliveryCount: Number(row.QTD_ENTREGAS),
-    readAt: iso(row.LIDA_EM_UTC),
+    readAt: grouped ? (row.NAO_LIDAS_GRUPO > 0 ? null : iso(row.LIDA_GRUPO_EM_UTC)) : iso(row.LIDA_EM_UTC),
     acknowledgedAt: iso(row.CIENCIA_EM_UTC),
-    snoozedUntil: iso(row.ADIADA_ATE_EM_UTC),
+    snoozedUntil: iso(grouped ? row.ADIADA_GRUPO_ATE_EM_UTC : row.ADIADA_ATE_EM_UTC),
     snoozeCount: Number(row.QTD_ADIAMENTOS),
     executedAction: row.ACAO_EXECUTADA == null ? null : String(row.ACAO_EXECUTADA),
     rowVersion: version(row.USUARIO_VERSAO_LINHA),
+    ...(grouped ? routePendingSummary(row) : {}),
   };
 }
 
@@ -192,7 +201,7 @@ export async function snoozeNotification(idValue, body, req) {
     assertIfMatch(row, req.get('If-Match'));
     assertActionable(row);
     await snoozeNotificationRow(transaction, id, code, until, code);
-    if (row.VISITA_ID) {
+    if (row.VISITA_ID && !isRoutePendingNotification(row)) {
       const followUpId = await createFollowUpRow(transaction, row, {
         type: 'LEMBRETE_ADIADO',
         action: 'ADIAR_LEMBRETE',

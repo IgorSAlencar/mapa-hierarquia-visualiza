@@ -12,6 +12,7 @@ let ownKeys;
 let periods;
 let calendarFails;
 let productionFails;
+let performanceHistory;
 mock.module('../db/sqlServer.js', { namedExports: {
   sql: { Int: 'int', MAX: -1, NVarChar: () => 'nvarchar', VarChar: () => 'varchar' },
   pool: { request() {
@@ -38,10 +39,11 @@ mock.module('../db/sqlServer.js', { namedExports: {
         assert.ok(params.entities, 'Nenhuma leitura de valores sem lista de entidades autorizadas');
         assert.match(text, /entity\.entityType = s\.TIPO_ENTIDADE AND entity\.entityKey = s\.CHAVE/);
         assert.match(text, /s\.IND = @indicator/);
-        return { recordset: JSON.parse(params.entities).flatMap(({ entityType, entityKey }) => [
-          { TIPO_ENTIDADE: entityType, CHAVE: entityKey, IND: params.indicator, DT_DATA: 20260801, APURACAO: 'A', META: 80, REALIZADO: 60 },
-          { TIPO_ENTIDADE: entityType, CHAVE: entityKey, IND: params.indicator, DT_DATA: 20260901, APURACAO: 'A', META: 100, REALIZADO: 90 },
-        ]) };
+        return { recordset: JSON.parse(params.entities).flatMap(({ entityType, entityKey }) =>
+          ((typeof performanceHistory === 'function' ? performanceHistory(entityType, entityKey) : performanceHistory) ?? [
+            { DT_DATA: 20260801, APURACAO: 'A', META: 80, REALIZADO: 60 },
+            { DT_DATA: 20260901, APURACAO: 'A', META: 100, REALIZADO: 90 },
+          ]).map((row) => ({ ...row, TIPO_ENTIDADE: entityType, CHAVE: entityKey, IND: params.indicator }))) };
       },
     };
   } },
@@ -50,7 +52,7 @@ const { getPadeTeam, getPadePortfolio } = await import('./padeTeamRepository.js'
 const now = new Date('2026-10-15T12:00:00Z');
 const ga = { role: 'gerente_area', funcional: '10', scope: { gerenciasArea: [999] } };
 const query = { indicator: '272', period: '2026-09' };
-test.beforeEach(() => { calls = []; ownKeys = [1]; periods = [{ DT_DATA: 20260901 }, { DT_DATA: 20260801 }]; calendarFails = false; productionFails = false; });
+test.beforeEach(() => { calls = []; ownKeys = [1]; periods = [{ DT_DATA: 20260901 }, { DT_DATA: 20260801 }]; calendarFails = false; productionFails = false; performanceHistory = undefined; });
 const loaded = () => JSON.parse(calls.find((call) => call.params.entities).params.entities);
 
 test('abertura da gestao le somente resumo e coordenacoes, sem recalcular o HUD', async () => {
@@ -88,6 +90,37 @@ test('comercial III consulta somente a propria coordenacao e seus comerciais', a
   assert.equal(calls.length, 2);
   assert.deepEqual(loaded(), [{ entityType: 4, entityKey: 2 }, { entityType: 3, entityKey: 2 }, { entityType: 3, entityKey: 3 }]);
   assert.match(calls[0].text, /own\.entityKey = h\.CHAVE_COORDENACAO/);
+});
+
+test('Meu desempenho devolve meta e realizado do 290 em julho sem exigir historico do primeiro semestre', async () => {
+  ownKeys = [2];
+  periods = [{ DT_DATA: 20260701 }];
+  for (const APURACAO of ['A', 'M']) {
+    performanceHistory = [{ DT_DATA: 20260701, APURACAO, META: 100, REALIZADO: 80 }];
+    const result = await getPadeTeam({ role: 'supervisor', funcional: '20' },
+      { indicator: '290', period: '2026-07' }, now);
+    assert.equal(result.product.label, 'Crédito na Jornada');
+    assert.deepEqual(result.product.monthly, { target: 100, delivered: 80, percentage: 80, gap: -20, status: 'ok' });
+    assert.deepEqual(result.product.accumulated, result.product.monthly);
+    assert.deepEqual(result.items, []);
+  }
+});
+
+test('Meu desempenho calcula consorcio por chave com inicios diferentes antes de somar os vinculos', async () => {
+  ownKeys = [2, 3];
+  periods = [{ DT_DATA: 20260501 }, { DT_DATA: 20260401 }, { DT_DATA: 20260301 }];
+  performanceHistory = (_type, key) => key === 2 ? [
+    { DT_DATA: 20260301, APURACAO: 'A', META: 100, REALIZADO: 80 },
+    { DT_DATA: 20260401, APURACAO: 'A', META: 200, REALIZADO: 160 },
+    { DT_DATA: 20260501, APURACAO: 'A', META: 300, REALIZADO: 260 },
+  ] : [{ DT_DATA: 20260501, APURACAO: 'A', META: 100, REALIZADO: 120 }];
+  const result = await getPadeTeam({ role: 'supervisor', funcional: '20' },
+    { indicator: '285', period: '2026-05' }, now);
+  assert.equal(result.product.label, 'Consórcio');
+  assert.deepEqual(result.product.monthly, { target: 200, delivered: 220, percentage: 110, gap: 20, status: 'ok' });
+  assert.equal(result.product.accumulated.target, 400);
+  assert.equal(result.product.accumulated.delivered, 380);
+  assert.deepEqual(loaded(), [{ entityType: 3, entityKey: 2 }, { entityType: 3, entityKey: 3 }]);
 });
 
 test('chaves externas, perfil indevido e periodos invalidos nao consultam valores', async () => {

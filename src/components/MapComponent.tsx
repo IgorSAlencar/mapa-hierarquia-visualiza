@@ -1899,7 +1899,7 @@ function filterMunicipalitySearchOptions(
         label: name,
         kind: 'municipio' as const,
         feature,
-        uf: null,
+        uf: String(feature.properties?.heatUf ?? '').trim().toUpperCase() || null,
       };
     })
     .filter(Boolean) as RegionSearchOption[];
@@ -9650,7 +9650,14 @@ const MapComponent: React.FC<MapComponentProps> = ({
                         </span>
                       )}
                       <span className="min-w-0 flex-1 text-sm font-medium text-slate-800">
-                        <span className="block truncate">{option.label}</span>
+                        <span className="flex min-w-0 items-baseline gap-1.5">
+                          <span className="truncate">{option.label}</span>
+                          {option.kind === 'municipio' && option.uf && (
+                            <span className="shrink-0 text-[11px] font-normal text-slate-500">
+                              {option.uf}
+                            </span>
+                          )}
+                        </span>
                         {'detail' in option && (
                           <span className="mt-0.5 block truncate text-[11px] font-normal text-slate-500">
                             {option.detail}

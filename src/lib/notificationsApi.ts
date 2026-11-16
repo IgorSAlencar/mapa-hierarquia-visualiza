@@ -17,6 +17,8 @@ export interface AppNotification {
   visitId: string | null;
   visitProductId: string | null;
   storeKey: string | null;
+  pendingStoreCount?: number;
+  totalStoreCount?: number;
   destination: Record<string, unknown>;
   actions: string[];
   createdAt: string;

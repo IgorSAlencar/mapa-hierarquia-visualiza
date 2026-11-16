@@ -16,27 +16,20 @@
 .team-routes button:disabled, .team-route-review button:disabled { opacity: .45; cursor: not-allowed; }
 .team-routes input[type=checkbox], .team-route-review input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--team-accent); cursor: pointer; }
 .team-routes__header { display: flex; align-items: center; gap: 14px; padding: 24px 28px 21px; }
-.team-routes__hero-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; color: var(--team-accent); background: var(--team-accent-soft); }
+.team-routes__hero-icon { display: grid; place-items: center; flex-shrink: 0; width: 48px; height: 48px; border-radius: 14px; color: var(--team-accent); background: var(--team-accent-soft); }
 .team-routes__eyebrow { font-size: 9px; font-weight: 700; letter-spacing: .15em; color: var(--team-accent); margin-bottom: 7px; }
 .team-routes__header h2 { font-size: 23px; line-height: 1.1; letter-spacing: -.035em; font-weight: 650; }
 .team-routes__header p[id] { margin-top: 7px; color: #64748b; font-size: 12px; }
 .team-routes__icon-button { display: inline-flex; align-items: center; justify-content: center; padding: 6px; border-radius: 7px; color: #64748b; }
 .team-routes__icon-button:hover { background: #f1f5f9; }
-.team-routes__overview { display: grid; grid-template-columns: minmax(0, 1fr) 320px; align-items: stretch; gap: 24px; padding: 16px 28px; border-block: 1px solid #e8edf3; background: #f8fafc; }
-.team-routes__guide, .team-routes__summary { min-width: 0; }
-.team-routes__guide { display: flex; align-items: center; }
-.team-routes__overview-label { margin-bottom: 9px; font-size: 9px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: #64748b; }
-.team-routes__steps, .team-routes__steps span { display: flex; align-items: center; gap: 9px; font-size: 11px; color: #64748b; }
-.team-routes__steps > svg { flex-shrink: 0; color: #cbd5e1; margin-inline: 6px; }
-.team-routes__steps b { display: grid; place-items: center; flex-shrink: 0; width: 22px; height: 22px; background: var(--team-accent-soft); color: var(--team-accent); border-radius: 50%; font-size: 10px; }
-.team-routes__counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
-.team-routes__metric { display: flex; flex-direction: column; justify-content: center; min-height: 58px; padding: 8px 11px; border: 1px solid #e2e8f0; border-radius: 10px; background: white; }
+.team-routes__summary { flex-shrink: 0; min-width: 0; margin-inline: 12px 4px; }
+.team-routes__overview-label { margin-bottom: 7px; font-size: 9px; font-weight: 500; color: #64748b; }
+.team-routes__counts { display: flex; align-items: center; gap: 16px; margin: 0; }
+.team-routes__metric { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
 .team-routes__metric dt { display: flex; align-items: center; gap: 5px; font-size: 10px; color: #64748b; }
 .team-routes__metric dt svg { flex-shrink: 0; color: #94a3b8; }
-.team-routes__metric dd { margin-top: 3px; font-size: 20px; font-weight: 700; line-height: 1.1; letter-spacing: -.04em; font-variant-numeric: tabular-nums; color: #1e293b; }
-.team-routes__metric--ready { border-color: var(--team-accent-border); background: var(--team-accent-soft); }
+.team-routes__metric dd { margin: 0; font-size: 12px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; color: #1e293b; }
 .team-routes__metric--ready dt, .team-routes__metric--ready dt svg, .team-routes__metric--ready dd { color: var(--team-accent-strong); }
-.team-routes__metric--saved { border-color: #ccebd9; background: #edf9f1; }
 .team-routes__metric--saved dt, .team-routes__metric--saved dt svg, .team-routes__metric--saved dd { color: #15803d; }
 .team-routes__schedule { display: flex; align-items: center; gap: 18px; margin: 20px 28px 16px; padding: 15px 18px; background: #f8fafc; border: 1px solid #e8edf3; border-radius: 12px; }
 .team-routes__schedule-label { display: flex; gap: 10px; align-items: center; color: #64748b; margin-right: auto; }
@@ -177,21 +170,21 @@
   .team-route-map__footer p:not([role=alert]) { display: none; }
 }
 @media (max-width: 1100px) {
-  .team-routes__overview { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .team-routes__guide { display: none; }
   .team-routes__schedule { flex-wrap: wrap; gap: 12px; }
   .team-routes__schedule-label { flex-basis: 100%; }
   .team-routes__schedule-note { margin-left: auto; }
 }
 @media (max-width: 640px) {
   .team-routes.team-routes { width: calc(100vw - 16px); height: calc(100dvh - 16px); border-radius: 14px; }
-  .team-routes__header { padding: 15px; gap: 10px; }
+  .team-routes__header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; padding: 15px; gap: 10px; }
+  .team-routes__heading { grid-column: 2; grid-row: 1; }
+  .team-routes__header > .team-routes__icon-button { grid-column: 3; grid-row: 1; }
   .team-routes__header h2 { font-size: 18px; }
   .team-routes__hero-icon { width: 38px; height: 38px; }
-  .team-routes__overview { padding: 12px 15px; gap: 12px; }
-  .team-routes__overview-label { margin-bottom: 6px; font-size: 8px; }
-  .team-routes__metric { min-height: 54px; padding: 7px 10px; }
-  .team-routes__metric dd { font-size: 18px; }
+  .team-routes__summary { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; }
+  .team-routes__overview-label { margin: 0; font-size: 8px; }
+  .team-routes__counts { gap: 10px; }
+  .team-routes__metric dt svg { display: none; }
   .team-routes__schedule { margin: 12px 15px; padding: 10px; gap: 8px; }
   .team-routes__schedule-label, .team-routes__schedule-note { display: none; }
   .team-routes__date-time { width: 100%; }

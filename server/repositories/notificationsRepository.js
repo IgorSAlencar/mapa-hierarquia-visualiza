@@ -1,4 +1,5 @@
 import { pool, poolConnect, sql } from '../db/sqlServer.js';
+import { notificationFeedSql, notificationGroupMatchSql } from './notificationFeedSql.js';
 
 export async function fetchNotificationsForUser(userCode, {
   status = null,
@@ -10,39 +11,14 @@ export async function fetchNotificationsForUser(userCode, {
   request.input('status', sql.VarChar(15), status);
   request.input('offset', sql.Int, offset);
   request.input('limit', sql.Int, limit);
+  request.input('notificationId', sql.BigInt, null);
   const result = await request.query(`
-    SELECT
-      nu.ID AS USUARIO_NOTIFICACAO_ID,
-      nu.STATUS AS USUARIO_STATUS,
-      nu.PRIMEIRA_ENTREGA_EM_UTC,
-      nu.ULTIMA_ENTREGA_EM_UTC,
-      nu.QTD_ENTREGAS,
-      nu.VISUALIZADA_EM_UTC,
-      nu.LIDA_EM_UTC,
-      nu.CIENCIA_EM_UTC,
-      nu.ADIADA_ATE_EM_UTC,
-      nu.QTD_ADIAMENTOS,
-      nu.ACAO_EXECUTADA,
-      nu.ACAO_EXECUTADA_EM_UTC,
-      nu.VERSAO_LINHA AS USUARIO_VERSAO_LINHA,
-      n.*
-    FROM TESTE..TB_NOTIFICACAO_USUARIO AS nu
-    INNER JOIN TESTE..TB_NOTIFICACAO AS n
-      ON n.ID = nu.NOTIFICACAO_ID
-    WHERE nu.COD_FUNC_DESTINATARIO = @userCode
-      AND n.STATUS = 'ATIVA'
-      AND n.DISPONIVEL_EM_UTC <= SYSUTCDATETIME()
-      AND (n.EXPIRA_EM_UTC IS NULL OR n.EXPIRA_EM_UTC > SYSUTCDATETIME())
-      AND (
-        nu.STATUS <> 'ADIADA'
-        OR nu.ADIADA_ATE_EM_UTC <= SYSUTCDATETIME()
-      )
-      AND (@status IS NULL OR nu.STATUS = @status)
-      AND nu.STATUS NOT IN ('RESOLVIDA', 'ARQUIVADA', 'CANCELADA')
-    ORDER BY
-      nu.ULTIMA_ENTREGA_EM_UTC DESC,
-      nu.PRIMEIRA_ENTREGA_EM_UTC DESC,
-      nu.ID DESC
+    ${notificationFeedSql}
+    SELECT * FROM feed
+    WHERE VISIVEL_GRUPO = 1
+      AND (@status IS NULL OR
+        CASE WHEN AGRUPADA_POR_ROTEIRO = 1 THEN STATUS_GRUPO ELSE USUARIO_STATUS END = @status)
+    ORDER BY ENTREGA_GRUPO_EM_UTC DESC, PRIMEIRA_ENTREGA_EM_UTC DESC, ID DESC
     OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
   `);
   return result.recordset;
@@ -51,17 +27,11 @@ export async function fetchNotificationsForUser(userCode, {
 export async function fetchUnreadNotificationCount(userCode) {
   const request = pool.request();
   request.input('userCode', sql.Int, userCode);
+  request.input('notificationId', sql.BigInt, null);
   const result = await request.query(`
-    SELECT COUNT_BIG(*) AS TOTAL
-    FROM TESTE..TB_NOTIFICACAO_USUARIO AS nu
-    INNER JOIN TESTE..TB_NOTIFICACAO AS n
-      ON n.ID = nu.NOTIFICACAO_ID
-    WHERE nu.COD_FUNC_DESTINATARIO = @userCode
-      AND nu.LIDA_EM_UTC IS NULL
-      AND nu.STATUS NOT IN ('RESOLVIDA', 'ARQUIVADA', 'CANCELADA', 'ADIADA')
-      AND n.STATUS = 'ATIVA'
-      AND n.DISPONIVEL_EM_UTC <= SYSUTCDATETIME()
-      AND (n.EXPIRA_EM_UTC IS NULL OR n.EXPIRA_EM_UTC > SYSUTCDATETIME())
+    ${notificationFeedSql}
+    SELECT COUNT_BIG(*) AS TOTAL FROM feed
+    WHERE VISIVEL_GRUPO = 1 AND NAO_LIDAS_GRUPO > 0
   `);
   return Number(result.recordset[0]?.TOTAL ?? 0);
 }
@@ -112,19 +82,22 @@ export async function markNotificationReadRow(transaction, notificationId, userC
   request.input('userCode', sql.Int, userCode);
   request.input('actorCode', sql.Int, actorCode);
   await request.query(`
-    UPDATE TESTE..TB_NOTIFICACAO_USUARIO
+    UPDATE nu
     SET
       STATUS = CASE
-        WHEN STATUS IN ('NOVA', 'VISUALIZADA', 'ADIADA') THEN 'LIDA'
-        ELSE STATUS
+        WHEN nu.STATUS IN ('NOVA', 'VISUALIZADA', 'ADIADA') THEN 'LIDA'
+        ELSE nu.STATUS
       END,
-      LIDA_EM_UTC = COALESCE(LIDA_EM_UTC, SYSUTCDATETIME()),
-      ADIADA_ATE_EM_UTC = CASE WHEN STATUS = 'ADIADA' THEN NULL ELSE ADIADA_ATE_EM_UTC END,
+      LIDA_EM_UTC = COALESCE(nu.LIDA_EM_UTC, SYSUTCDATETIME()),
+      ADIADA_ATE_EM_UTC = CASE WHEN nu.STATUS = 'ADIADA' THEN NULL ELSE nu.ADIADA_ATE_EM_UTC END,
       ATUALIZADO_EM_UTC = SYSUTCDATETIME(),
       ATUALIZADO_POR = @actorCode
-    WHERE NOTIFICACAO_ID = @notificationId
-      AND COD_FUNC_DESTINATARIO = @userCode
-      AND STATUS NOT IN ('RESOLVIDA', 'ARQUIVADA', 'CANCELADA')
+    FROM TESTE..TB_NOTIFICACAO_USUARIO AS nu
+    INNER JOIN TESTE..TB_NOTIFICACAO AS n ON n.ID = nu.NOTIFICACAO_ID
+    INNER JOIN TESTE..TB_NOTIFICACAO AS target ON target.ID = @notificationId
+    WHERE ${notificationGroupMatchSql}
+      AND nu.COD_FUNC_DESTINATARIO = @userCode
+      AND nu.STATUS NOT IN ('RESOLVIDA', 'ARQUIVADA', 'CANCELADA')
   `);
 }
 
@@ -166,18 +139,22 @@ export async function snoozeNotificationRow(
   request.input('until', sql.DateTime2(3), until);
   request.input('actorCode', sql.Int, actorCode);
   await request.query(`
-    UPDATE TESTE..TB_NOTIFICACAO_USUARIO
+    UPDATE nu
     SET
       STATUS = 'ADIADA',
       ADIADA_ATE_EM_UTC = @until,
-      QTD_ADIAMENTOS = QTD_ADIAMENTOS + 1,
-      LIDA_EM_UTC = COALESCE(LIDA_EM_UTC, SYSUTCDATETIME()),
+      QTD_ADIAMENTOS = nu.QTD_ADIAMENTOS + 1,
+      LIDA_EM_UTC = COALESCE(nu.LIDA_EM_UTC, SYSUTCDATETIME()),
       ACAO_EXECUTADA = 'ADIAR_LEMBRETE',
       ACAO_EXECUTADA_EM_UTC = SYSUTCDATETIME(),
       ATUALIZADO_EM_UTC = SYSUTCDATETIME(),
       ATUALIZADO_POR = @actorCode
-    WHERE NOTIFICACAO_ID = @notificationId
-      AND COD_FUNC_DESTINATARIO = @userCode
+    FROM TESTE..TB_NOTIFICACAO_USUARIO AS nu
+    INNER JOIN TESTE..TB_NOTIFICACAO AS n ON n.ID = nu.NOTIFICACAO_ID
+    INNER JOIN TESTE..TB_NOTIFICACAO AS target ON target.ID = @notificationId
+    WHERE ${notificationGroupMatchSql}
+      AND nu.COD_FUNC_DESTINATARIO = @userCode
+      AND nu.STATUS NOT IN ('RESOLVIDA', 'ARQUIVADA', 'CANCELADA')
   `);
 }
 
@@ -320,6 +297,11 @@ export async function fetchNotificationForUser(notificationId, userCode) {
   const request = pool.request();
   request.input('notificationId', sql.BigInt, notificationId);
   request.input('userCode', sql.Int, userCode);
+  const grouped = await request.query(`
+    ${notificationFeedSql}
+    SELECT * FROM feed WHERE ID = @notificationId
+  `);
+  if (grouped.recordset[0]) return grouped.recordset[0];
   const result = await request.query(`
     SELECT
       nu.ID AS USUARIO_NOTIFICACAO_ID,

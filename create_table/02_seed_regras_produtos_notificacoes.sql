@@ -241,11 +241,11 @@ BEGIN TRY
             'ALTA',
             0,
             10080,
-            N'Tratativa pendente',
-            N'A visita à {{storeLabel}} estava programada para {{plannedLabel}} e ainda não possui tratativa registrada.',
+            N'Tratativas pendentes no roteiro',
+            N'O roteiro {{routeName}}, planejado para {{plannedLabel}}, possui {{pendingStoreCount}} lojas sem tratativa registrada.',
             N'{"intervalHours":[24],"maxDeliveries":2,"reuseOccurrence":true}',
             N'{"levels":[{"afterHours":48,"recipient":"IMMEDIATE_MANAGER"},{"afterHours":96,"recipient":"NEXT_MANAGER"}]}',
-            N'["REGISTRAR_VISITA","VER_VISITA","REAGENDAR","ADIAR_LEMBRETE"]'
+            N'["VER_ROTEIRO","ADIAR_LEMBRETE"]'
         ),
         (
             'ATRASO_TRATATIVA_EQUIPE',
@@ -255,10 +255,10 @@ BEGIN TRY
             0,
             10080,
             N'Atraso de tratativa na equipe',
-            N'{{ownerName}} ainda não registrou a tratativa da {{storeLabel}}, planejada para {{plannedDate}}.',
+            N'O roteiro {{routeName}} de {{ownerName}}, planejado para {{plannedDate}}, possui {{pendingStoreCount}} lojas sem tratativa registrada.',
             N'{"intervalHours":[48],"maxDeliveries":2,"reuseOccurrence":true}',
             N'{"levels":[]}',
-            N'["VER_VISITA","SOLICITAR_ACOMPANHAMENTO"]'
+            N'["VER_ROTEIRO"]'
         ),
         (
             'PRODUTO_SEM_EVOLUCAO',

@@ -707,7 +707,8 @@ const Index = () => {
       setIsolatedMapRouteId(null);
     }
     activeRouteIdRef.current = route?.id ?? null;
-    if (route && isNewRoute) {
+    // A notificação pode carregar o mesmo roteiro com os detalhes ainda fechados.
+    if (route && (isNewRoute || !routeDetailsOpen)) {
       positionRouteDetails(options?.resultsPanelExpanded ?? plannerResultsPanelExpanded);
       setRouteDetailsOpen(true);
       setSelectedStopId(null);
