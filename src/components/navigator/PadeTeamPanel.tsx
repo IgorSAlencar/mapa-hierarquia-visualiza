@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Building2, Check, ChevronDown, ChevronRight, Coins, Loader2, MapPin, Minus, Search, Store, Target, TrendingUp, UserRound, Users, X } from 'lucide-react';
+import { ArrowLeft, Building2, Check, ChevronDown, ChevronRight, Coins, Layers, Loader2, MapPin, Minus, Search, Store, Target, TrendingUp, UserRound, Users, X } from 'lucide-react';
 import type { AuthUser } from '@/lib/authApi';
 import { fetchPadePortfolio, fetchPadeTeam } from '@/lib/padeApi';
 import { formatPadePercentage, formatPadePeriod, formatPadeValue, padeRingProgress, PADE_STATUS_DETAIL, PADE_STATUS_LABEL, type PadeProduct, type PadeView } from '@/lib/padePerformance';
@@ -10,11 +10,14 @@ import { SelectField, type SelectFieldOption } from '@/components/ui/select-fiel
 import { filterPortfolioAgencies, formatPortfolioAccounts, formatPortfolioPeriod, portfolioStatusLabel, portfolioStoreStatus, type PortfolioProductionFilter } from '@/lib/padePortfolioProduction';
 import type { PadeProductionSummary } from '@/lib/padeTeam';
 import { buildExpressinhoReport, type ExpressinhoReport } from '@/lib/expressinhoInsights';
+import PortfolioInsightsDemo from './PortfolioInsightsDemo';
+import PadeTerritoryPerformance from './PadeTerritoryPerformance';
+import type { SharedTerritory, TerritoryFocus, TerritoryMapState } from '@/lib/territoryApi';
 
 function PortfolioTotals({ summary }: { summary?: PadeProductionSummary }) {
   if (!summary) return null;
   return <span className="pade-team__production-totals"><strong>{formatPortfolioAccounts(summary.value)}</strong><small>
-    {summary.value === null ? `${summary.unavailable} lojas com dados indisponíveis` : `${summary.producing} com produção · ${summary.zero} sem produção`}
+    {summary.value === null ? `${summary.unavailable} lojas com dados indisponíveis` : <>{summary.producing} com produção<br />{summary.zero} sem produção</>}
   </small></span>;
 }
 
@@ -25,6 +28,10 @@ interface Props {
   mapError?: string | null;
   onExpressinhoReport?: (report: ExpressinhoReport | null) => void;
   initialPath?: PadeEntity[];
+  onTerritoryMapChange?: (state: TerritoryMapState | null) => void;
+  territoryState?: TerritoryMapState | null;
+  territoryFocus?: TerritoryFocus | null; territoryShared?: SharedTerritory | null;
+  onTerritorySelect?: (key: number) => void; territoryMapError?: string | null;
 }
 
 function indicatorOptions(indicators: { indicator: number; label: string }[]): SelectFieldOption[] {
@@ -132,10 +139,13 @@ export default function PadeTeamPanel(props: Props) {
   return <PadeTeamContent key={`${props.user.role}:${props.user.funcional}:${props.initialPath?.map((node) => `${node.entityType}:${node.entityKey}`).join('/') ?? ''}`} {...props} />;
 }
 
-function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpandedChange, mapState, onMapChange, mapError, onExpressinhoReport, initialPath }: Props) {
+function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpandedChange, mapState, onMapChange, mapError, onExpressinhoReport, initialPath, onTerritoryMapChange, territoryState, territoryFocus, territoryShared, onTerritorySelect, territoryMapError }: Props) {
   const personal = user.role === 'supervisor';
   const [minimized, setMinimized] = useState(false);
+  const [territoriesOpen, setTerritoriesOpen] = useState(false);
   const [path, setPath] = useState<PadeEntity[]>(() => initialPath ?? []);
+  const [territoryPath, setTerritoryPath] = useState<PadeEntity[]>([]);
+  const [territoryPeriod, setTerritoryPeriod] = useState<string | undefined>();
   const panelRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!initialPath?.length) return;
@@ -149,6 +159,8 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
   const [agencySearch, setAgencySearch] = useState('');
   const [expandedAgency, setExpandedAgency] = useState<string | null>(null);
   const [productionFilter, setProductionFilter] = useState<PortfolioProductionFilter>('all');
+  const [insightsPreview, setInsightsPreview] = useState(false);
+  const insightsReturnScroll = useRef(0);
   const [filterContext, setFilterContext] = useState('');
   const placeRefs = useRef(new Map<string, HTMLElement>());
   const rootCoordinations = useRef<PadeEntity[]>([]);
@@ -197,6 +209,26 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
   const locateGeneration = useRef(0);
   const currentPortfolioRef = useRef({ portfolio, accounts });
   currentPortfolioRef.current = { portfolio, accounts };
+  const focusedTerritory = territoriesOpen && territoryFocus
+    ? territoryState?.data?.items.find((item) => item.chaveSupervisao === territoryFocus.key) : undefined;
+  useEffect(() => {
+    if (!territoriesOpen) return;
+    const nextPath: PadeEntity[] = focusedTerritory ? [
+      ...territoryPath.filter((node) => node.entityType > 3),
+      { entityType: 3, entityKey: focusedTerritory.chaveSupervisao, label: focusedTerritory.nome,
+        name: focusedTerritory.gerenteComercial, roleLabel: 'Gerente Comercial' },
+    ] : territoryPath;
+    setPath((current) => current.length === nextPath.length && current.every((node, index) =>
+      node.entityType === nextPath[index].entityType && node.entityKey === nextPath[index].entityKey) ? current : nextPath);
+    locateGeneration.current += 1;
+    setSearch(''); setAgencySearch(''); setExpandedAgency(null); setInsightsPreview(false);
+    if (focusedTerritory) setMinimized(false);
+    const frame = requestAnimationFrame(() => {
+      const body = panelRef.current?.querySelector('.pade-team__body');
+      if (body) body.scrollTop = 0;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [territoriesOpen, territoryPath, focusedTerritory, territoryFocus?.tick]);
 
   useEffect(() => { setProductionFilter('all'); setFilterContext(productionContext); }, [productionContext]);
 
@@ -207,16 +239,18 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
     const agency = portfolio.agencies.find((item) => mapFocus.kind === 'agencia' ? item.id === mapFocus.id : item.stores.some((store) => store.id === mapFocus.id));
     if (!agency) return;
     if (!accounts) setAgencySearch('');
-    setMinimized(window.innerWidth < 1024); setExpandedAgency(agency.id);
+    setInsightsPreview(false); setMinimized(window.innerWidth < 1024); setExpandedAgency(agency.id);
     const frame = requestAnimationFrame(() => placeRefs.current.get(`${mapFocus.kind}:${mapFocus.id}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
     return () => cancelAnimationFrame(frame);
   }, [mapFocus]);
 
   const navigate = (nextPath: PadeEntity[]) => {
+    setTerritoriesOpen(false);
     currentEntityRef.current = nextPath.at(-1) ? `${nextPath.at(-1)!.entityType}:${nextPath.at(-1)!.entityKey}` : 'own';
-    setPath(nextPath); setSearch(''); setAgencySearch(''); setExpandedAgency(null); setPortfolioRequested(null); onMapChange(null);
+    setPath(nextPath); setSearch(''); setAgencySearch(''); setExpandedAgency(null); setInsightsPreview(false); setPortfolioRequested(null); onMapChange(null);
   };
   const locate = async (focus: PadePlaceSelection | null = null) => {
+    setTerritoriesOpen(false);
     const startedFor = entityKey;
     const startedContext = requestContext;
     const startedFocus = mapFocusRef.current;
@@ -231,7 +265,7 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
       entity: data?.entity ?? entity, label: data?.entity.label ?? entity?.label ?? 'Minha carteira', focus, tick: Date.now() });
   };
   useEffect(() => () => { currentEntityRef.current = 'unmounted'; }, []);
-  const close = () => { onMapChange(null); onClose(); };
+  const close = () => { setTerritoriesOpen(false); onMapChange(null); onClose(); };
   const currentEntity = data?.entity ?? entity;
   const currentTitle = currentEntity?.name || (currentEntity?.entityKey != null ? 'Gerente não informado' : currentEntity?.label) || 'Minha equipe';
   const filterTerm = agencySearch.trim().toLocaleLowerCase('pt-BR');
@@ -252,20 +286,39 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
   }, [mapActive, visiblePortfolio, accounts, selection.view, onMapChange]);
   const selected = (kind: PadePlaceSelection['kind'], id: string) => mapFocus?.kind === kind && mapFocus.id === id;
   const capturePlace = (key: string, element: HTMLElement | null) => { if (element) placeRefs.current.set(key, element); else placeRefs.current.delete(key); };
+  const previewActive = accounts && insightsPreview;
+  const openInsights = () => {
+    insightsReturnScroll.current = panelRef.current?.querySelector('.pade-team__body')?.scrollTop ?? 0;
+    setInsightsPreview(true);
+  };
+  const closeInsights = () => {
+    setInsightsPreview(false);
+    requestAnimationFrame(() => {
+      const body = panelRef.current?.querySelector('.pade-team__body');
+      if (body) body.scrollTop = insightsReturnScroll.current;
+      panelRef.current?.querySelector<HTMLButtonElement>('[data-open-portfolio-insights]')?.focus({ preventScroll: true });
+    });
+  };
 
-  if (minimized) return <button className="pade-team__restore" type="button" onClick={() => setMinimized(false)} aria-label={personal ? 'Reabrir meu desempenho' : 'Reabrir desempenho da equipe'}>
+  const territoryOverlay = territoriesOpen && canManagePadeTeam(user) && onTerritoryMapChange && onTerritorySelect
+    ? <PadeTerritoryPerformance user={user} entity={territoryPath.at(-1) ?? null} selection={{ ...selection, period: selection.period ?? territoryPeriod }}
+      onMapChange={onTerritoryMapChange} focus={territoryFocus ?? null} shared={territoryShared ?? null}
+      onSelect={onTerritorySelect} mapError={territoryMapError} onClose={() => setTerritoriesOpen(false)}
+      sidebarExpanded={!minimized} onShowMap={() => setMinimized(true)} /> : null;
+
+  if (minimized) return <><button className={`pade-team__restore${territoriesOpen ? ' pade-team__restore--territories' : ''}`} type="button" onClick={() => setMinimized(false)} aria-label={personal ? 'Reabrir meu desempenho' : 'Reabrir desempenho da equipe'}>
     {personal ? <UserRound size={18} /> : <Users size={18} />}<span>{personal ? 'Meu desempenho' : 'Equipe'}</span><ChevronRight size={16} />
-  </button>;
+  </button>{territoryOverlay}</>;
 
-  return <aside ref={panelRef} data-expressinho-platform className="pade-team" aria-labelledby="pade-team-title">
+  return <><aside ref={panelRef} data-expressinho-platform className={`pade-team${previewActive ? ' pade-team--insights' : ''}`} aria-labelledby="pade-team-title">
     <header className="pade-team__header">
-      <button type="button" className="pade-team__icon-button" onClick={() => path.length ? navigate(path.slice(0, -1)) : close()} aria-label={path.length ? 'Voltar ao nível anterior' : 'Voltar ao desempenho'}><ArrowLeft size={17} /></button>
-      <span className="pade-team__icon">{personal ? <UserRound size={20} /> : <Users size={20} />}</span>
-      <div className="pade-team__heading"><h2 id="pade-team-title">{personal ? 'Meu desempenho' : 'Desempenho da equipe'}</h2><p>{personal ? 'Sua meta e sua carteira' : 'Prioridades para atingir a meta'}</p></div>
+      <button type="button" className={previewActive ? 'pade-team__insights-back' : 'pade-team__icon-button'} onClick={() => previewActive ? closeInsights() : path.length ? navigate(path.slice(0, -1)) : close()} aria-label={previewActive ? 'Voltar à carteira atual' : path.length ? 'Voltar ao nível anterior' : 'Voltar ao desempenho'}><ArrowLeft size={17} />{previewActive && <span>Carteira</span>}</button>
+      {!previewActive && <span className="pade-team__icon">{personal ? <UserRound size={20} /> : <Users size={20} />}</span>}
+      <div className="pade-team__heading"><h2 id="pade-team-title">{previewActive ? 'Modelo de insights' : personal ? 'Meu desempenho' : 'Desempenho da equipe'}</h2><p>{previewActive ? 'Abertura de Contas · Dados fictícios' : personal ? 'Sua meta e sua carteira' : 'Prioridades para atingir a meta'}</p></div>
       <button type="button" className="pade-team__icon-button" onClick={() => setMinimized(true)} aria-label={personal ? 'Minimizar meu desempenho' : 'Minimizar desempenho da equipe'}><Minus size={16} /></button>
       <button type="button" className="pade-team__icon-button" onClick={close} aria-label={personal ? 'Fechar meu desempenho' : 'Fechar desempenho da equipe'}><X size={16} /></button>
     </header>
-    <div className="pade-team__controls">
+    {!previewActive && <div className="pade-team__controls">
       <label>Indicador<SelectField aria-label={personal ? 'Meu indicador' : 'Indicador da equipe'} value={selection.indicator ?? ''} onValueChange={(value) => onSelectionChange({ ...selection, indicator: Number(value) })}
         options={controls.current.indicators.length ? indicatorOptions(controls.current.indicators) : [{ value: selection.indicator ?? '', label: 'Carregando indicador…' }]} /></label>
       <div className="pade-team__period-row">
@@ -275,8 +328,9 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
         <SelectField aria-label={personal ? 'Mês do meu desempenho' : 'Mês da equipe'} value={period ?? ''} onValueChange={(value) => onSelectionChange({ ...selection, period: value })}
           options={controls.current.periods.length ? controls.current.periods.map((value) => ({ value, label: formatPadePeriod(value) })) : [{ value: period ?? '', label: period ? formatPadePeriod(period) : 'Sem período' }]} />
       </div>
-    </div>
+    </div>}
     <div className="pade-team__body" aria-busy={query.isFetching}>
+      {previewActive ? <section className="pade-team__insights-view"><PortfolioInsightsDemo /></section> : <>
       {!personal && <nav className="pade-team__breadcrumbs" aria-label="Caminho da equipe">
         <button type="button" onClick={() => navigate([])}>Minha equipe</button>
         {path.map((node, index) => <span key={`${node.entityType}:${node.entityKey}`}><ChevronRight size={12} /><button type="button" onClick={() => navigate(path.slice(0, index + 1))} aria-current={index === path.length - 1 ? 'page' : undefined}>{node.name || node.label}</button></span>)}
@@ -284,10 +338,18 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
       {query.isPending && <p role="status" className="pade-team__message"><Loader2 size={16} className="animate-spin" />{personal ? 'Carregando seu desempenho…' : 'Carregando equipe…'}</p>}
       {query.isError && <div role="alert" className="pade-team__message pade-team__error"><p>{query.error.message}</p><button type="button" onClick={() => void query.refetch()}>Tentar novamente</button></div>}
       {data && <>
-        <section className="pade-team__context"><span>{data.entity.roleLabel}</span><h3>{currentTitle}</h3>{data.entity.entityKey !== null && <p>{data.entity.label}</p>}</section>
+        <section className="pade-team__context"><span>{data.entity.roleLabel}</span><h3>{data.entity.entityType === 3 ? data.entity.label : currentTitle}</h3>{data.entity.entityKey !== null && <p>{data.entity.entityType === 3 ? data.entity.name || 'Gerente não informado' : data.entity.label}</p>}</section>
         {data.product ? <ProductSummary product={data.product} view={selection.view} personal={personal} /> : <p className="pade-team__message">Ainda não há dados de desempenho para este período.</p>}
         {data.product && data.paceApplicable && <PaceSummary product={data.product} view={selection.view} calendar={data.paceCalendar} personal={personal} />}
-        <div className="pade-team__locate"><button type="button" onClick={() => void locate()} disabled={portfolioQuery.isFetching}><MapPin size={15} />{portfolioQuery.isFetching ? 'Carregando carteira…' : 'Localizar carteira no mapa'}</button></div>
+        <div className={`pade-team__locate${canManagePadeTeam(user) && onTerritoryMapChange ? ' pade-team__locate--split' : ''}`}>
+          <button type="button" onClick={() => void locate()} disabled={portfolioQuery.isFetching}><MapPin size={15} />{portfolioQuery.isFetching ? 'Carregando carteira…' : 'Localizar carteira no mapa'}</button>
+          {canManagePadeTeam(user) && onTerritoryMapChange && <button type="button" aria-pressed={territoriesOpen} onClick={() => {
+            locateGeneration.current += 1; onMapChange(null);
+            if (!territoriesOpen) { setTerritoryPath(path); setTerritoryPeriod(period); }
+            setTerritoriesOpen(!territoriesOpen);
+            if (!territoriesOpen && window.innerWidth < 1024) setMinimized(true);
+          }}><Layers size={15} />Desempenho por território</button>}
+        </div>
         {canManagePadeTeam(user) && data.entity.entityType > 3 && <section className="pade-team__list" aria-label="Integrantes da equipe">
           <div className="pade-team__section-title"><h3>{data.entity.entityType === 5 && level === 'direct' ? 'Gerentes Comerciais III' : 'Gerentes Comerciais'}</h3><span>{coverage?.total} integrantes</span></div>
           {user.role === 'gerente_area' && !path.length && <label className="pade-team__field">Comparar
@@ -343,13 +405,17 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
           })}</div>
         </section>}
       </>}
-      {portfolioEnabled && <section className="pade-team__portfolio" aria-label={personal ? 'Minha carteira' : 'Carteira atual'}>
+      {portfolioEnabled && <section className={`pade-team__portfolio${accounts ? ' pade-team__portfolio--accounts' : ''}`} aria-label={personal ? 'Minha carteira' : 'Carteira atual'}>
         <div className="pade-team__section-title"><h3>{personal ? 'Minha carteira' : 'Carteira atual'}</h3><span>Varejo</span></div>
-        <p className="pade-team__muted">{personal ? 'Suas agências e lojas vinculadas hoje. A carteira é atual mesmo quando você consulta outro mês.' : 'Vínculos atuais, inclusive ao consultar desempenho histórico. Lojas Tradicional e Ilha não encerradas, com ou sem produção.'}</p>
+        <p className="pade-team__muted">{accounts ? 'Produção das lojas e sinais para orientar sua atuação.' : personal ? 'Suas agências e lojas vinculadas hoje. A carteira é atual mesmo quando você consulta outro mês.' : 'Vínculos atuais, inclusive ao consultar desempenho histórico. Lojas Tradicional e Ilha não encerradas, com ou sem produção.'}</p>
+        {accounts && <div className="pade-team__portfolio-modes" aria-label="Visão da carteira">
+          <button type="button" aria-pressed={!insightsPreview} onClick={() => setInsightsPreview(false)}>Carteira atual</button>
+          <button type="button" data-open-portfolio-insights aria-pressed={insightsPreview} onClick={openInsights}>Modelo de insights <small>Simulação</small></button>
+        </div>}
         {portfolioQuery.isPending && <p role="status" className="pade-team__message">Carregando lojas e agências…</p>}
         {portfolioQuery.isError && <div role="alert" className="pade-team__message pade-team__error"><p>{portfolioQuery.error.message}</p><button type="button" onClick={() => void portfolioQuery.refetch()}>Tentar carregar carteira novamente</button></div>}
         {portfolio && <>
-          <p className="pade-team__coverage">{portfolio.summary.agencyCount} agências · {portfolio.summary.storeCount} lojas</p>
+          <p className="pade-team__coverage">{portfolio.summary.agencyCount} agências · {portfolio.summary.storeCount} lojas{accounts && ' · vínculos atuais'}</p>
           {accounts && <div className="pade-team__production" aria-label="Produção das lojas da carteira atual">
             <h4>Produção das lojas da carteira atual</h4>
             <p className="pade-team__muted">{period ? formatPortfolioPeriod(period, selection.view) : 'Sem período disponível'}</p>
@@ -375,14 +441,14 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
             return <article key={agency.id} className={selected('agencia', agency.id) ? 'pade-team__place--selected' : ''} ref={(element) => capturePlace(`agencia:${agency.id}`, element)}>
               <div className="pade-team__agency-head">
                 <button type="button" aria-expanded={expanded} onClick={() => setExpandedAgency(expanded ? null : agency.id)} aria-label={`Lojas da agência ${agency.id}`}>
-                  <Building2 size={16} /><span><strong>{agency.id} - {agency.name}</strong><small>{[agency.municipality, agency.uf].filter(Boolean).join('/')} · {totalStores} lojas</small>{accounts && <PortfolioTotals summary={agency.production?.[selection.view]} />}</span>{expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                  <Building2 size={16} /><span><strong>{accounts ? agency.name : `${agency.id} - ${agency.name}`}</strong><small>{accounts ? `Ag. ${agency.id} · ${totalStores} lojas` : `${[agency.municipality, agency.uf].filter(Boolean).join('/')} · ${totalStores} lojas`}</small>{accounts && <PortfolioTotals summary={agency.production?.[selection.view]} />}</span>{expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
                 </button>
                 <button type="button" className="pade-team__icon-button" disabled={!agency.coordinates} onClick={() => void locate({ kind: 'agencia', id: agency.id })} aria-label={`Localizar agência ${agency.id}`} title={agency.coordinates ? 'Localizar agência' : 'Agência sem coordenadas'}><MapPin size={16} /></button>
               </div>
               {expanded && <div className="pade-team__stores">{!personal && <p className="pade-team__muted">Responsável: {agency.managers.map((manager) => manager.name).filter(Boolean).join(', ') || 'Não informado'}</p>}
                 {!stores.length && <p className="pade-team__muted">Nenhuma loja de varejo não encerrada vinculada.</p>}
                 {stores.map((store) => <div key={store.id} className={'pade-team__store' + (selected('loja', store.id) ? ' pade-team__place--selected' : '')} ref={(element) => capturePlace(`loja:${store.id}`, element)}>
-                  <Store size={14} /><span><strong>{store.name}</strong><small>{store.id} · {[store.municipality, store.uf].filter(Boolean).join('/')}</small>{accounts && <span className="pade-team__store-production" data-status={portfolioStoreStatus(store, selection.view)}><b>{formatPortfolioAccounts(store.production?.[selection.view])}</b><small>{portfolioStatusLabel(store, selection.view)}</small></span>}{!store.coordinates && <small>Sem coordenadas</small>}</span>
+                  <Store size={14} /><span><strong>{store.name}</strong><small>{!(accounts && store.name.replace(/\s+/g, '').toLocaleLowerCase('pt-BR') === `loja${store.id.toLocaleLowerCase('pt-BR')}`) && `${store.id} · `}{[store.municipality, store.uf].filter(Boolean).join('/')}</small>{accounts && <span className="pade-team__store-production" data-status={portfolioStoreStatus(store, selection.view)}><b>{formatPortfolioAccounts(store.production?.[selection.view])}</b><small>{portfolioStatusLabel(store, selection.view)}</small></span>}{!store.coordinates && <small>Sem coordenadas</small>}</span>
                   <button type="button" className="pade-team__icon-button" disabled={!store.coordinates} aria-label={`Localizar loja ${store.id}`} onClick={() => void locate({ kind: 'loja', id: store.id })}><MapPin size={15} /></button>
                 </div>)}
               </div>}
@@ -391,7 +457,8 @@ function PadeTeamContent({ user, selection, onSelectionChange, onClose, onExpand
         </>}
       </section>}
       {mapError && <p role="alert" className="pade-team__message pade-team__error">{mapError}</p>}
+      </>}
     </div>
-    <footer className="pade-team__footer">PADE · {period ? formatPadePeriod(period) : 'Sem período disponível'}{!personal && <span>Prioridade da equipe pelo saldo da meta.</span>}</footer>
-  </aside>;
+    <footer className="pade-team__footer">{previewActive ? 'Simulação · novembro de 2026' : <>PADE · {period ? formatPadePeriod(period) : 'Sem período disponível'}{!personal && <span>Prioridade da equipe pelo saldo da meta.</span>}</>}</footer>
+  </aside>{territoryOverlay}</>;
 }

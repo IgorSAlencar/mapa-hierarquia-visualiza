@@ -26,7 +26,7 @@ export interface TerritoryData {
   storePoints: GeoJSON.FeatureCollection;
   agencyPoints: GeoJSON.FeatureCollection;
 }
-export interface TerritoryMapState { data: TerritoryData | null; selectedKeys: number[] }
+export interface TerritoryMapState { data: TerritoryData | null; selectedKeys: number[]; presentation?: 'performance'; filterKey?: string }
 export interface TerritoryFocus { key: number; tick: number }
 export interface SharedTerritory { municipalityCode: string; managerKeys: number[] }
 

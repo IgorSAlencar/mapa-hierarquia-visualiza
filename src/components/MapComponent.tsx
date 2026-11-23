@@ -38,12 +38,14 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { buildOutsideBrazilMaskFeature } from '@/lib/brazilOutsideMask';
+import { BRAZIL_CUTOUT_SOURCE_OPTIONS } from '@/lib/mapGeometry';
+import { attachMapDiagnostics, markMapVisible, sanitizeMapDiagnostic } from '@/lib/mapDiagnostics';
+import { addMapSource, setMapSourceData } from '@/lib/mapSourceData';
 import { attachMapPointerGestureGuard } from '@/lib/mapPointerGestures';
 import { cn } from '@/lib/utils';
 import { MAPBOX_CONFIG } from '@/lib/mapbox-config';
 import {
   ensureMapboxRuntime,
-  prefetchMapboxStyle,
   resolveMapStyleForInit,
   runWhenMapStyleReady,
 } from '@/lib/mapboxRuntime';
@@ -536,28 +538,28 @@ async function ensureBrazilOutsideMask(
 
     const boundarySrc = m.getSource('brazil-boundary') as mapboxgl.GeoJSONSource | undefined;
     if (boundarySrc) {
-      if (currentDetail !== detail) boundarySrc.setData(boundaryFc);
+      if (currentDetail !== detail) setMapSourceData(boundarySrc, boundaryFc);
     } else {
-      m.addSource('brazil-boundary', {
+      addMapSource(m, 'brazil-boundary', {
         type: 'geojson',
         data: boundaryFc,
-        tolerance: 0,
+        ...BRAZIL_CUTOUT_SOURCE_OPTIONS,
       });
     }
 
     const maskSrc = m.getSource('brazil-outside-mask') as mapboxgl.GeoJSONSource | undefined;
     if (maskSrc) {
-      if (currentDetail !== detail) maskSrc.setData(mask);
+      if (currentDetail !== detail) setMapSourceData(maskSrc, mask);
     } else {
-      m.addSource('brazil-outside-mask', {
+      addMapSource(m, 'brazil-outside-mask', {
         type: 'geojson',
         data: mask,
-        tolerance: 0,
+        ...BRAZIL_CUTOUT_SOURCE_OPTIONS,
       });
     }
 
     if (!m.getSource('brazil-outside-mask-fallback')) {
-      m.addSource('brazil-outside-mask-fallback', {
+      addMapSource(m, 'brazil-outside-mask-fallback', {
         type: 'geojson',
         data: fallbackMask,
         // Um único tile mundial, sempre reutilizado em qualquer zoom. A área
@@ -843,7 +845,7 @@ function hideImportedStandardCountryLabel(m: mapboxgl.Map): boolean {
 function ensureCustomBrazilPlaceLabels(m: mapboxgl.Map) {
   try {
     if (!m.getSource(BR_PLACES_SOURCE_ID)) {
-      m.addSource(BR_PLACES_SOURCE_ID, {
+      addMapSource(m, BR_PLACES_SOURCE_ID, {
         type: 'vector',
         url: 'mapbox://mapbox.mapbox-streets-v8',
       });
@@ -1072,7 +1074,7 @@ function syncMapTerrain(m: mapboxgl.Map) {
       return;
     }
     if (!m.getSource(terrainDemSourceId)) {
-      m.addSource(terrainDemSourceId, {
+      addMapSource(m, terrainDemSourceId, {
         type: 'raster-dem',
         url: 'mapbox://mapbox.mapbox-terrain-dem-v1',
         tileSize: 512,
@@ -1275,9 +1277,9 @@ function resetMunicipalityVisuals(
 ) {
   const empty: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
   const contextSource = m.getSource('municipalities-context') as mapboxgl.GeoJSONSource | undefined;
-  contextSource?.setData(empty);
+  setMapSourceData(contextSource, empty);
   const selectedSource = m.getSource('selected-municipality') as mapboxgl.GeoJSONSource | undefined;
-  selectedSource?.setData(empty);
+  setMapSourceData(selectedSource, empty);
   if (fcRef) fcRef.current = empty;
   if (rawFcRef) rawFcRef.current = empty;
 }
@@ -1285,7 +1287,7 @@ function resetMunicipalityVisuals(
 function clearSelectedMunicipalityVisual(m: mapboxgl.Map) {
   const empty: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
   const selectedSource = m.getSource('selected-municipality') as mapboxgl.GeoJSONSource | undefined;
-  selectedSource?.setData(empty);
+  setMapSourceData(selectedSource, empty);
 }
 
 function applySelectionLayerTransitions(m: mapboxgl.Map) {
@@ -1330,7 +1332,7 @@ function clearRegionOverlaySources(m: mapboxgl.Map) {
     'supervisions-compare',
   ] as const) {
     const source = m.getSource(sourceId) as mapboxgl.GeoJSONSource | undefined;
-    source?.setData(empty);
+    setMapSourceData(source, empty);
   }
 }
 
@@ -3050,6 +3052,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const selectStateFeatureRef = useRef<((feature: GeoJSON.Feature) => void) | null>(null);
   const selectMunicipalityFeatureRef = useRef<((feature: GeoJSON.Feature) => void) | null>(null);
   const municipiosCacheRef = useRef<Record<string, GeoJSON.FeatureCollection>>({});
+  const municipiosPendingRef = useRef<Record<string, Promise<GeoJSON.FeatureCollection>>>({});
   const allMunicipalitiesFcRef = useRef<GeoJSON.FeatureCollection>({
     type: 'FeatureCollection',
     features: [],
@@ -3293,7 +3296,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const clearPreparedOverlaySource = useCallback((sourceId: string) => {
     const source = map.current?.getSource(sourceId) as mapboxgl.GeoJSONSource | undefined;
     try {
-      source?.setData({ type: 'FeatureCollection', features: [] });
+      setMapSourceData(source, { type: 'FeatureCollection', features: [] });
       lastOverlayFcSignatureRef.current[sourceId] = HIDDEN_OVERLAY_SOURCE_SIGNATURE;
       lastOverlaySourceRef.current[sourceId] = source;
     } catch {
@@ -3348,7 +3351,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     // Uma camada escondida não deve continuar serializando milhares de pontos em segundo plano.
     if (!visible) {
       if (lastOverlayFcSignatureRef.current[sourceId] !== HIDDEN_OVERLAY_SOURCE_SIGNATURE) {
-        source.setData({ type: 'FeatureCollection', features: [] });
+        setMapSourceData(source, { type: 'FeatureCollection', features: [] });
         lastOverlayFcSignatureRef.current[sourceId] = HIDDEN_OVERLAY_SOURCE_SIGNATURE;
       }
       return;
@@ -3356,7 +3359,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
     const signature = overlayPointsSignature(points);
     if (lastOverlayFcSignatureRef.current[sourceId] === signature) return;
-    source.setData(regionPointsToFeatureCollection(points));
+    setMapSourceData(source, regionPointsToFeatureCollection(points));
     lastOverlayFcSignatureRef.current[sourceId] = signature;
   }, [storeStatusBadgesVisible]);
   /** Gerações de fetch: ignora respostas antigas e permite pan durante loading. */
@@ -3384,7 +3387,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
       const source = mapInstance.getSource('supervision-area') as
         | mapboxgl.GeoJSONSource
         | undefined;
-      source?.setData({ type: 'FeatureCollection', features: [] });
+      setMapSourceData(source, { type: 'FeatureCollection', features: [] });
     }, { sources: ['supervision-area'] });
   }, [mapReadyVersion, overlaySeatFilterKey]);
   useTerritoryMap({ mapRef: map, version: mapReadyVersion, state: territoryState,
@@ -4504,7 +4507,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
       const source = currentMap.getSource('planner-territory-area') as
         | mapboxgl.GeoJSONSource
         | undefined;
-      source?.setData(featureCollection);
+      setMapSourceData(source, featureCollection);
       for (const layerId of ['planner-territory-area-fill', 'planner-territory-area-line']) {
         if (!currentMap.getLayer(layerId)) continue;
         currentMap.setLayoutProperty(layerId, 'visibility', visible ? 'visible' : 'none');
@@ -4776,11 +4779,11 @@ const MapComponent: React.FC<MapComponentProps> = ({
     const supervisionAreaSource = map.current?.getSource('supervision-area') as
       | mapboxgl.GeoJSONSource
       | undefined;
-    supervisionAreaSource?.setData(emptyFc);
+    setMapSourceData(supervisionAreaSource, emptyFc);
     const supervisionsCompareSource = map.current?.getSource('supervisions-compare') as
       | mapboxgl.GeoJSONSource
       | undefined;
-    supervisionsCompareSource?.setData(emptyFc);
+    setMapSourceData(supervisionsCompareSource, emptyFc);
 
     overlaySeatHierarchyRef.current = null;
     seatLegendHistoryRef.current = [];
@@ -4952,7 +4955,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     );
     if (!feature) return false;
     const selectedSource = m.getSource('selected-municipality') as mapboxgl.GeoJSONSource | undefined;
-    selectedSource?.setData({ type: 'FeatureCollection', features: [feature] });
+    setMapSourceData(selectedSource, { type: 'FeatureCollection', features: [feature] });
     const bounds = featureCollectionBounds({ type: 'FeatureCollection', features: [feature] });
     if (!bounds) return true;
     try {
@@ -5274,7 +5277,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
       municipalitiesRawFcRef.current = munis;
       municipalitiesFcRef.current = merged;
       const ctx = map.current.getSource('municipalities-context') as mapboxgl.GeoJSONSource | undefined;
-      ctx?.setData(merged);
+      setMapSourceData(ctx, merged);
       for (const layerId of [
         'municipalities-context-fill',
         'municipalities-context-line',
@@ -5351,7 +5354,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     if (!m?.isStyleLoaded() || !productionHeatmapActive) return;
     try {
       const selected = m.getSource('selected-municipality') as mapboxgl.GeoJSONSource | undefined;
-      selected?.setData({ type: 'FeatureCollection', features: [] });
+      setMapSourceData(selected, { type: 'FeatureCollection', features: [] });
     } catch {
       /* ignore */
     }
@@ -6063,7 +6066,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     const statesSrc = m?.getSource('br-states') as mapboxgl.GeoJSONSource | undefined;
     if (statesSrc && m?.isStyleLoaded()) {
       try {
-        statesSrc.setData(BRAZIL_STATES_GEOJSON);
+        setMapSourceData(statesSrc, BRAZIL_STATES_GEOJSON);
       } catch {
         /* ignore */
       }
@@ -6111,10 +6114,10 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const initializeMap = async () => {
     if (!mapContainer.current) return;
     const initGen = ++mapInitGenRef.current;
+    const mapLoadStarted = performance.now();
 
     try {
       ensureMapboxRuntime();
-      void prefetchMapboxStyle(activeBaseStyle);
       const resolvedStyle = await resolveMapStyleForInit(activeBaseStyle);
       if (!mapContainer.current || initGen !== mapInitGenRef.current) return;
 
@@ -6167,6 +6170,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
       }
 
       map.current = new mapboxgl.Map(mapInit);
+      attachMapDiagnostics(map.current, activeBaseStyle, mapLoadStarted);
       if (initGen !== mapInitGenRef.current) {
         map.current.remove();
         map.current = null;
@@ -6368,7 +6372,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
               id: String(properties.id ?? `map-loja-${info.chaveLoja || coords.join('-')}`),
               kind,
               label,
-              description: agencyDescription  
+              description: agencyDescription
                 ? `Agência vinculada: ${agencyDescription}`
                 : 'Loja selecionada no mapa',
               lngLat: coords,
@@ -6450,7 +6454,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           // Áreas só existem para o nível de supervisão; em coordenador/gerente_area
           // zeramos para não deixar polígono de outra seleção "vazando" no mapa.
           if (hierarchy.chaveSupervisao == null) {
-            areaSource.setData(emptyFc);
+            setMapSourceData(areaSource, emptyFc);
             return;
           }
 
@@ -6462,7 +6466,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
               | undefined;
             if (!liveSource) return;
             const areaFeature = index.getByChave(hierarchy.chaveSupervisao);
-            liveSource.setData(
+            setMapSourceData(liveSource,
               areaFeature
                 ? { type: 'FeatureCollection', features: [areaFeature] }
                 : emptyFc
@@ -6490,7 +6494,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
             if (map.current !== mapInst || overlaySeatHierarchyRef.current !== hierarchy) return;
             console.warn('Falha ao carregar área de atuação da supervisão:', error);
             try {
-              areaSource.setData(emptyFc);
+              setMapSourceData(areaSource, emptyFc);
             } catch {
               /* source pode ter sido removida em troca de estilo */
             }
@@ -6657,29 +6661,39 @@ const MapComponent: React.FC<MapComponentProps> = ({
           if (municipiosCacheRef.current[ufCode]) return municipiosCacheRef.current[ufCode];
           const ibgeCode = UF_TO_IBGE_CODE[ufCode];
           if (!ibgeCode) return null;
-          const url = `${GEODATA_BR_BASE}/geojs-${ibgeCode}-mun.json`;
-          const response = await fetch(url);
-          if (!response.ok) {
-            throw new Error(`Falha ao carregar municípios de ${ufCode}: ${response.status}`);
+          const existing = municipiosPendingRef.current[ufCode];
+          if (existing) return existing;
+          const pending = (async () => {
+            const url = `${GEODATA_BR_BASE}/geojs-${ibgeCode}-mun.json`;
+            const response = await fetch(url);
+            if (!response.ok) {
+              throw new Error(`Falha ao carregar municípios de ${ufCode}: ${response.status}`);
+            }
+            const raw = (await response.json()) as GeoJSON.FeatureCollection;
+            const fc: GeoJSON.FeatureCollection = {
+              type: 'FeatureCollection',
+              features: raw.features.map((feature) => {
+                const municipalityCode = resolveMunicipalityIbgeCode(feature.properties);
+                return {
+                  ...feature,
+                  properties: {
+                    ...(feature.properties as GeoJSON.GeoJsonProperties),
+                    heatUf: ufCode,
+                    heatMunicipalityCode:
+                      municipalityCode == null ? null : String(municipalityCode).padStart(7, '0'),
+                  },
+                } as GeoJSON.Feature;
+              }),
+            };
+            municipiosCacheRef.current[ufCode] = fc;
+            return fc;
+          })();
+          municipiosPendingRef.current[ufCode] = pending;
+          try {
+            return await pending;
+          } finally {
+            delete municipiosPendingRef.current[ufCode];
           }
-          const raw = (await response.json()) as GeoJSON.FeatureCollection;
-          const fc: GeoJSON.FeatureCollection = {
-            type: 'FeatureCollection',
-            features: raw.features.map((feature) => {
-              const municipalityCode = resolveMunicipalityIbgeCode(feature.properties);
-              return {
-                ...feature,
-                properties: {
-                  ...(feature.properties as GeoJSON.GeoJsonProperties),
-                  heatUf: ufCode,
-                  heatMunicipalityCode:
-                    municipalityCode == null ? null : String(municipalityCode).padStart(7, '0'),
-                },
-              } as GeoJSON.Feature;
-            }),
-          };
-          municipiosCacheRef.current[ufCode] = fc;
-          return fc;
         };
         loadMunicipiosByUfRef.current = loadMunicipiosByUf;
         const loadAllMunicipios = async (): Promise<GeoJSON.FeatureCollection> => {
@@ -6732,10 +6746,10 @@ const MapComponent: React.FC<MapComponentProps> = ({
         try {
           const boundaryDetail = brazilBoundaryDetailForZoom(m.getZoom());
           const br = await loadBrazilBoundaryFeature(boundaryDetail);
-          m.addSource('brazil-boundary', {
+          addMapSource(m, 'brazil-boundary', {
             type: 'geojson',
             data: brazilBoundaryFeatureCollection(br),
-            tolerance: 0,
+            ...BRAZIL_CUTOUT_SOURCE_OPTIONS,
           });
           brazilBoundaryDetailByMap.set(m, boundaryDetail);
           m.addLayer(
@@ -6781,6 +6795,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
             window.requestAnimationFrame(() => {
               if (initGen !== mapInitGenRef.current || map.current !== m) return;
               finishMapTransitionLoading();
+              markMapVisible(m);
             });
           });
           m.triggerRepaint();
@@ -6830,12 +6845,12 @@ const MapComponent: React.FC<MapComponentProps> = ({
         // um frame mostrando o restante do mundo.
         m.on('zoomend', upgradeBrazilBoundaryDetail);
 
-        m.addSource('structure-people', {
+        addMapSource(m, 'structure-people', {
           type: 'geojson',
           data: markersToFeatureCollectionByKind(mapMarkersRef.current, 'pessoa'),
         });
 
-        m.addSource('structure-agencies', {
+        addMapSource(m, 'structure-agencies', {
           type: 'geojson',
           data: markersToFeatureCollectionByKind(mapMarkersRef.current, 'agencia'),
           cluster: true,
@@ -6844,7 +6859,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
         });
 
         try {
-          m.addSource('br-states', {
+          addMapSource(m, 'br-states', {
             type: 'geojson',
             data: BRAZIL_STATES_GEOJSON,
           });
@@ -6962,7 +6977,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
                     | mapboxgl.GeoJSONSource
                     | undefined;
                   if (municipalityMeshVisibleRef.current) {
-                    ctx?.setData(munis);
+                    setMapSourceData(ctx, munis);
                   }
                   municipalitiesFcRef.current = munis;
                   municipalitiesRawFcRef.current = munis;
@@ -7032,7 +7047,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
         }
 
         try {
-          m.addSource('municipalities-context', {
+          addMapSource(m, 'municipalities-context', {
             type: 'geojson',
             data: { type: 'FeatureCollection', features: [] },
           });
@@ -7058,7 +7073,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
             }),
           }, sym);
 
-          m.addSource('selected-municipality', {
+          addMapSource(m, 'selected-municipality', {
             type: 'geojson',
             data: { type: 'FeatureCollection', features: [] },
           });
@@ -7094,7 +7109,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
             setOverlayAgencias(false);
             setOverlayLojas(false);
             clearRegionOverlaySources(m);
-            source.setData({ type: 'FeatureCollection', features: [feature] });
+            setMapSourceData(source, { type: 'FeatureCollection', features: [feature] });
             const municipalityName = municipalityNameFromProperties(feature.properties) || 'Município';
             const municipalityIbge = resolveMunicipalityIbgeCode(feature.properties);
             setSelectedMunicipalityFeature(feature);
@@ -7211,7 +7226,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
                 if (!municipios || !source || !contextSource) return;
                 if (selectedStateCodeRef.current && selectedStateCodeRef.current !== guessedUf) return;
 
-                contextSource.setData(municipios);
+                setMapSourceData(contextSource, municipios);
                 municipalitiesFcRef.current = municipios;
                 municipalitiesRawFcRef.current = municipios;
                 scheduleMunicipalitiesChoroplethReapply();
@@ -7226,7 +7241,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
                   selectMunicipalityFeature(match);
                   return;
                 } else {
-                  source.setData({ type: 'FeatureCollection', features: [] });
+                  setMapSourceData(source, { type: 'FeatureCollection', features: [] });
                   setSelectedMunicipalityFeature(null);
                 }
               } catch (error) {
@@ -7272,7 +7287,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
                 municipalitiesRawFcRef.current
               );
               const selectedSource = m.getSource('selected-municipality') as mapboxgl.GeoJSONSource | undefined;
-              selectedSource?.setData({ type: 'FeatureCollection', features: [fullFeature] });
+              setMapSourceData(selectedSource, { type: 'FeatureCollection', features: [fullFeature] });
 
               const props = direct.properties ?? {};
               const name = String(
@@ -7600,17 +7615,17 @@ const MapComponent: React.FC<MapComponentProps> = ({
         }
 
         const emptyRegionFc: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
-        m.addSource('region-overlay-agencias', { type: 'geojson', data: emptyRegionFc });
-        m.addSource('region-overlay-supervisores', { type: 'geojson', data: emptyRegionFc });
-        m.addSource('region-overlay-lojas', { type: 'geojson', data: emptyRegionFc });
-        m.addSource('planner-route-lojas', { type: 'geojson', data: emptyRegionFc });
-        m.addSource('planner-selected-lojas', { type: 'geojson', data: emptyRegionFc });
-        m.addSource('planner-hovered-loja', { type: 'geojson', data: emptyRegionFc });
-        m.addSource('selected-overlay-loja', { type: 'geojson', data: emptyRegionFc });
-        m.addSource('selected-overlay-agencia', { type: 'geojson', data: emptyRegionFc });
-        m.addSource('planner-territory-area', { type: 'geojson', data: emptyRegionFc });
-        m.addSource('supervision-area', { type: 'geojson', data: emptyRegionFc });
-        m.addSource('supervisions-compare', { type: 'geojson', data: emptyRegionFc });
+        addMapSource(m, 'region-overlay-agencias', { type: 'geojson', data: emptyRegionFc });
+        addMapSource(m, 'region-overlay-supervisores', { type: 'geojson', data: emptyRegionFc });
+        addMapSource(m, 'region-overlay-lojas', { type: 'geojson', data: emptyRegionFc });
+        addMapSource(m, 'planner-route-lojas', { type: 'geojson', data: emptyRegionFc });
+        addMapSource(m, 'planner-selected-lojas', { type: 'geojson', data: emptyRegionFc });
+        addMapSource(m, 'planner-hovered-loja', { type: 'geojson', data: emptyRegionFc });
+        addMapSource(m, 'selected-overlay-loja', { type: 'geojson', data: emptyRegionFc });
+        addMapSource(m, 'selected-overlay-agencia', { type: 'geojson', data: emptyRegionFc });
+        addMapSource(m, 'planner-territory-area', { type: 'geojson', data: emptyRegionFc });
+        addMapSource(m, 'supervision-area', { type: 'geojson', data: emptyRegionFc });
+        addMapSource(m, 'supervisions-compare', { type: 'geojson', data: emptyRegionFc });
 
         // Área de atuação da supervisão selecionada (fica abaixo dos pontos, acima do basemap).
         // Usamos a primeira camada de estrutura como `beforeId` para os círculos continuarem por cima.
@@ -8077,7 +8092,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
       });
 
       map.current.on('error', (e) => {
-        console.error('Erro no MapBox:', e);
+        console.error('Erro no MapBox:', sanitizeMapDiagnostic(e.error?.message || 'Erro desconhecido'));
         toast({
           title: 'Erro no mapa',
           description: 'Erro ao carregar o mapa: ' + (e.error?.message || 'Erro desconhecido'),
@@ -8112,12 +8127,12 @@ const MapComponent: React.FC<MapComponentProps> = ({
               marker.cargo !== 'supervisor' ||
               Number(resolveSqlHierarchyFromUiMarkerId(marker.id)?.chaveSupervisao) === Number(selectedSupervisor)
             );
-        srcPeople.setData(
+        setMapSourceData(srcPeople,
           markersToFeatureCollectionByKind(visiblePeople, 'pessoa', hierarchyFilter ?? null)
         );
       }
       if (srcAgencies) {
-        srcAgencies.setData(markersToFeatureCollectionByKind(mapMarkers, 'agencia'));
+        setMapSourceData(srcAgencies, markersToFeatureCollectionByKind(mapMarkers, 'agencia'));
       }
 
       if (mapMarkers.length === 0 || overlaySeatFilterKey) return;
@@ -8162,7 +8177,6 @@ const MapComponent: React.FC<MapComponentProps> = ({
       mapStyleSwapPreserveRef.current = true;
     }
     startMapTransitionLoading();
-    void prefetchMapboxStyle(activeBaseStyle);
     mapInitGenRef.current += 1;
     if (map.current) {
       mapPointerGestureGuardRef.current?.detach();
@@ -8197,7 +8211,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
       const ctx = m.getSource('municipalities-context') as mapboxgl.GeoJSONSource | undefined;
       if (ctx && municipalityMeshVisibleRef.current && munis.features.length > 0) {
         try {
-          ctx.setData(munis);
+          setMapSourceData(ctx, munis);
         } catch {
           /* ignore */
         }
@@ -8207,7 +8221,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     if (selectedMunicipalityFeature) {
       const sel = m.getSource('selected-municipality') as mapboxgl.GeoJSONSource | undefined;
       try {
-        sel?.setData({
+        setMapSourceData(sel, {
           type: 'FeatureCollection',
           features: [selectedMunicipalityFeature],
         });
@@ -8226,7 +8240,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           const src = mapInst.getSource('supervision-area') as mapboxgl.GeoJSONSource | undefined;
           if (!src) return;
           const areaFeature = index.getByChave(hierarchy.chaveSupervisao!);
-          src.setData(
+          setMapSourceData(src,
             areaFeature
               ? { type: 'FeatureCollection', features: [areaFeature] }
               : { type: 'FeatureCollection', features: [] }
@@ -8915,7 +8929,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     if (!shouldChoropleth) {
       try {
         if (raw.features.length > 0) {
-          ctx.setData(raw);
+          setMapSourceData(ctx, raw);
           municipalitiesFcRef.current = raw;
         }
         restoreDefaultMunicipalityPaint();
@@ -8954,7 +8968,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
       ];
       try {
         const statesSource = m.getSource('br-states') as mapboxgl.GeoJSONSource | undefined;
-        statesSource?.setData(statesMerged);
+        setMapSourceData(statesSource, statesMerged);
         restoreDefaultMunicipalityPaint();
         m.setPaintProperty('br-states-choropleth', 'fill-color', fillColorExpr);
         m.setPaintProperty('br-states-choropleth', 'fill-opacity', 0.82);
@@ -8979,7 +8993,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     const merged = mergeChoroplethIntoFeatureCollection(rawToUse, valueMap);
     try {
       restoreStateChoroplethPaint();
-      ctx.setData(merged);
+      setMapSourceData(ctx, merged);
       municipalitiesFcRef.current = merged;
       const fillColorExpr: mapboxgl.ExpressionSpecification = [
         'case',
@@ -9078,7 +9092,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
     if (productionHeatmapLevel === 'estado' && !productionHeatmapUf && !skipStateHeatForMunicipalityDetail) {
       try {
-        contextSource.setData({ type: 'FeatureCollection', features: [] });
+        setMapSourceData(contextSource, { type: 'FeatureCollection', features: [] });
         municipalitiesFcRef.current = { type: 'FeatureCollection', features: [] };
       } catch {
         /* estilo recarregando */
@@ -9121,7 +9135,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
       ) as mapboxgl.ExpressionSpecification;
       try {
         const statesSource = m.getSource('br-states') as mapboxgl.GeoJSONSource | undefined;
-        statesSource?.setData(statesMerged);
+        setMapSourceData(statesSource, statesMerged);
         m.setPaintProperty('br-states-choropleth', 'fill-color', stateFillColor);
         m.setPaintProperty('br-states-choropleth', 'fill-opacity', 0.72);
         if (isStandardStyleUrl(activeBaseStyle)) {
@@ -9170,7 +9184,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           const source = mapInstance.getSource(
             'municipalities-context'
           ) as mapboxgl.GeoJSONSource | undefined;
-          source?.setData(merged);
+          setMapSourceData(source, merged);
           for (const layerId of [
             'municipalities-context-fill',
             'municipalities-context-line',
@@ -9514,7 +9528,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   }, []);
 
   return (
-    <div className="relative h-full rounded-lg overflow-hidden">
+    <div className="relative h-full rounded-lg overflow-hidden" data-territory-performance={territoryState?.presentation === 'performance' || undefined}>
       <div ref={mapContainer} data-map-canvas className="absolute inset-0" />
       {(
         tutorialMapDemoMode === 'agency-focus'
@@ -10241,7 +10255,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
             </div>
           </div>
         ) : null}
-        <div className="shrink-0 rounded-3xl border border-slate-200 bg-white p-2 shadow-lg shadow-slate-900/10">
+        {territoryState?.presentation !== 'performance' && <div className="shrink-0 rounded-3xl border border-slate-200 bg-white p-2 shadow-lg shadow-slate-900/10">
           <div className="flex flex-col items-center gap-2">
             <Button
               type="button"
@@ -10256,43 +10270,43 @@ const MapComponent: React.FC<MapComponentProps> = ({
             <Button
               type="button"
               size="icon"
-              onClick={() => setMunicipalityMeshVisible((v) => !v)}
-              aria-pressed={municipalityMeshVisible}
+              onClick={() => {
+                if (hasMapSelection) {
+                  clearSelectedState();
+                } else {
+                  setMunicipalityMeshVisible((v) => !v);
+                }
+              }}
+              disabled={hasMapSelection && padePortfolioState !== null}
+              aria-pressed={hasMapSelection ? undefined : municipalityMeshVisible}
               title={
-                municipalityMeshVisible
-                  ? 'Ocultar malha de municípios'
-                  : 'Mostrar malha de municípios'
+                hasMapSelection
+                  ? 'Limpar seleção'
+                  : municipalityMeshVisible
+                    ? 'Ocultar malha de municípios'
+                    : 'Mostrar malha de municípios'
               }
               aria-label={
-                municipalityMeshVisible
-                  ? 'Ocultar malha de municípios no mapa'
-                  : 'Mostrar malha de municípios no mapa'
+                hasMapSelection
+                  ? 'Limpar seleção do mapa'
+                  : municipalityMeshVisible
+                    ? 'Ocultar malha de municípios no mapa'
+                    : 'Mostrar malha de municípios no mapa'
               }
-              className={`h-10 w-10 rounded-full border shadow-sm hover:text-slate-900 ${
-                municipalityMeshVisible
+              className={`h-10 w-10 rounded-full border shadow-sm hover:text-slate-900 disabled:pointer-events-none disabled:opacity-40 ${
+                hasMapSelection || municipalityMeshVisible
                   ? 'border-slate-200/90 bg-white text-slate-600 hover:bg-slate-50'
                   : 'border-amber-200/90 bg-amber-50/95 text-amber-900 hover:bg-amber-100/95'
               }`}
             >
-              <LayoutGrid className="h-4 w-4" />
-            </Button>
-            <Button
-              type="button"
-              size="icon"
-              onClick={clearSelectedState}
-              disabled={!hasMapSelection || padePortfolioState !== null}
-              title={
-                hasMapSelection
-                  ? 'Limpar seleção'
-                  : 'Nada selecionado no mapa'
-              }
-              aria-label="Limpar seleção do mapa"
-              className="h-10 w-10 rounded-full border border-slate-200/90 bg-white text-slate-600 shadow-sm hover:bg-slate-50 hover:text-slate-900 disabled:pointer-events-none disabled:opacity-40"
-            >
-              <MapPinOff className="h-4 w-4" />
+              {hasMapSelection ? (
+                <MapPinOff className="h-4 w-4" />
+              ) : (
+                <LayoutGrid className="h-4 w-4" />
+              )}
             </Button>
           </div>
-        </div>
+        </div>}
       </div>
       {!padePortfolioState && mapMarkers.length > 0 && (
         <div className="absolute left-4 top-[152px] z-10 max-w-[240px] rounded-lg border border-border/60 bg-map-surface p-3 shadow-lg">

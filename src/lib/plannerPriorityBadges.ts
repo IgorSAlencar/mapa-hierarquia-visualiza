@@ -1,4 +1,5 @@
 import type mapboxgl from 'mapbox-gl';
+import { addMapSource, setMapSourceData } from '@/lib/mapSourceData';
 
 export type PlannerPriorityBand = 'alta' | 'media' | 'baixa';
 
@@ -43,7 +44,7 @@ export function buildPlannerPriorityBadgeFeatureCollection(
 export function addPlannerPriorityBadgeLayers(map: mapboxgl.Map): void {
   const empty: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
   if (!map.getSource(PLANNER_PRIORITY_BADGE_SOURCE_ID)) {
-    map.addSource(PLANNER_PRIORITY_BADGE_SOURCE_ID, { type: 'geojson', data: empty });
+    addMapSource(map, PLANNER_PRIORITY_BADGE_SOURCE_ID, { type: 'geojson', data: empty });
   }
 
   const priorityColor: mapboxgl.ExpressionSpecification = [
@@ -116,7 +117,7 @@ export function syncPlannerPriorityBadges(
 ): boolean {
   const source = map.getSource(PLANNER_PRIORITY_BADGE_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
   if (!source) return false;
-  source.setData(visible ? featureCollection : { type: 'FeatureCollection', features: [] });
+  setMapSourceData(source, visible ? featureCollection : { type: 'FeatureCollection', features: [] });
   for (const layerId of PLANNER_PRIORITY_BADGE_LAYER_IDS) {
     if (!map.getLayer(layerId)) continue;
     map.setLayoutProperty(layerId, 'visibility', visible ? 'visible' : 'none');

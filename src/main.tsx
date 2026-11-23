@@ -1,9 +1,9 @@
 import { createRoot } from 'react-dom/client'
 import App from './App.tsx'
-import { prefetchDefaultMapboxStyles } from '@/lib/mapboxRuntime'
+import { ensureMapboxRuntime } from '@/lib/mapboxRuntime'
 import './index.css'
 
-// Pré-aquece workers Mapbox + cacheia estilos enquanto o React monta.
-prefetchDefaultMapboxStyles()
+// Pré-aquece apenas os workers. O componente carrega o estilo escolhido.
+ensureMapboxRuntime()
 
 createRoot(document.getElementById("root")!).render(<App />);

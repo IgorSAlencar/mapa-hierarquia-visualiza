@@ -1,0 +1,55 @@
+.pade-territories { pointer-events: auto; position: absolute; z-index: 31; right: 16px; bottom: 16px; display: flex; flex-direction: column; width: min(330px, calc(100% - 32px)); max-height: min(calc(100% - 268px), 660px); overflow: hidden; isolation: isolate; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; color: #334155; box-shadow: 0 8px 32px #0f172a24; font-size: 11px; }
+.pade-territories__heading { flex: none; padding: 14px 14px 0; background: #fff; }
+.pade-territories__body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 14px 14px; background: #fff; scrollbar-width: thin; }
+.pade-territories__show-map { display: none; }
+.pade-territories header { display: flex; align-items: center; gap: 8px; color: #900f15; }
+.pade-territories h3 { flex: 1; font-weight: 700; font-size: 13px; color: #0f172a; }
+.pade-territories header button { padding: 5px; border-radius: 6px; }
+.pade-territories button:focus-visible, .pade-territories summary:focus-visible { outline: 2px solid #cc092f; outline-offset: 2px; }
+.pade-territories__context { margin: 7px 0 12px; color: #64748b; font-size: 10px; }
+.pade-territories__metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px; background: #f1f5f9; border-radius: 8px; }
+.pade-territories__metrics button { padding: 7px 3px; border-radius: 6px; }
+.pade-territories__metrics button[aria-pressed="true"] { background: #fff; color: #900f15; font-weight: 700; box-shadow: 0 1px 3px #0f172a1a; }
+.pade-territories__body > [role="status"], .pade-territories__body > [role="alert"] { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+.pade-territories [role="alert"] { color: #b91c1c; }
+.pade-territories [role="alert"] button { text-decoration: underline; }
+.pade-territories__legend { margin: 12px 0; font-size: 10px; }
+.pade-territories__legend ul { display: flex; flex-wrap: wrap; gap: 4px; }
+.pade-territories__legend li { min-width: 0; }
+.pade-territories__legend li button, .pade-territories__no-data { display: flex; align-items: center; gap: 5px; min-height: 28px; padding: 4px 5px; border: 1px solid transparent; border-radius: 5px; text-align: left; }
+.pade-territories__legend b { min-width: 14px; padding: 0 3px; border-radius: 3px; background: #f1f5f9; color: #475569; text-align: center; font-weight: 500; }
+.pade-territories__legend button:hover { background-color: #f8fafc; }
+.pade-territories__legend button[aria-pressed="true"] { border-color: #900f15; box-shadow: 0 0 0 1px #900f15; }
+.pade-territories__legend .pade-territories__legend-hint { margin: 0 0 7px; }
+.pade-territories__no-data { margin-top: 4px; color: #64748b; }
+.pade-territories i { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 2px; }
+.pade-territories__legend p { margin-top: 7px; color: #64748b; }
+.pade-territories__gradient { display: flex; gap: 3px; padding: 2px; margin-bottom: 3px; }
+.pade-territories__gradient button { flex: 1; min-width: 0; height: 22px; border: 2px solid transparent; border-radius: 4px; }
+.pade-territories__range { display: flex; justify-content: space-between; margin-top: 4px; }
+.pade-territories__regions { border-top: 1px solid #e2e8f0; padding-top: 10px; }
+.pade-territories__filter-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; font-size: 10px; }
+.pade-territories__filter-status button { padding: 4px; color: #900f15; text-decoration: underline; }
+.pade-territories__regions summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.pade-territories__regions summary small { display: block; margin: 3px 0 0 14px; color: #64748b; font-size: 9px; font-weight: 400; }
+.pade-territories__rows { display: grid; gap: 4px; max-height: 155px; overflow-y: auto; margin-top: 8px; }
+.pade-territories__rows button { display: flex; align-items: center; gap: 7px; padding: 8px 6px; border: 1px solid transparent; border-radius: 7px; text-align: left; }
+.pade-territories__rows button:hover { background: #f8fafc; }
+.pade-territories__rows button[aria-pressed="true"] { background: #fff1f2; border-color: #fecdd3; }
+.pade-territories__rows span { flex: 1; min-width: 0; }
+.pade-territories__rows strong, .pade-territories__rows small { display: block; overflow-wrap: anywhere; }
+.pade-territories__rows small { margin-top: 3px; color: #64748b; font-size: 9px; }
+.pade-territories__rows b { flex: none; font-size: 10px; font-variant-numeric: tabular-nums; }
+.pade-territories__shared { margin-top: 10px; padding: 8px; background: #fffbeb; border-radius: 7px; }
+.pade-territories__shared button { display: block; margin-top: 7px; text-align: left; overflow-wrap: anywhere; }
+.pade-territories__shared strong { display: block; text-decoration: underline; }
+.pade-territories__shared small { display: block; margin-top: 2px; color: #64748b; font-size: 9px; }
+.pade-territories__note { margin-top: 10px; color: #64748b; font-size: 9px; line-height: 1.5; }
+@media (max-width: 767px) {
+  .pade-territories { right: 12px; left: 12px; bottom: 12px; width: auto; max-height: min(58dvh, calc(100% - 264px)); }
+  .pade-territories__heading { padding: 12px 12px 0; }
+  .pade-territories__body { padding: 0 12px 12px; }
+  .pade-territories--sidebar-open .pade-territories__body { display: none; }
+  .pade-territories--sidebar-open .pade-territories__context { margin-bottom: 7px; }
+  .pade-territories__show-map { display: inline-flex; margin-bottom: 10px; padding: 4px 0; color: #900f15; font-weight: 600; text-decoration: underline; }
+}

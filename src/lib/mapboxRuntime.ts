@@ -90,6 +90,9 @@ export function ensureMapboxRuntime(): void {
  */
 export function prefetchMapboxStyle(styleUrl: string): Promise<void> {
   ensureMapboxRuntime();
+  // Standard/imports precisam ser resolvidos pelo GL JS. Buscar o JSON aqui
+  // duplica a requisição sem permitir aproveitar o cache de objetos.
+  if (!styleSupportsObjectCache(styleUrl)) return Promise.resolve();
   const existing = prefetchInFlight.get(styleUrl);
   if (existing) return existing;
 
@@ -116,25 +119,9 @@ export function prefetchMapboxStyle(styleUrl: string): Promise<void> {
   return task;
 }
 
-/** Prefetch do estilo padrão + alguns alternativos usados no seletor. */
-export function prefetchDefaultMapboxStyles(): void {
-  ensureMapboxRuntime();
-  const urls = [
-    MAPBOX_CONFIG.styles.standardWarm,
-    MAPBOX_CONFIG.styles.standardCool,
-    MAPBOX_CONFIG.styles.default,
-    MAPBOX_CONFIG.styles.satellite,
-    MAPBOX_CONFIG.styles.dark,
-    MAPBOX_CONFIG.styles.custom,
-  ];
-  for (const url of urls) {
-    void prefetchMapboxStyle(url);
-  }
-}
-
 /**
  * Resolve o estilo para o construtor do Map: objeto em cache quando seguro,
- * senão URL (Standard / cache miss). Sempre dispara prefetch em background.
+ * senão URL (Standard / cache miss). Busca somente o estilo solicitado.
  */
 export async function resolveMapStyleForInit(
   styleUrl: string

@@ -5,7 +5,7 @@ import type { SharedTerritory, TerritoryFocus, TerritoryMapState } from '@/lib/t
 import { territoryKeyAtClick } from '@/lib/territorySelection';
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
-const LAYERS = ['territory-fill', 'territory-shared-fill', 'territory-line', 'territory-focus-line'];
+const LAYERS = ['territory-fill', 'territory-shared-fill', 'territory-line', 'territory-focus-line', 'territory-performance-label'];
 
 export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSelect, onShared, onError }: {
   mapRef: RefObject<mapboxgl.Map | null>; version: number; state: TerritoryMapState | null;
@@ -57,8 +57,18 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       if (!map.getLayer('territory-shared-fill')) map.addLayer({ id: 'territory-shared-fill', type: 'fill', source: 'territory-shared', paint: { 'fill-pattern': 'territory-hatch', 'fill-opacity': 0.8 } }, before);
       if (!map.getLayer('territory-line')) map.addLayer({ id: 'territory-line', type: 'line', source: 'territory-areas', paint: { 'line-color': ['get', 'compare_color'], 'line-opacity': 0.9, 'line-width': 1.8 } }, before);
       if (!map.getLayer('territory-focus-line')) map.addLayer({ id: 'territory-focus-line', type: 'line', source: 'territory-areas', filter: ['==', ['get', 'chave_supervisao'], -1], paint: { 'line-color': ['get', 'compare_color'], 'line-width': 3 } }, before);
+      if (state.presentation === 'performance' && !map.getLayer('territory-performance-label')) map.addLayer({
+        id: 'territory-performance-label', type: 'symbol', source: 'territory-areas',
+        layout: { 'text-field': ['format',
+          ['get', 'performance_region'], { 'font-scale': 1.15 },
+          '\n', {}, ['get', 'performance_manager'], { 'font-scale': 0.8 },
+          '\n', {}, ['get', 'performance_value'], { 'font-scale': 1 },
+        ], 'text-size': 11, 'text-max-width': 18, 'text-padding': 8 },
+        paint: { 'text-color': '#0f172a', 'text-halo-color': '#ffffff', 'text-halo-width': 2 },
+      });
       write('territory-areas', visible.areas); write('territory-shared', visible.shared);
-      for (const id of LAYERS) map.setLayoutProperty(id, 'visibility', 'visible');
+      map.setPaintProperty('territory-fill', 'fill-opacity', state.presentation === 'performance' ? 0.52 : 0.18);
+      for (const id of LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', id === 'territory-performance-label' && state.presentation !== 'performance' ? 'none' : 'visible');
       callbacks.current.onError?.(null);
     } catch (error) {
       console.error('Falha ao desenhar territórios:', error);
@@ -99,19 +109,40 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
     };
   }, [mapRef, version, state]);
 
-  const lastFit = useRef('');
+  const lastFit = useRef<{ key: string; scope: string; layout: string } | null>(null);
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !state) { lastFit.current = ''; return; }
-    const fit = () => {
+    if (!map || !state) { lastFit.current = null; return; }
+    const fit = (duration = 650) => {
     if (!map.getLayer('territory-focus-line')) return;
     map.setFilter('territory-focus-line', ['==', ['get', 'chave_supervisao'], focus?.key ?? -1]);
-    const fitScope = `${version}:${state.data?.generatedAt}:`;
-    const fitKey = `${fitScope}${focus?.tick ?? 0}`;
-    if (fitKey === lastFit.current) return;
+    const container = map.getContainer();
+    const rect = container.getBoundingClientRect();
+    const width = container.clientWidth;
+    const height = container.clientHeight;
+    const performance = state.presentation === 'performance';
+    const root = container.parentElement;
+    const legend = performance ? root?.querySelector<HTMLElement>('.pade-territories')?.getBoundingClientRect() : null;
+    const sidebar = performance && expanded && width >= 768
+      ? root?.querySelector<HTMLElement>('.pade-team')?.getBoundingClientRect() : null;
+    const left = performance ? sidebar ? Math.min(sidebar.right - rect.left + 24, Math.max(24, width - 160)) : 24
+      : expanded && width >= 768 ? 442 : 32;
+    // Compare beside the legend when there is enough width; otherwise use the map above it.
+    const besideLegend = Boolean(legend && width - left - 24 >= legend.width + 360);
+    const padding = {
+      top: performance ? 72 : 48,
+      bottom: performance && legend && !besideLegend
+        ? Math.min(Math.ceil(rect.bottom - legend.top) + 16, Math.max(48, height - 160)) : 48,
+      left,
+      right: performance ? legend && besideLegend ? Math.ceil(rect.right - legend.left) + 16 : 84 : 64,
+    };
+    const layout = `${width}:${height}:${padding.top}:${padding.bottom}:${padding.left}:${padding.right}`;
+    const fitScope = `${version}:${state.data?.generatedAt}:${state.filterKey ?? 'all'}:`;
+    const fitKey = `${fitScope}${focus?.tick ?? 0}:${layout}`;
+    if (fitKey === lastFit.current?.key) return;
     // Clearing selection removes the highlight and markers without moving the map.
-    if (!focus && lastFit.current.startsWith(fitScope)) {
-      lastFit.current = fitKey;
+    if (!focus && lastFit.current?.scope === fitScope && lastFit.current.layout === layout) {
+      lastFit.current = { key: fitKey, scope: fitScope, layout };
       return;
     }
     const features = focus ? visible.areas.features.filter((f) => Number(f.properties?.chave_supervisao) === focus.key) : visible.areas.features;
@@ -127,12 +158,21 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       if (feature.geometry.type === 'Point') extend(feature.geometry.coordinates);
     });
     if (bounds.isEmpty()) return;
-    const width = map.getContainer().clientWidth;
-    lastFit.current = fitKey;
-    map.fitBounds(bounds, { padding: { top: 48, bottom: 48, left: expanded && width >= 768 ? 442 : 32, right: 64 }, maxZoom: 10, duration: 650 });
+    lastFit.current = { key: fitKey, scope: fitScope, layout };
+    if (performance && Object.values(map.getPadding()).some((value) => value !== 0)) {
+      map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
+    }
+    map.fitBounds(bounds, { padding, ...(performance ? { retainPadding: false } : {}), maxZoom: 10, duration });
     };
+    const fitOnIdle = () => fit();
     if (map.getLayer('territory-focus-line')) fit();
-    else map.once('idle', fit);
-    return () => { map.off('idle', fit); };
+    else map.once('idle', fitOnIdle);
+    const observer = state.presentation === 'performance' ? new ResizeObserver(() => { map.resize(); fit(0); }) : null;
+    if (observer) {
+      observer.observe(map.getContainer());
+      const legend = map.getContainer().parentElement?.querySelector('.pade-territories');
+      if (legend) observer.observe(legend);
+    }
+    return () => { observer?.disconnect(); map.off('idle', fitOnIdle); };
   }, [mapRef, version, state, focus, visible, expanded]);
 }

@@ -83,6 +83,11 @@
 .pade-team__locate { padding: 0 16px 15px; }
 .pade-team__locate button { display: flex; justify-content: center; align-items: center; gap: 7px; width: 100%; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; color: #900f15; font-weight: 600; }
 .pade-team__locate button:hover { background: #fff1f2; }
+.pade-team__locate--split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.pade-team__locate--split button { min-height: 52px; padding: 9px 7px; font-size: 10px; line-height: 1.4; }
+.pade-team__locate--split svg { flex: none; }
+.pade-team__locate button[aria-pressed="true"] { background: #fff1f2; border-color: #fda4af; }
+@media (max-width: 767px) { .pade-team__restore.pade-team__restore--territories { top: 24%; transform: translateY(-50%); } }
 .pade-team__list, .pade-team__portfolio { padding: 16px; border-top: 1px solid #e2e8f0; }
 .pade-team__section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .pade-team__section-title h3 { font-weight: 700; font-size: 13px; }

@@ -1,4 +1,5 @@
 import type mapboxgl from 'mapbox-gl';
+import { setMapSourceData } from '@/lib/mapSourceData';
 import type { SqlHierarchyFilter } from '@/data/commercialStructureMock';
 import type { SqlMapPoint } from '@/lib/mapDataApi';
 import { fetchSupervisoes } from '@/lib/commercialStructureApi';
@@ -114,7 +115,7 @@ export async function writeCompareSupervisionsToMap(
   if (!source) return;
 
   if (list.length === 0) {
-    source.setData(emptyFc);
+    setMapSourceData(source, emptyFc);
     return;
   }
 
@@ -137,5 +138,5 @@ export async function writeCompareSupervisionsToMap(
       },
     };
   });
-  source.setData({ type: 'FeatureCollection', features });
+  setMapSourceData(source, { type: 'FeatureCollection', features });
 }

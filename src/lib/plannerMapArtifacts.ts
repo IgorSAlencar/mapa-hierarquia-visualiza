@@ -1,4 +1,5 @@
 import type mapboxgl from 'mapbox-gl';
+import { setMapSourceData } from '@/lib/mapSourceData';
 import {
   PLANNER_PRIORITY_BADGE_LAYER_IDS,
   PLANNER_PRIORITY_BADGE_SOURCE_ID,
@@ -27,7 +28,7 @@ export function clearPlannerMapArtifacts(map: mapboxgl.Map): void {
   const empty: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
   for (const sourceId of PLANNER_TRANSIENT_SOURCE_IDS) {
     const source = map.getSource(sourceId) as mapboxgl.GeoJSONSource | undefined;
-    source?.setData(empty);
+    setMapSourceData(source, empty);
   }
   for (const layerId of PLANNER_TRANSIENT_LAYER_IDS) {
     if (!map.getLayer(layerId)) continue;

@@ -166,6 +166,21 @@ const Index = () => {
   const [padePortfolioState, setPadePortfolioState] = useState<PadePortfolioMapState | null>(null);
   const [padeExpanded, setPadeExpanded] = useState(true);
   const [padeMapError, setPadeMapError] = useState<string | null>(null);
+  const [padeTerritoryState, setPadeTerritoryState] = useState<TerritoryMapState | null>(null);
+  const [padeTerritoryFocus, setPadeTerritoryFocus] = useState<TerritoryFocus | null>(null);
+  const [padeTerritoryShared, setPadeTerritoryShared] = useState<SharedTerritory | null>(null);
+  const [padeTerritoryError, setPadeTerritoryError] = useState<string | null>(null);
+  const handlePadeTerritoryMapChange = useCallback((state: TerritoryMapState | null) => {
+    setPadeTerritoryState(state);
+    if (!state) { setPadeTerritoryFocus(null); setPadeTerritoryShared(null); setPadeTerritoryError(null); }
+    else {
+      setPadeTerritoryFocus((current) => current && state.selectedKeys.includes(current.key) ? current : null);
+      setPadeTerritoryShared((current) => current && current.managerKeys.filter((key) => state.selectedKeys.includes(key)).length > 1 ? current : null);
+    }
+  }, []);
+  const handlePadeTerritorySelect = useCallback((key: number) => {
+    setPadeTerritoryFocus((current) => toggleTerritoryFocus(current, key, Date.now()));
+  }, []);
   const handlePadePlaceSelect = useCallback((focus: PadePlaceSelection | null) => {
     setPadePortfolioState((current) => current ? { ...current, focus } : null);
   }, []);
@@ -594,6 +609,7 @@ const Index = () => {
     if (section !== 'pade-equipe') {
       setPadeInitialPath([]);
       setPadePortfolioState(null); setPadeMapError(null);
+      handlePadeTerritoryMapChange(null);
       if (activeSection === 'pade-equipe') {
         setPadeSelection((current) => ({ ...current, indicator: null }));
       }
@@ -1022,7 +1038,9 @@ const Index = () => {
         <PadeTeamPanel user={user} selection={padeSelection} onSelectionChange={setPadeSelection} initialPath={padeInitialPath}
           onExpressinhoReport={setExpressinhoReport}
           onClose={() => handleSelectSection(null)} onExpandedChange={setPadeExpanded}
-          mapState={padePortfolioState} onMapChange={handlePadeMapChange} mapError={padeMapError} />
+          mapState={padePortfolioState} onMapChange={handlePadeMapChange} mapError={padeMapError}
+          onTerritoryMapChange={handlePadeTerritoryMapChange} territoryState={padeTerritoryState} territoryFocus={padeTerritoryFocus}
+          territoryShared={padeTerritoryShared} onTerritorySelect={handlePadeTerritorySelect} territoryMapError={padeTerritoryError} />
       )}
       {!treatmentOpen && activeSection === 'comparar' && canViewTerritories(user) && (
         <CompararAreasPanel
@@ -1334,12 +1352,12 @@ const Index = () => {
           padePortfolioState={activeSection === 'pade-equipe' ? padePortfolioState : null}
           onPadePlaceSelect={handlePadePlaceSelect}
           onPadeMapError={setPadeMapError}
-          territoryState={activeSection === 'comparar' ? territoryState : null}
-          territoryFocus={territoryFocus}
-          onTerritorySelect={handleTerritorySelect}
-          onTerritorySharedSelect={setTerritoryShared}
-          onTerritoryMapError={setTerritoryMapError}
-          territoryPanelActive={activeSection === 'comparar'}
+          territoryState={activeSection === 'comparar' ? territoryState : activeSection === 'pade-equipe' ? padeTerritoryState : null}
+          territoryFocus={activeSection === 'pade-equipe' ? padeTerritoryFocus : territoryFocus}
+          onTerritorySelect={activeSection === 'pade-equipe' ? handlePadeTerritorySelect : handleTerritorySelect}
+          onTerritorySharedSelect={activeSection === 'pade-equipe' ? setPadeTerritoryShared : setTerritoryShared}
+          onTerritoryMapError={activeSection === 'pade-equipe' ? setPadeTerritoryError : setTerritoryMapError}
+          territoryPanelActive={activeSection === 'comparar' || (activeSection === 'pade-equipe' && padeTerritoryState !== null)}
           onPlannerStoresChange={setPlannerSqlStores}
           onPlannerStoresLoadingChange={setPlannerStoresLoading}
           distanceAnalysisMode={activeSection === 'distancia'}
