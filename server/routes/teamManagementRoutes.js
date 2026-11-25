@@ -1,0 +1,94 @@
+import { Router } from "express";
+import { ApiError, sendApiError } from "../domain/apiError.js";
+import {
+  cancelTeamSituation,
+  exportTeam,
+  nextTeamBusinessDay,
+  getTeamMember,
+  listTeam,
+  saveTeamSituation,
+} from "../repositories/teamManagementRepository.js";
+
+const router = Router();
+const handle = (action) => async (req, res) => {
+  try {
+    await action(req, res);
+  } catch (error) {
+    sendApiError(res, error, req, "Erro na gestão de equipe:");
+  }
+};
+router.param("id", (req, res, next, id) => {
+  if (!/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(id))
+    return sendApiError(res, new ApiError("Vínculo inválido."), req);
+  next();
+});
+router.get(
+  "/",
+  handle(async (req, res) => {
+    if (
+      req.query.former != null &&
+      !["true", "false"].includes(req.query.former)
+    )
+      throw new ApiError("Filtro de vínculos inválido.");
+    res.json(await listTeam(req.user, req.query.former === "true"));
+  }),
+);
+router.get(
+  "/exportacao",
+  handle(async (req, res) => {
+    if (
+      req.query.former != null &&
+      !["true", "false"].includes(req.query.former)
+    )
+      throw new ApiError("Filtro de vínculos inválido.");
+    res.json(await exportTeam(req.user, req.query.former === "true"));
+  }),
+);
+router.get(
+  "/retorno-previsto",
+  handle(async (req, res) =>
+    res.json(await nextTeamBusinessDay(req.query.fim)),
+  ),
+);
+router.get(
+  "/:id",
+  handle(async (req, res) =>
+    res.json(await getTeamMember(req.user, req.params.id)),
+  ),
+);
+router.post(
+  "/:id/situacoes",
+  handle(async (req, res) => {
+    res
+      .status(201)
+      .json(
+        await saveTeamSituation(
+          req.user,
+          req.params.id,
+          req.body,
+          req.get("If-Match")?.replace(/^"|"$/g, ""),
+        ),
+      );
+  }),
+);
+router.post(
+  "/:id/situacoes/:eventId/cancelar",
+  handle(async (req, res) => {
+    if (
+      !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(
+        req.params.eventId,
+      )
+    )
+      throw new ApiError("Registro inválido.");
+    res.json(
+      await cancelTeamSituation(
+        req.user,
+        req.params.id,
+        req.params.eventId,
+        req.body.reason,
+        req.get("If-Match")?.replace(/^"|"$/g, ""),
+      ),
+    );
+  }),
+);
+export default router;

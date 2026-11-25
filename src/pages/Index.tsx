@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import MapComponent from '@/components/MapComponent';
 import MiniPet from '@/components/mini-pet/MiniPet';
 import type { ExpressinhoReport } from '@/lib/expressinhoInsights';
@@ -79,9 +79,9 @@ function initialStoreStatusBadgesVisibility(): boolean {
 
 const ROLE_LABEL: Record<AuthUser['role'], string> = {
   admin: 'Administrador',
-  gerente_area: 'Gerente de Gestão',
-  coordenador: 'Gerente Comercial III',
-  supervisor: 'Gerente Comercial',
+  gerente_area: 'Ger. Gestão',
+  coordenador: 'Ger. Comercial III',
+  supervisor: 'Ger. Comercial',
 };
 
 function baseFiltersForUser(user: AuthUser | null): FiltrosEstrutura {
@@ -1225,15 +1225,15 @@ const Index = () => {
             />
             {user && (
               <div className="ml-auto flex shrink-0 items-center gap-2 md:ml-3">
-                <div className="hidden items-center gap-2 rounded-xl border bg-background px-3 py-1.5 sm:flex">
+                <Link to="/equipe" aria-label="Abrir gestão de equipe" title="Gestão de equipe" className="flex items-center gap-2 rounded-xl border bg-background px-2 py-2 transition hover:border-[#CC092F]/30 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CC092F]/30 sm:px-3 sm:py-1.5">
                   <UserRound className="h-4 w-4 text-map-primary" />
-                  <div className="max-w-[190px] leading-tight">
+                  <div className="hidden max-w-[190px] leading-tight sm:block">
                     <p className="truncate text-xs font-semibold">{user.nome}</p>
                     <p className="truncate text-[10px] text-muted-foreground">
                       {ROLE_LABEL[user.role]}
                     </p>
                   </div>
-                </div>
+                </Link>
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button

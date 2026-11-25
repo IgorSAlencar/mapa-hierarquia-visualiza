@@ -1,0 +1,176 @@
+import { apiFetch } from "@/lib/apiClient";
+
+export type TeamStatus = "ativo" | "ferias" | "afastado" | "licenca";
+export interface TeamEvent {
+  id: string;
+  assignmentId: string;
+  employeeId: number;
+  status: TeamStatus;
+  start: string;
+  end: string | null;
+  returnDate: string | null;
+  notes: string;
+  authorName: string;
+  authorId: number;
+  recordedAt: string;
+  revision: number;
+  cancelledAt: string | null;
+  cancelledBy: string | null;
+  cancellationReason: string | null;
+}
+export interface TeamMember {
+  superiors?: Array<{
+    level: number;
+    employeeId: number;
+    name: string;
+    region: string;
+  }>;
+  id: string;
+  employeeId: number;
+  name: string;
+  level: 3 | 4 | 5;
+  key: number;
+  label: string;
+  areaKey: number;
+  coordinationKey: number;
+  regionKey: number;
+  areaLabel: string;
+  coordinationLabel: string;
+  startedAt: string;
+  endedAt: string | null;
+  version: number;
+  canManage: boolean;
+  situation: Partial<TeamEvent> & { status: TeamStatus; registered: boolean };
+  scheduled: TeamEvent[];
+}
+export interface TeamPage {
+  date: string;
+  items: TeamMember[];
+  generatedAt: string;
+}
+export interface TeamExportData extends TeamPage {
+  events: TeamEvent[];
+}
+export interface TeamDetail {
+  date: string;
+  member: TeamMember;
+  events: TeamEvent[];
+}
+export interface SituationInput {
+  indefinite?: boolean;
+  status: TeamStatus;
+  start: string;
+  end: string;
+  returnDate: string;
+  notes: string;
+}
+const base = `${import.meta.env.VITE_API_BASE_URL ?? ""}/api/gestao-equipe`;
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await apiFetch(`${base}${path}`, init);
+  const body = await response.json();
+  if (!response.ok)
+    throw new Error(
+      body.detail || body.message || "Não foi possível carregar a equipe.",
+    );
+  return body as T;
+}
+export const fetchTeam = (former: boolean, signal?: AbortSignal) =>
+  request<TeamPage>(`?former=${former}`, { signal }).then((page) => ({
+    ...page,
+    items: page.items.map(formatMemberLabels),
+  }));
+export const fetchTeamMember = (id: string, signal?: AbortSignal) =>
+  request<TeamDetail>(`/${id}`, { signal }).then(formatDetailLabels);
+export const fetchTeamReturnDate = (end: string, signal?: AbortSignal) =>
+  request<{ end: string; returnDate: string }>(
+    `/retorno-previsto?fim=${encodeURIComponent(end)}`,
+    { signal },
+  );
+export const fetchTeamExport = (former: boolean, signal?: AbortSignal) =>
+  request<TeamExportData>(`/exportacao?former=${former}`, { signal }).then(
+    (data) => ({ ...data, items: data.items.map(formatMemberLabels) }),
+  );
+export const saveSituation = (member: TeamMember, value: SituationInput) =>
+  request<TeamDetail>(`/${member.id}/situacoes`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "If-Match": `"${member.version}"`,
+    },
+    body: JSON.stringify(value),
+  }).then(formatDetailLabels);
+export const cancelSituation = (
+  member: TeamMember,
+  eventId: string,
+  reason: string,
+) =>
+  request<TeamDetail>(`/${member.id}/situacoes/${eventId}/cancelar`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "If-Match": `"${member.version}"`,
+    },
+    body: JSON.stringify({ reason }),
+  }).then(formatDetailLabels);
+export const STATUS_LABEL: Record<TeamStatus, string> = {
+  ativo: "Ativo",
+  ferias: "Férias",
+  afastado: "Afastado",
+  licenca: "Licença",
+};
+export const LEVEL_LABEL: Record<number, string> = {
+  3: "Ger. Comercial",
+  4: "Ger. Comercial III",
+  5: "Ger. Gestão",
+};
+function formatHierarchyLabel(value: string): string {
+  return value
+    .replace(
+      /\bger[eê]ncias?\s+de\s+[aá]rea\b|\bgest[aã]o\s+de\s+[aá]rea\b|\bgerente\s+de\s+(?:[aá]rea|gest[aã]o)\b/gi,
+      "Ger. Gestão",
+    )
+    .replace(
+      /\bcoordena(?:[cç][aã]o|[cç][oõ]es|dor(?:es)?)\b|\bgerente\s+comercial\s+III\b/gi,
+      "Ger. Comercial III",
+    )
+    .replace(
+      /\bsupervis(?:[aã]o|[oõ]es|or(?:es)?)\b|\bgerente\s+comercial\b/gi,
+      "Ger. Comercial",
+    );
+}
+function formatMemberLabels(member: TeamMember): TeamMember {
+  return {
+    ...member,
+    label: formatHierarchyLabel(member.label),
+    areaLabel: formatHierarchyLabel(member.areaLabel),
+    coordinationLabel: formatHierarchyLabel(member.coordinationLabel),
+    ...(member.superiors
+      ? {
+          superiors: member.superiors.map((superior) => ({
+            ...superior,
+            region: formatHierarchyLabel(superior.region),
+          })),
+        }
+      : {}),
+  };
+}
+function formatDetailLabels(detail: TeamDetail): TeamDetail {
+  return { ...detail, member: formatMemberLabels(detail.member) };
+}
+export const formatTeamDate = (value?: string | null) =>
+  value
+    ? new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC" }).format(
+        new Date(`${value.slice(0, 10)}T12:00:00Z`),
+      )
+    : "—";
+export const initials = (name: string) =>
+  name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .filter((n) => !["de", "da", "do", "dos", "das"].includes(n.toLowerCase()))
+    .filter((_, i, all) => i === 0 || i === all.length - 1)
+    .map((n) => n[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();

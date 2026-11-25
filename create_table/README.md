@@ -1,5 +1,17 @@
 # Scripts SQL Server — visitas e notificações
 
+## Gestão de equipe
+
+`10_gestao_equipe.sql` instala o módulo de acompanhamento de funcionários no
+banco existente `TESTE`: quatro tabelas e a procedure de sincronização. É
+idempotente, não apaga dados e utiliza as relações comerciais existentes.
+Regras, fontes, permissões, API e instalação estão em
+[`documentacao/gestao-equipe.md`](../documentacao/gestao-equipe.md).
+
+Após o `10`, executar `11_gestao_equipe_periodo_indeterminado.sql` para permitir
+férias sem previsão de fim/retorno. O `11` atualiza somente uma restrição e não
+altera registros. O instalador Node aplica os dois scripts na ordem correta.
+
 ## Ordem de execução
 
 1. `00_ajustes_roteiros_existentes.sql`
