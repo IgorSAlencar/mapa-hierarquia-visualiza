@@ -6,7 +6,10 @@ O ícone de usuário ao lado do nome, no cabeçalho do mapa, abre `/equipe`.
 A página é independente do mapa e segue o vermelho Bradesco `#CC092F`, branco
 e cinzas da guideline do projeto, com cores secundárias para as situações.
 
-- **Visão geral:** totais por pessoa e cartões de gestão → coordenação → região.
+- **Visão geral:** totais por pessoa e seleção compacta de regiões de Ger. Gestão
+  e Ger. Comercial III, com quantidade de pessoas e indicação de ausências.
+  Ao selecionar um Ger. Comercial III, a tabela detalha sua equipe diretamente,
+  sem cartões individuais de Ger. Comercial.
 - **Minha equipe:** tabela com pesquisa por nome, matrícula ou região, filtros
   de cargo/situação e paginação. No celular, os registros aparecem como cartões.
 - **Férias e ausências:** situações não ativas e programações futuras.

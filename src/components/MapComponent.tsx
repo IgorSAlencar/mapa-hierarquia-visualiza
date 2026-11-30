@@ -3155,9 +3155,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const [padeMarkerVisibility, setPadeMarkerVisibility] = useState({ agencies: true, stores: true });
   const padePortfolioActive = padePortfolioState !== null;
   const agenciesOverlayVisible = padePortfolioActive ? padeMarkerVisibility.agencies : territoryPanelActive
-    ? territoryPoints.managerKey != null && territoryMarkerVisibility.agencies : overlayAgencias;
+    ? territoryPoints.pointsVisible && territoryMarkerVisibility.agencies : overlayAgencias;
   const storesOverlayVisible = padePortfolioActive ? padeMarkerVisibility.stores : territoryPanelActive
-    ? territoryPoints.managerKey != null && territoryMarkerVisibility.stores : overlayLojas;
+    ? territoryPoints.pointsVisible && territoryMarkerVisibility.stores : overlayLojas;
   useEffect(() => {
     if (padePortfolioActive) setPadeMarkerVisibility({ agencies: true, stores: true });
   }, [padePortfolioActive]);
@@ -4240,7 +4240,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     setSearchFocusedPoint(null);
     setTerritoryMarkerVisibility({ agencies: true, stores: true });
     agencyHoverPopupRef.current?.remove();
-  }, [territoryPanelActive, territoryPoints.managerKey]);
+  }, [territoryPanelActive, territoryPoints.managerKey, territoryState?.showAllPoints, territoryState?.selectedKeys]);
 
   useEffect(() => {
     if (!territoryPoints.error) return;
@@ -9704,7 +9704,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
               aria-label="Mostrar agências no mapa"
               aria-pressed={agenciesOverlayVisible}
               onClick={handleToggleAgencias}
-              disabled={territoryPanelActive ? territoryPoints.managerKey == null : loadingAgencyPoints}
+              disabled={territoryPanelActive ? !territoryPoints.pointsVisible : loadingAgencyPoints}
               className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold shadow-sm transition-colors disabled:opacity-60 ${
                 agenciesOverlayVisible
                   ? 'border-slate-600 bg-slate-700 text-white shadow-slate-900/15'
@@ -9776,7 +9776,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
                 aria-label="Mostrar lojas no mapa"
                 aria-expanded={storeSegmentMenuOpen}
                 aria-pressed={storesOverlayVisible}
-                disabled={territoryPanelActive ? territoryPoints.managerKey == null : loadingStorePoints}
+                disabled={territoryPanelActive ? !territoryPoints.pointsVisible : loadingStorePoints}
                 onClick={handleToggleLojas}
                 className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border shadow-sm transition-colors disabled:opacity-60 ${
                   storesOverlayVisible

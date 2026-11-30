@@ -1,5 +1,8 @@
 import { pool } from '../db/sqlServer.js';
 import { applyProductionAccessScope } from '../auth/scopeSql.js';
+import { territoryFilterKeys } from '../domain/territory.js';
+import { fetchProductionHeatmapPeriods, fetchProductionHeatmapStores } from './mapDataRepository.js';
+import { averageSimulationProduction, SIMULATION_PRODUCTION_METRICS } from '../domain/territorySimulation.js';
 
 export async function fetchTerritorySnapshot({ period, user, chaveGerenciaArea, chaveCoordenacao }, request = pool.request()) {
   request.input('territoryPeriod', period);
@@ -9,13 +12,23 @@ export async function fetchTerritorySnapshot({ period, user, chaveGerenciaArea, 
     ['territoryGa', 'chaveGerenciaArea', chaveGerenciaArea],
     ['territoryCoord', 'chaveCoordenacao', chaveCoordenacao],
   ]) {
-    if (value != null) { request.input(name, value); filters.push(`${column} = @${name}`); }
+    const keys = territoryFilterKeys(value);
+    if (keys.length) {
+      const parameters = keys.map((key, index) => {
+        const parameter = `${name}${index}`;
+        request.input(parameter, key);
+        return `@${parameter}`;
+      });
+      filters.push(`${column} IN (${parameters.join(', ')})`);
+    }
   }
   const result = await request.query(`
     SELECT DISTINCT
       ent.CHAVE_SUPERVISAO AS chaveSupervisao,
       LTRIM(RTRIM(ent.DESC_SUPERVISAO)) AS nomeSupervisao,
       NULLIF(LTRIM(RTRIM(supervisor.NOME_FUNC)), '') AS nomeGerenteComercial,
+      TRY_CONVERT(float, supervisor.LON) AS seatLng,
+      TRY_CONVERT(float, supervisor.LAT) AS seatLat,
       ent.CHAVE_COORDENACAO AS chaveCoordenacao,
       LTRIM(RTRIM(ent.DESC_COORDENACAO)) AS nomeCoordenacao,
       ent.CHAVE_GERENCIA_AREA AS chaveGerenciaArea,
@@ -45,11 +58,12 @@ export async function fetchTerritorySnapshot({ period, user, chaveGerenciaArea, 
     SELECT CAST(CASE WHEN EXISTS(SELECT 1 FROM #TerritoryIndicators) THEN 1 ELSE 0 END AS bit) AS available;
     SELECT * FROM #TerritoryStructure;
     SELECT * FROM #TerritoryFiltered;
-    SELECT DISTINCT ent.chaveSupervisao, store.CHAVE_LOJA AS chaveLoja, store.CD_MUNIC AS cdMunic
+    SELECT DISTINCT ent.chaveSupervisao, store.CHAVE_LOJA AS chaveLoja, store.CD_MUNIC AS cdMunic,
+      store.COD_AG_LOJA AS codAg, store.NOME_LOJA AS nome
     FROM #TerritoryActiveStores store
     INNER JOIN #TerritoryFiltered ent ON ent.codAg = store.COD_AG_LOJA;
 
-    SELECT DISTINCT ent.chaveSupervisao, store.CHAVE_LOJA AS chaveLoja,
+    SELECT DISTINCT ent.chaveSupervisao, store.CHAVE_LOJA AS chaveLoja, store.COD_AG_LOJA AS codAg,
       store.NOME_LOJA AS nome, CAST(coord.LONGITUDE AS float) AS lng, CAST(coord.LATITUDE AS float) AS lat
     FROM #TerritoryActiveStores store
     INNER JOIN #TerritoryFiltered ent ON ent.codAg = store.COD_AG_LOJA
@@ -65,4 +79,21 @@ export async function fetchTerritorySnapshot({ period, user, chaveGerenciaArea, 
   return { available: Boolean(result.recordsets[0][0]?.available),
     optionsStructure: result.recordsets[1], structure: result.recordsets[2], stores: result.recordsets[3],
     storePoints: result.recordsets[4], agencyPoints: result.recordsets[5] };
+}
+
+export async function fetchTerritorySimulationProduction({ period, previousPeriod, storeKeys, agencyKeys, user }) {
+  const available = new Set((await fetchProductionHeatmapPeriods()).map(row => Number(row.periodo)));
+  const batches = await Promise.all([previousPeriod, period].filter(month => available.has(month)).flatMap(month =>
+    Object.entries(SIMULATION_PRODUCTION_METRICS).map(async ([metric, metricId]) => ({
+      period: month, metric, rows: await fetchProductionHeatmapStores({ metricId, period: month, storeKeys, user, includeHistory: false }),
+    }))));
+  const request = pool.request();
+  request.input('agencies', JSON.stringify(agencyKeys));
+  const result = await request.query(`
+    SELECT TRY_CONVERT(bigint, COD_AG) AS id, COUNT(DISTINCT CHAVE_SUPERVISAO) AS owners
+    FROM MESU..CONS_DISTRIBUICAO_ENTIDADES
+    WHERE TRY_CONVERT(bigint, COD_AG) IN (SELECT value FROM OPENJSON(@agencies)) AND CHAVE_SUPERVISAO > 0
+    GROUP BY TRY_CONVERT(bigint, COD_AG);
+  `);
+  return { production: averageSimulationProduction(batches, period, previousPeriod), ownership: result.recordset };
 }

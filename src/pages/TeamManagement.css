@@ -22,7 +22,7 @@ html:has(.tm-app) {
     BlinkMacSystemFont,
     "Segoe UI",
     sans-serif;
-  font-size: 13px;
+  font-size: 15px;
 }
 .tm-app button,
 .tm-detail button,
@@ -41,7 +41,7 @@ html:has(.tm-app) {
   outline-offset: 3px;
 }
 .tm-sidebar {
-  width: 226px;
+  width: 250px;
   flex-shrink: 0;
   border-right: 1px solid var(--tm-line);
   background: #fff;
@@ -58,7 +58,7 @@ html:has(.tm-app) {
   gap: 10px;
   text-decoration: none;
   margin: 0 3px 48px;
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 750;
   letter-spacing: -0.4px;
   white-space: nowrap;
@@ -75,14 +75,14 @@ html:has(.tm-app) {
 }
 .tm-brand small {
   display: block;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 650;
   letter-spacing: 2px;
   color: #8a8e98;
   margin-top: 5px;
 }
 .tm-nav-label {
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: 1.6px;
   color: #9699a3;
   font-weight: 700;
@@ -100,7 +100,7 @@ html:has(.tm-app) {
   text-align: left;
   padding: 13px 12px;
   border-radius: 9px;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 550;
   color: #686e7c;
   white-space: nowrap;
@@ -133,13 +133,13 @@ html:has(.tm-app) {
   margin-bottom: 13px;
 }
 .tm-sidebar-note strong {
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.8;
   font-weight: 650;
   display: block;
 }
 .tm-sidebar-note p {
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.8;
   color: #85818a;
   margin-top: 8px;
@@ -154,7 +154,7 @@ html:has(.tm-app) {
   padding: 13px 11px;
   margin-bottom: 18px;
   color: #656a77;
-  font-size: 12px;
+  font-size: 14px;
 }
 .tm-back:hover {
   color: #cc092f;
@@ -176,11 +176,11 @@ html:has(.tm-app) {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 143px;
-  font-size: 11px;
+  font-size: 13px;
 }
 .tm-account small {
   display: block;
-  font-size: 9px;
+  font-size: 11px;
   color: #858996;
   margin-top: 4px;
 }
@@ -189,27 +189,22 @@ html:has(.tm-app) {
   min-width: 0;
 }
 .tm-topbar {
-  height: 70px;
+  min-height: 70px;
   background: #fff;
   border-bottom: 1px solid var(--tm-line);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 38px;
-  font-size: 11px;
+  padding: 16px 38px;
+  font-size: 13px;
   color: #858996;
-  gap: 12px;
-}
-.tm-topbar > div {
-  display: flex;
-  align-items: center;
   gap: 12px;
 }
 .tm-topbar strong {
   font-weight: 550;
   color: #454a58;
 }
-.tm-topbar > div > svg:first-child {
+.tm-topbar .tm-breadcrumb > svg:first-child {
   color: #cc092f;
 }
 .tm-access {
@@ -219,9 +214,10 @@ html:has(.tm-app) {
   border: 1px solid #e9eaee;
   padding: 6px 10px;
   border-radius: 6px;
-  font-size: 10px;
+  font-size: 12px;
   color: #818591;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .tm-mobile-back {
   display: none;
@@ -239,14 +235,14 @@ html:has(.tm-app) {
   margin-bottom: 25px;
 }
 .tm-eyebrow {
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 750;
   letter-spacing: 1.8px;
   color: #b90a2c;
   display: block;
 }
 .tm-hero h1 {
-  font-size: 30px;
+  font-size: 32px;
   line-height: 1.3;
   font-weight: 700;
   letter-spacing: -1px;
@@ -254,7 +250,7 @@ html:has(.tm-app) {
 }
 .tm-hero p {
   color: #7d818d;
-  font-size: 12px;
+  font-size: 14px;
   margin-top: 9px;
   line-height: 1.7;
 }
@@ -265,7 +261,7 @@ html:has(.tm-app) {
   padding-left: 23px;
 }
 .tm-reference > span {
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 1.4px;
   font-weight: 650;
   color: #8b8e99;
@@ -275,7 +271,7 @@ html:has(.tm-app) {
   justify-content: flex-end;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 650;
   margin: 6px 0;
 }
@@ -283,15 +279,16 @@ html:has(.tm-app) {
   color: #cc092f;
 }
 .tm-reference small {
-  font-size: 9px;
+  font-size: 11px;
   color: #979aa4;
 }
 .tm-breadcrumb {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: 10px;
-  margin-bottom: 25px;
+  font-size: inherit;
+  flex: 1;
+  min-width: 0;
   color: #9195a0;
   flex-wrap: wrap;
   min-height: 19px;
@@ -300,11 +297,20 @@ html:has(.tm-app) {
   display: flex;
   align-items: center;
   gap: 7px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.tm-breadcrumb > svg {
+  flex-shrink: 0;
+}
+.tm-breadcrumb > span,
+.tm-breadcrumb > strong {
+  white-space: nowrap;
 }
 .tm-breadcrumb button:hover {
   color: #cc092f;
 }
-.tm-breadcrumb > span {
+.tm-breadcrumb > span:last-child {
   font-weight: 600;
   color: #cc092f;
 }
@@ -353,20 +359,22 @@ html:has(.tm-app) {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   color: #656b79;
+  flex-wrap: wrap;
 }
 .tm-metric-label svg {
   color: inherit;
   opacity: 0.8;
+  flex-shrink: 0;
 }
 .tm-metric--total .tm-metric-label {
   color: #a72d46;
 }
 .tm-metric > strong {
   display: block;
-  font-size: 31px;
+  font-size: 33px;
   font-weight: 650;
   line-height: 1.2;
   letter-spacing: -0.8px;
@@ -374,14 +382,14 @@ html:has(.tm-app) {
 }
 .tm-metric strong small {
   display: block;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 400;
   color: #979ba5;
   letter-spacing: 0;
   margin-top: 5px;
 }
 .tm-metric-foot {
-  font-size: 9px;
+  font-size: 11px;
   color: #ad6473;
   display: flex;
   align-items: center;
@@ -415,90 +423,103 @@ html:has(.tm-app) {
 .tm-section-heading h3 {
   font-weight: 650;
   letter-spacing: -0.25px;
-  font-size: 15px;
+  font-size: 17px;
   display: flex;
   align-items: center;
   gap: 9px;
 }
 .tm-section-heading p {
-  font-size: 10px;
+  font-size: 12px;
   color: #9295a0;
   margin-top: 5px;
   line-height: 1.6;
 }
 .tm-section-heading > span {
   color: #9196a0;
-  font-size: 10px;
+  font-size: 12px;
   white-space: nowrap;
 }
 .tm-territories {
-  margin-bottom: 30px;
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+  margin-bottom: 24px;
 }
-.tm-region-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 11px;
-  max-height: 340px;
+.tm-region-heading {
+  flex-shrink: 0;
+  padding-top: 4px;
+}
+.tm-region-heading h2 {
+  font-size: 14px;
+  font-weight: 600;
+  color: #4b505d;
+}
+.tm-region-heading > span {
+  display: block;
+  margin-top: 3px;
+  color: #858b98;
+  font-size: 12px;
+}
+.tm-region-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  max-height: 184px;
   overflow-y: auto;
-  padding: 2px;
+  padding: 2px 3px;
 }
 .tm-region {
-  padding: 15px 15px 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  max-width: 100%;
+  padding: 7px 12px 7px 15px;
   background: white;
   border: 1px solid var(--tm-line);
-  border-radius: 10px;
+  border-radius: 999px;
   text-align: left;
   min-width: 0;
+  transition: background-color 150ms, border-color 150ms;
 }
 .tm-region:hover {
-  border-color: #dba9b4;
-  box-shadow: 0 3px 12px #cc092f08;
+  border-color: #e4b4bf;
+  background: #fff7f9;
 }
-.tm-region-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.tm-region:focus-visible {
+  outline: 2px solid #cc092f;
+  outline-offset: 2px;
 }
-.tm-region-title > svg:first-child {
-  color: #cc092f;
-  flex-shrink: 0;
-}
-.tm-region-title strong {
-  font-weight: 600;
-  font-size: 11px;
+.tm-region-name {
+  font-weight: 500;
+  font-size: 13px;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
   line-height: 1.6;
 }
-.tm-region-title > svg:last-child {
-  color: #a2a6af;
-  margin-left: auto;
+.tm-region > svg {
+  color: #9298a3;
   flex-shrink: 0;
 }
-.tm-region > div {
-  margin-top: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 9px;
-  color: #979ba5;
+.tm-region:hover > svg {
+  color: #cc092f;
 }
-.tm-region > div strong {
-  font-size: 16px;
-  font-weight: 650;
-  color: #4b505d;
-  margin-right: 4px;
+.tm-region-total {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 99px;
+  background: #f1f3f6;
+  color: #626c7b;
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 .tm-region .tm-region-absent {
-  color: #b4584b;
-  background: #fff5ee;
-  padding: 3px 7px;
-  border-radius: 4px;
-}
-.tm-region .tm-region-ok {
-  color: #60836e;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: #a65d36;
 }
 .tm-team-section {
   background: white;
@@ -515,7 +536,7 @@ html:has(.tm-app) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1;
   background: #f2f3f6;
   color: #707584;
@@ -532,7 +553,7 @@ html:has(.tm-app) {
   border: 1px solid #e1e3e8;
   border-radius: 7px;
   padding: 9px 13px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   background: #fff;
   color: #555b69;
@@ -557,7 +578,7 @@ html:has(.tm-app) {
   border-color: #ad0828;
 }
 .tm-export {
-  font-size: 10px;
+  font-size: 12px;
   padding: 7px 11px;
   min-height: 32px;
 }
@@ -569,7 +590,7 @@ html:has(.tm-app) {
   background: #fffafb;
   border-radius: 9px;
   padding: 14px;
-  font-size: 11px;
+  font-size: 13px;
   color: #717784;
   line-height: 1.8;
 }
@@ -589,17 +610,17 @@ html:has(.tm-app) {
 }
 .tm-cell-superiors small {
   color: #a87380;
-  font-size: 9px;
+  font-size: 11px;
 }
 .tm-cell-superiors strong {
   color: #555b69;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   margin: 3px 0;
 }
 .tm-cell-superiors span {
   color: #9196a0;
-  font-size: 9px;
+  font-size: 11px;
 }
 .tm-filters {
   display: flex;
@@ -616,7 +637,7 @@ html:has(.tm-app) {
   border-radius: 7px;
   flex: 1;
   min-width: 180px;
-  height: 37px;
+  height: 44px;
   padding: 0 11px;
   color: #979ca7;
   background: #fff;
@@ -628,7 +649,7 @@ html:has(.tm-app) {
 .tm-search input {
   width: 100%;
   outline: 0;
-  font-size: 11px;
+  font-size: 13px;
   color: #424855;
   min-width: 0;
   background: transparent;
@@ -644,13 +665,13 @@ html:has(.tm-app) {
   border-radius: 7px;
   padding: 9px 11px;
   background: #fff;
-  font-size: 11px;
+  font-size: 13px;
   color: #636978;
   min-height: 37px;
   outline: none;
 }
 .tm-filters select {
-  max-width: 190px;
+  max-width: 240px;
 }
 .tm-filters select:focus,
 .tm-detail select:focus,
@@ -663,7 +684,7 @@ html:has(.tm-app) {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 10px;
+  font-size: 12px;
   color: #a23b50;
 }
 .tm-table-scroll {
@@ -677,11 +698,11 @@ html:has(.tm-app) {
   min-width: 1030px;
   border-collapse: collapse;
   text-align: left;
-  font-size: 11px;
+  font-size: 13px;
   white-space: nowrap;
 }
 .tm-table th {
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: 0.2px;
   font-weight: 600;
   color: #9498a3;
@@ -713,12 +734,12 @@ html:has(.tm-app) {
 }
 .tm-table td > small {
   display: block;
-  font-size: 9px;
+  font-size: 11px;
   color: #969ba7;
   margin-top: 5px;
 }
 .tm-cell-region {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 550;
   color: #555b69;
   display: block;
@@ -735,7 +756,7 @@ html:has(.tm-app) {
   background: #f5e9ed;
   color: #a94b64;
   border: 1px solid #f0e1e6;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 650;
   border-radius: 50%;
   letter-spacing: 0.5px;
@@ -744,7 +765,7 @@ html:has(.tm-app) {
   height: 31px;
   width: 31px;
   min-width: 31px;
-  font-size: 10px;
+  font-size: 12px;
 }
 .tm-avatar--level4 {
   background: #edf0f7;
@@ -768,7 +789,7 @@ html:has(.tm-app) {
 }
 .tm-person-button strong {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   color: #363b47;
   font-weight: 650;
   white-space: normal;
@@ -779,7 +800,7 @@ html:has(.tm-app) {
 }
 .tm-person-button small {
   display: block;
-  font-size: 9px;
+  font-size: 11px;
   color: #969ba6;
   margin-top: 4px;
   white-space: normal;
@@ -790,7 +811,7 @@ html:has(.tm-app) {
   gap: 5px;
   padding: 5px 8px;
   border-radius: 5px;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
   line-height: 1.3;
@@ -816,7 +837,7 @@ html:has(.tm-app) {
 }
 .tm-note {
   display: block;
-  font-size: 9px;
+  font-size: 11px;
   max-width: 190px;
   text-overflow: ellipsis;
   overflow: hidden;
@@ -828,7 +849,7 @@ html:has(.tm-app) {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 9px;
+  font-size: 11px;
   color: #7d6a9e;
   margin-top: 6px;
   text-align: left;
@@ -841,7 +862,7 @@ html:has(.tm-app) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 550;
   color: #9b6974;
 }
@@ -856,7 +877,7 @@ html:has(.tm-app) {
   border-top: 1px solid #eef0f3;
   padding: 14px 22px;
   color: #989da7;
-  font-size: 9px;
+  font-size: 11px;
 }
 .tm-table-footer > div {
   display: flex;
@@ -885,7 +906,7 @@ html:has(.tm-app) {
   align-items: center;
   gap: 7px;
   color: #9b9faa;
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.7;
   margin-top: 19px;
 }
@@ -913,11 +934,11 @@ html:has(.tm-app) {
 .tm-loading strong {
   font-weight: 600;
   color: #5f6674;
-  font-size: 13px;
+  font-size: 15px;
 }
 .tm-empty p,
 .tm-loading span {
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.8;
   max-width: 400px;
 }
@@ -927,7 +948,7 @@ html:has(.tm-app) {
   border-radius: 12px;
 }
 .tm-load-error h2 {
-  font-size: 17px;
+  font-size: 19px;
   color: #4d5361;
 }
 .tm-loading {
@@ -937,7 +958,7 @@ html:has(.tm-app) {
   padding: 23px 15px;
 }
 .tm-empty--small p {
-  font-size: 11px;
+  font-size: 13px;
 }
 .tm-info {
   display: flex;
@@ -947,7 +968,7 @@ html:has(.tm-app) {
   border-radius: 7px;
   background: #fcfafb;
   padding: 12px;
-  font-size: 10px;
+  font-size: 12px;
   color: #8a747c;
   line-height: 1.8;
   margin-bottom: 15px;
@@ -959,7 +980,7 @@ html:has(.tm-app) {
 .tm-detail {
   --tm-red: #cc092f;
   width: calc(100% - 28px);
-  max-width: 650px;
+  max-width: 680px;
   max-height: 90dvh;
   overflow-y: auto;
   border-radius: 16px !important;
@@ -970,24 +991,24 @@ html:has(.tm-app) {
   color: #303542;
 }
 .tm-detail h2 {
-  font-size: 23px;
+  font-size: 25px;
   font-weight: 650;
   letter-spacing: -0.7px;
   margin-top: 8px;
 }
 .tm-detail h2 + p {
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.8;
   color: #8a8f9a;
 }
 .tm-detail .tm-eyebrow {
-  font-size: 8px;
+  font-size: 10px;
 }
 .tm-detail .tm-section-heading {
   margin-bottom: 4px;
 }
 .tm-detail .tm-section-heading h3 {
-  font-size: 13px;
+  font-size: 15px;
 }
 .tm-person-card {
   display: flex;
@@ -1003,13 +1024,13 @@ html:has(.tm-app) {
   flex: 1;
 }
 .tm-person-card strong {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 650;
   display: block;
 }
 .tm-person-card > div > span {
   display: block;
-  font-size: 10px;
+  font-size: 12px;
   color: #9395a0;
   margin-top: 4px;
 }
@@ -1027,13 +1048,13 @@ html:has(.tm-app) {
   border-bottom: 1px solid #eeedf0;
 }
 .tm-detail-summary span {
-  font-size: 9px;
+  font-size: 11px;
   color: #989da6;
   display: block;
   margin-bottom: 6px;
 }
 .tm-detail-summary strong {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   color: #666d7b;
   line-height: 1.8;
@@ -1081,30 +1102,30 @@ html:has(.tm-app) {
   gap: 10px;
 }
 .tm-timeline-title strong {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
 }
 .tm-timeline-title > span {
-  font-size: 8px;
+  font-size: 10px;
   padding: 3px 6px;
   background: #f5f5f8;
   color: #868b97;
   border-radius: 4px;
 }
 .tm-timeline p {
-  font-size: 10px;
+  font-size: 12px;
   color: #8b909d;
   margin-top: 6px;
   line-height: 1.6;
 }
 .tm-timeline small {
   display: block;
-  font-size: 9px;
+  font-size: 11px;
   color: #a3a6af;
   margin-top: 7px;
 }
 .tm-timeline blockquote {
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.8;
   color: #737987;
   margin-top: 9px;
@@ -1128,7 +1149,7 @@ html:has(.tm-app) {
 }
 .tm-form label {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   color: #626977;
 }
@@ -1136,7 +1157,7 @@ html:has(.tm-app) {
   color: #cc092f;
 }
 .tm-form label small {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 400;
   color: #989da7;
 }
@@ -1146,7 +1167,7 @@ html:has(.tm-app) {
   display: block;
   width: 100%;
   margin-top: 7px;
-  font-size: 12px;
+  font-size: 14px;
   min-height: 40px;
   color: #454b59;
 }
@@ -1176,13 +1197,13 @@ html:has(.tm-app) {
   color: #6c4753;
 }
 .tm-indefinite p {
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.7;
   margin-top: 3px;
   color: #8a7c83;
 }
 .tm-form-help {
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.8;
   color: #969ba5;
 }
@@ -1190,7 +1211,7 @@ html:has(.tm-app) {
   margin-bottom: 0;
 }
 .tm-error {
-  font-size: 11px;
+  font-size: 13px;
   color: #b7092c;
   background: #fff0f3;
   padding: 10px;
@@ -1199,7 +1220,7 @@ html:has(.tm-app) {
 }
 .tm-cancel-event,
 .tm-reload {
-  font-size: 9px;
+  font-size: 11px;
   color: #a3435a;
   margin-top: 9px;
   text-decoration: underline;
@@ -1211,7 +1232,7 @@ html:has(.tm-app) {
   color: #cc092f;
 }
 .tm-timeline .tm-cancellation {
-  font-size: 9px;
+  font-size: 11px;
   color: #aa7d68;
   background: #fdf7f2;
   border-radius: 5px;
@@ -1219,22 +1240,22 @@ html:has(.tm-app) {
   overflow-wrap: anywhere;
 }
 .tm-table th {
-  font-size: 10px;
+  font-size: 12px;
 }
 .tm-person-button strong {
-  font-size: 12px;
+  font-size: 14px;
 }
 .tm-person-button small,
 .tm-table td > small,
 .tm-status {
-  font-size: 10px;
+  font-size: 12px;
 }
 .tm-metric-label {
-  font-size: 11px;
+  font-size: 13px;
 }
 .tm-metric strong small,
 .tm-metric-foot {
-  font-size: 10px;
+  font-size: 12px;
 }
 .tm-detail [id^="radix-"] {
   scroll-margin-top: 20px;
@@ -1244,10 +1265,7 @@ html:has(.tm-app) {
     padding-top: 46px;
   }
   .tm-hero h1 {
-    font-size: 34px;
-  }
-  .tm-region-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    font-size: 36px;
   }
   .tm-table td {
     padding-top: 19px;
@@ -1256,20 +1274,20 @@ html:has(.tm-app) {
   .tm-table,
   .tm-table td > small,
   .tm-person-button small {
-    font-size: 11px;
+    font-size: 13px;
   }
   .tm-person-button strong {
-    font-size: 12px;
+    font-size: 14px;
   }
 }
 @media (max-width: 1190px) {
   .tm-sidebar {
-    width: 200px;
+    width: 220px;
     padding-left: 12px;
     padding-right: 12px;
   }
   .tm-brand {
-    font-size: 13px;
+    font-size: 15px;
     gap: 8px;
   }
   .tm-brand-icon {
@@ -1287,37 +1305,38 @@ html:has(.tm-app) {
     padding: 28px 24px 22px;
   }
   .tm-topbar {
-    padding: 0 24px;
+    padding: 16px 24px;
   }
   .tm-metrics {
     gap: 9px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .tm-metric--total {
+    grid-column: 1 / -1;
   }
   .tm-metric {
     padding: 14px 12px;
   }
   .tm-metric-label {
-    font-size: 9px;
+    font-size: 11px;
   }
   .tm-metric-label svg {
     width: 15px;
   }
-  .tm-region-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .tm-hero h1 {
-    font-size: 27px;
+    font-size: 29px;
   }
   .tm-reference {
     padding-left: 15px;
   }
   .tm-reference > span {
-    font-size: 7px;
+    font-size: 9px;
   }
   .tm-row-action span {
     display: none;
   }
   .tm-metric strong small {
-    font-size: 8px;
+    font-size: 10px;
   }
 }
 @media (max-width: 920px) {
@@ -1368,10 +1387,10 @@ html:has(.tm-app) {
     padding: 18px 12px;
   }
   .tm-hero h1 {
-    font-size: 26px;
+    font-size: 28px;
   }
   .tm-metric strong small {
-    font-size: 8px;
+    font-size: 10px;
   }
   .tm-metrics {
     grid-template-columns: repeat(4, 1fr);
@@ -1385,7 +1404,7 @@ html:has(.tm-app) {
     padding: 12px 16px;
   }
   .tm-metric--total > strong {
-    font-size: 26px;
+    font-size: 28px;
     margin: 0;
     display: flex;
     align-items: center;
@@ -1419,7 +1438,7 @@ html:has(.tm-app) {
   .tm-brand {
     padding: 17px 18px 13px;
     margin: 0;
-    font-size: 14px;
+    font-size: 16px;
   }
   .tm-brand > span:last-child {
     display: block;
@@ -1429,7 +1448,7 @@ html:has(.tm-app) {
     height: 34px;
   }
   .tm-brand small {
-    font-size: 7px;
+    font-size: 9px;
   }
   .tm-sidebar nav {
     flex-direction: row;
@@ -1438,7 +1457,7 @@ html:has(.tm-app) {
     overflow: auto;
   }
   .tm-sidebar nav button {
-    font-size: 10px;
+    font-size: 12px;
     width: auto;
     padding: 10px 9px;
     gap: 6px;
@@ -1455,12 +1474,9 @@ html:has(.tm-app) {
     display: none;
   }
   .tm-topbar {
-    height: 48px;
-    padding: 0 18px;
-    font-size: 9px;
-  }
-  .tm-topbar > div {
-    gap: 8px;
+    min-height: 48px;
+    padding: 12px 18px;
+    font-size: 11px;
   }
   .tm-access {
     display: none;
@@ -1468,6 +1484,7 @@ html:has(.tm-app) {
   .tm-mobile-back {
     display: block;
     color: #8b6d76;
+    flex-shrink: 0;
   }
   .tm-main {
     padding: 23px 16px 20px;
@@ -1478,25 +1495,24 @@ html:has(.tm-app) {
     margin-bottom: 18px;
   }
   .tm-hero h1 {
-    font-size: 23px;
+    font-size: 25px;
     letter-spacing: -0.7px;
     max-width: 270px;
   }
   .tm-hero p {
-    font-size: 10px;
+    font-size: 12px;
     margin-top: 7px;
   }
   .tm-hero .tm-eyebrow {
-    font-size: 7px;
+    font-size: 9px;
     letter-spacing: 1.4px;
   }
   .tm-reference {
     display: none;
   }
   .tm-breadcrumb {
-    font-size: 9px;
+    font-size: 11px;
     gap: 6px;
-    margin-bottom: 20px;
   }
   .tm-metrics {
     gap: 9px;
@@ -1509,16 +1525,16 @@ html:has(.tm-app) {
     padding: 12px;
   }
   .tm-metric--total > strong {
-    font-size: 24px;
+    font-size: 26px;
   }
   .tm-metric--total .tm-metric-foot {
     display: none;
   }
   .tm-metric--total strong small {
-    font-size: 8px;
+    font-size: 10px;
   }
   .tm-metric > strong {
-    font-size: 27px;
+    font-size: 29px;
     margin-top: 12px;
     margin-bottom: 6px;
   }
@@ -1526,23 +1542,31 @@ html:has(.tm-app) {
     margin-top: 14px;
   }
   .tm-metric-label {
-    font-size: 10px;
+    font-size: 12px;
   }
-  .tm-region-grid {
-    grid-template-columns: 1fr;
-    max-height: 265px;
+  .tm-territories {
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 20px;
   }
-  .tm-region {
-    padding: 13px;
+  .tm-region-heading {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding-top: 0;
   }
-  .tm-region > div {
-    margin-top: 9px;
+  .tm-region-heading > span {
+    margin-top: 0;
+  }
+  .tm-region-options {
+    width: 100%;
+    max-height: 184px;
   }
   .tm-section-heading h2 {
-    font-size: 14px;
+    font-size: 16px;
   }
   .tm-section-heading p {
-    font-size: 10px;
+    font-size: 12px;
   }
   .tm-team-section > .tm-section-heading {
     padding: 17px 14px 0;
@@ -1558,7 +1582,7 @@ html:has(.tm-app) {
     flex: 1;
     min-width: 0;
     max-width: 100%;
-    font-size: 10px;
+    font-size: 12px;
   }
   .tm-table th:first-child,
   .tm-table td:first-child {
@@ -1569,13 +1593,13 @@ html:has(.tm-app) {
   }
   .tm-table-footer {
     padding: 12px 14px;
-    font-size: 8px;
+    font-size: 10px;
   }
   .tm-table-footer small {
     display: none;
   }
   .tm-footnote {
-    font-size: 8px;
+    font-size: 10px;
     align-items: flex-start;
   }
   .tm-detail {
@@ -1584,7 +1608,7 @@ html:has(.tm-app) {
     border-radius: 12px !important;
   }
   .tm-detail h2 {
-    font-size: 21px;
+    font-size: 23px;
   }
   .tm-person-card {
     padding: 11px;
@@ -1592,10 +1616,10 @@ html:has(.tm-app) {
     flex-wrap: wrap;
   }
   .tm-person-card strong {
-    font-size: 12px;
+    font-size: 14px;
   }
   .tm-person-card > div > span {
-    font-size: 9px;
+    font-size: 11px;
   }
   .tm-detail-summary {
     grid-template-columns: 1fr 1fr;
@@ -1605,6 +1629,17 @@ html:has(.tm-app) {
   }
   .tm-form-dates {
     gap: 10px;
+    grid-template-columns: 1fr;
+  }
+  .tm-dialog-actions {
+    flex-wrap: wrap;
+  }
+  .tm-form select,
+  .tm-form input,
+  .tm-form textarea,
+  .tm-search input,
+  .tm-filters select {
+    font-size: 14px;
   }
   .tm-timeline {
     max-height: 260px;
@@ -1634,7 +1669,7 @@ html:has(.tm-app) {
     padding: 0 !important;
     border: 0;
     max-width: none;
-    font-size: 11px;
+    font-size: 13px;
   }
   .tm-cell-person,
   .tm-cell-territory,
@@ -1655,7 +1690,7 @@ html:has(.tm-app) {
   .tm-cell-return::before {
     display: block;
     color: #969ba6;
-    font-size: 9px;
+    font-size: 11px;
     margin-bottom: 5px;
   }
   .tm-cell-territory::before {
@@ -1685,16 +1720,16 @@ html:has(.tm-app) {
     max-width: 100%;
   }
   .tm-table .tm-person-button strong {
-    font-size: 12px;
+    font-size: 14px;
   }
   .tm-cell-region {
     max-width: 100%;
-    font-size: 11px;
+    font-size: 13px;
   }
   .tm-row-action {
     display: flex;
     margin-left: auto;
-    font-size: 11px;
+    font-size: 13px;
     padding: 7px 0;
   }
   .tm-row-action span {
@@ -1702,7 +1737,7 @@ html:has(.tm-app) {
   }
   .tm-note {
     max-width: 100%;
-    font-size: 10px;
+    font-size: 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

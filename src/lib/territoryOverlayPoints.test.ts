@@ -57,3 +57,19 @@ test('fallback markers retain business identifiers for detail loading and disapp
   assert.deepEqual(territoryOverlayPoints(collection, 300, 'agencia'), []);
   assert.deepEqual(territoryOverlayPoints(undefined, 100, 'loja'), []);
 });
+
+test('all-points mode includes only checked territories and deduplicates shared business points', () => {
+  const shared: GeoJSON.FeatureCollection = {
+    type: 'FeatureCollection', features: [...collection.features, point(200, '7'), point(300, '9')].map(feature => ({
+      ...feature, properties: { ...feature.properties, codAg: '101', gerenteComercial: 'Maria', descSupervisao: 'Centro' },
+    })),
+  };
+  const stores = territoryOverlayPoints(shared, [100, 200], 'loja');
+  assert.deepEqual(stores.map((store) => store.chaveLoja), ['7', '8']);
+  assert.equal(stores[0].codAg, '101');
+  assert.equal(stores[0].gerenteComercial, 'Maria');
+  assert.equal(stores[0].descSupervisao, 'Centro');
+  assert.equal(stores[0].tipoPosto, 'Varejo');
+  assert.deepEqual(territoryOverlayPoints(shared, [200], 'agencia').map((agency) => agency.codAg), ['8', '7']);
+  assert.deepEqual(territoryOverlayPoints(shared, [], 'loja'), []);
+});

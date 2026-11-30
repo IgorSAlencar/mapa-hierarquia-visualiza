@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
-import { buildTerritoryData, previousTerritoryPeriod } from '../domain/territory.js';
-import { fetchTerritorySnapshot } from '../repositories/territoryRepository.js';
+import { buildTerritoryData, previousTerritoryPeriod, territoryFilterKeys } from '../domain/territory.js';
+import { fetchTerritorySnapshot, fetchTerritorySimulationProduction } from '../repositories/territoryRepository.js';
+import { prepareTerritorySimulation, previousSimulationPeriod } from '../domain/territorySimulation.js';
 
 const TTL = 5 * 60_000;
 const cache = new Map();
@@ -14,8 +15,22 @@ function loadMesh() {
   return meshPromise;
 }
 
+export async function getTerritorySimulationData({ user, chaveGerenciaArea, chaveCoordenacao, now = new Date() }) {
+  const period = previousTerritoryPeriod(now);
+  const [snapshot, mesh] = await Promise.all([
+    fetchTerritorySnapshot({ period, user, chaveGerenciaArea, chaveCoordenacao }), loadMesh(),
+  ]);
+  const { production, ownership } = await fetchTerritorySimulationProduction({ period, user,
+    previousPeriod: previousSimulationPeriod(period), storeKeys: [...new Set(snapshot.stores.map(row => String(row.chaveLoja)))],
+    agencyKeys: [...new Set(snapshot.structure.map(row => String(row.codAg)))] });
+  return { ...prepareTerritorySimulation(snapshot, production, ownership, period, mesh),
+    territory: buildTerritoryData({ ...snapshot, period, mesh }) };
+}
+
 export async function getTerritoryData({ user, chaveGerenciaArea = null, chaveCoordenacao = null, refresh = false, now = new Date() }) {
   const period = previousTerritoryPeriod(now);
+  chaveGerenciaArea = territoryFilterKeys(chaveGerenciaArea);
+  chaveCoordenacao = territoryFilterKeys(chaveCoordenacao);
   const key = JSON.stringify([period, user?.isAdmin, user?.role, user?.funcional, user?.scope, chaveGerenciaArea, chaveCoordenacao]);
   const existing = cache.get(key);
   if (!refresh && existing && existing.expires > Date.now()) return existing.promise;

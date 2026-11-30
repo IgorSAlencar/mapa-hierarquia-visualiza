@@ -10,17 +10,18 @@ function pointKey(value: unknown): string {
 /** Uses the territory snapshot as the point universe and the standard API for marker details. */
 export function territoryOverlayPoints(
   collection: GeoJSON.FeatureCollection | undefined,
-  managerKey: number | null,
+  managerKey: number | readonly number[] | null,
   kind: 'loja' | 'agencia',
   details: SqlMapPoint[] = [],
 ): SqlMapPoint[] {
   if (managerKey == null) return [];
+  const managerKeys = new Set(typeof managerKey === 'number' ? [managerKey] : managerKey);
   const detailByKey = new Map(details.filter((point) => point.kind === kind).map((point) => [
     pointKey(kind === 'loja' ? point.chaveLoja : point.codAg), point,
   ]));
   const points = new Map<string, SqlMapPoint>();
   for (const feature of collection?.features ?? []) {
-    if (feature.geometry.type !== 'Point' || Number(feature.properties?.chave_supervisao) !== managerKey) continue;
+    if (feature.geometry.type !== 'Point' || !managerKeys.has(Number(feature.properties?.chave_supervisao))) continue;
     const key = pointKey(feature.properties?.id);
     const [lng, lat] = feature.geometry.coordinates;
     if (!key || !Number.isFinite(lng) || !Number.isFinite(lat)) continue;
@@ -31,7 +32,10 @@ export function territoryOverlayPoints(
       nome: detail?.nome ?? String(feature.properties?.nome ?? key),
       kind,
       lngLat: [lng, lat],
-      ...(kind === 'loja' ? { chaveLoja: key } : { codAg: key }),
+      codAg: detail?.codAg ?? String(feature.properties?.codAg ?? (kind === 'agencia' ? key : '')),
+      gerenteComercial: detail?.gerenteComercial ?? feature.properties?.gerenteComercial,
+      descSupervisao: detail?.descSupervisao ?? feature.properties?.descSupervisao,
+      ...(kind === 'loja' ? { chaveLoja: key, tipoPosto: detail?.tipoPosto ?? 'Varejo' } : { codAg: key }),
     });
   }
   return [...points.values()];

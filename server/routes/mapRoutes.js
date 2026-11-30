@@ -15,23 +15,37 @@ import {
 } from '../services/mapDataService.js';
 import { authCacheKey } from '../auth/scopeSql.js';
 import { getAuthorizedSupervisionAreas } from '../services/supervisionAreasService.js';
-import { getTerritoryData } from '../services/territoryService.js';
-import { canCompareTerritories } from '../domain/territory.js';
+import { getTerritoryData, getTerritorySimulationData } from '../services/territoryService.js';
+import { canCompareTerritories, territoryFilterKeys } from '../domain/territory.js';
 
 const router = Router();
 const STORE_POINTS_CACHE_MAX_ENTRIES = 120;
 const storePointsCache = new Map();
 
+router.get('/territorios-atuacao/simulacao', async (req, res) => {
+  if (!canCompareTerritories(req.user)) return res.status(403).json({ message: 'Perfil sem acesso à simulação.' });
+  let filters;
+  try {
+    filters = Object.fromEntries(['chaveGerenciaArea', 'chaveCoordenacao'].map(name => [name, territoryFilterKeys(req.query[name])]));
+  } catch { return res.status(400).json({ message: 'Filtro de estrutura inválido.' }); }
+  try {
+    const data = await getTerritorySimulationData({ user: req.user, ...filters });
+    res.set('Cache-Control', 'private, no-store').json(data);
+  } catch (error) {
+    console.error('Erro ao preparar simulação de território:', error);
+    res.status(503).json({ message: 'Não foi possível carregar a base da simulação. Tente novamente.' });
+  }
+});
+
 router.get('/territorios-atuacao', async (req, res) => {
   if (!canCompareTerritories(req.user)) return res.status(403).json({ message: 'Perfil sem acesso à comparação de territórios.' });
   const filters = {};
-  for (const name of ['chaveGerenciaArea', 'chaveCoordenacao']) {
-    if (req.query[name] == null) continue;
-    const value = Number(req.query[name]);
-    if (!Number.isSafeInteger(value) || value <= 0 || Array.isArray(req.query[name])) {
-      return res.status(400).json({ message: 'Filtro de estrutura inválido.' });
+  try {
+    for (const name of ['chaveGerenciaArea', 'chaveCoordenacao']) {
+      filters[name] = territoryFilterKeys(req.query[name]);
     }
-    filters[name] = value;
+  } catch {
+    return res.status(400).json({ message: 'Filtro de estrutura inválido.' });
   }
   try {
     const data = await getTerritoryData({ user: req.user, ...filters, refresh: req.query.refresh === '1' });

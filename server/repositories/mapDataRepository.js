@@ -745,7 +745,7 @@ export async function hasStoreAccess(chaveLoja, user) {
   return result.recordset.length > 0;
 }
 
-async function productionHeatmapCacheReady() {
+async function productionHeatmapCacheReady(period = null) {
   try {
     const result = await pool.request().query(`
       SELECT CAST(CASE WHEN EXISTS (
@@ -760,7 +760,14 @@ async function productionHeatmapCacheReady() {
           AND p.rows > 0
       ) THEN 1 ELSE 0 END AS bit) AS ready;
     `);
-    return Boolean(result.recordset?.[0]?.ready);
+    if (!result.recordset?.[0]?.ready) return false;
+    if (period == null) return true;
+    const coverage = await pool.request().input('cachePeriod', period).query(`
+      SELECT CAST(CASE WHEN EXISTS (
+        SELECT 1 FROM TESTE..TB_MAPA_PRODUCAO_LOJA WHERE PERIODO = @cachePeriod
+      ) THEN 1 ELSE 0 END AS bit) AS ready;
+    `);
+    return Boolean(coverage.recordset?.[0]?.ready);
   } catch (error) {
     console.warn('[mapa-producao] Falha ao verificar cache materializado:', error?.message ?? error);
     return false;
@@ -791,11 +798,14 @@ async function fetchProductionHeatmapPeriodsFromSource() {
 
 export async function fetchProductionHeatmapPeriods() {
   if (await productionHeatmapCacheReady()) {
-    try {
-      return await fetchProductionHeatmapPeriodsFromCache();
-    } catch (error) {
-      console.warn('[mapa-producao] Cache de períodos indisponível; usando fonte:', error?.message ?? error);
-    }
+    const [cache, source] = await Promise.allSettled([
+      fetchProductionHeatmapPeriodsFromCache(), fetchProductionHeatmapPeriodsFromSource(),
+    ]);
+    // A historical cache must not hide newer months already present in the source.
+    const rows = [cache, source].flatMap(result => result.status === 'fulfilled' ? result.value : []);
+    if (rows.length) return [...new Map(rows.map(row => [Number(row.periodo), row])).values()];
+    if (source.status === 'rejected') throw source.reason;
+    return source.value;
   }
   return fetchProductionHeatmapPeriodsFromSource();
 }
@@ -1056,7 +1066,7 @@ async function fetchProductionHeatmapRowsFromSource({ metricId, period, user }) 
 }
 
 export async function fetchProductionHeatmapRows(args) {
-  if (await productionHeatmapCacheReady()) {
+  if (await productionHeatmapCacheReady(args.period)) {
     try {
       return await fetchProductionHeatmapRowsFromCache(args);
     } catch (error) {
@@ -1075,6 +1085,8 @@ async function fetchProductionHeatmapStoresFromSource({
   period,
   municipalityCode = null,
   uf = null,
+  storeKeys = null,
+  includeHistory = true,
   user,
 }) {
   const metricExpression = productionMetricSql(metricId, 'A', 'E');
@@ -1083,7 +1095,7 @@ async function fetchProductionHeatmapStoresFromSource({
 
   const code = String(municipalityCode ?? '').trim();
   const ufCode = String(uf ?? '').trim().toUpperCase();
-  if (!code && !ufCode) {
+  if (!code && !ufCode && !Array.isArray(storeKeys)) {
     throw new Error('Informe municipalityCode ou uf para lojas do mapa de produção.');
   }
 
@@ -1091,6 +1103,7 @@ async function fetchProductionHeatmapStoresFromSource({
   request.input('period', period);
   if (code) request.input('municipalityCode', code);
   if (ufCode) request.input('uf', ufCode);
+  if (storeKeys) request.input('heatmapStoreKeys', JSON.stringify(storeKeys));
   const accessSql = applyProductionAccessScope(
     request,
     user,
@@ -1098,7 +1111,9 @@ async function fetchProductionHeatmapStoresFromSource({
     'heatmapStoresAuthCodFunc'
   );
 
-  const scopeFilter = code
+  const scopeFilter = storeKeys
+    ? 'AND LTRIM(RTRIM(CONVERT(nvarchar(100), store.CHAVE_LOJA))) IN (SELECT value FROM OPENJSON(@heatmapStoreKeys))'
+    : code
     ? `AND RIGHT(
         REPLICATE('0', 7) + LTRIM(RTRIM(STR(ROUND(CONVERT(float, store.CD_MUNIC), 0), 20, 0))),
         7
@@ -1113,6 +1128,7 @@ async function fetchProductionHeatmapStoresFromSource({
         SUM(REALIZADO) AS REALIZADO
       FROM PADE..REALIZADO_CREDITO_CONCEDIDO
       WHERE INDICADOR = 'CONSORCIO'
+        ${includeHistory ? '' : 'AND TRY_CONVERT(int, ANO_MES) = @period'}
       GROUP BY ANO_MES, CHAVE_LOJA
     )
     SELECT DISTINCT
@@ -1130,7 +1146,7 @@ async function fetchProductionHeatmapStoresFromSource({
       LTRIM(RTRIM(CONVERT(nvarchar(200), store.MUNICIPIO))) AS municipalityName,
       UPPER(LTRIM(RTRIM(CONVERT(varchar(2), store.UF)))) AS uf,
       CAST(ISNULL(${metricExpression}, 0) AS float) AS value,
-      CAST(ISNULL(history.hasProductionLast4Months, 0) AS bit) AS hasProductionLast4Months,
+      CAST(${includeHistory ? 'ISNULL(history.hasProductionLast4Months, 0)' : 'NULL'} AS bit) AS hasProductionLast4Months,
       CAST(
         ISNULL(A.QTD_CONTAS_TABLET_POS, 0) + ISNULL(A.QTD_CONTA_SALARIO, 0)
         AS float
@@ -1148,7 +1164,7 @@ async function fetchProductionHeatmapStoresFromSource({
     LEFT JOIN ConsortiumProduction AS E
       ON TRY_CONVERT(int, E.ANO_MES) = @period
       AND E.CHAVE_LOJA = store.CHAVE_LOJA
-    OUTER APPLY (
+    ${includeHistory ? `OUTER APPLY (
       SELECT MAX(
         CASE WHEN ISNULL(${historyMetricExpression}, 0) <> 0 THEN 1 ELSE 0 END
       ) AS hasProductionLast4Months
@@ -1161,8 +1177,8 @@ async function fetchProductionHeatmapStoresFromSource({
           YEAR(DATEADD(month, -3, DATEFROMPARTS(@period / 100, @period % 100, 1))) * 100
             + MONTH(DATEADD(month, -3, DATEFROMPARTS(@period / 100, @period % 100, 1)))
           AND @period
-    ) AS history
-    WHERE store.CD_MUNIC IS NOT NULL
+    ) AS history` : ''}
+    WHERE ${storeKeys ? '1 = 1' : 'store.CD_MUNIC IS NOT NULL'}
       ${scopeFilter}
       AND EXISTS (
         SELECT 1
@@ -1181,6 +1197,7 @@ async function fetchProductionHeatmapStoresFromCache({
   period,
   municipalityCode = null,
   uf = null,
+  storeKeys = null,
   user,
 }) {
   const cacheMetric = productionCacheMetricSql(metricId, 'cache');
@@ -1188,7 +1205,7 @@ async function fetchProductionHeatmapStoresFromCache({
 
   const code = String(municipalityCode ?? '').trim();
   const ufCode = String(uf ?? '').trim().toUpperCase();
-  if (!code && !ufCode) {
+  if (!code && !ufCode && !Array.isArray(storeKeys)) {
     throw new Error('Informe municipalityCode ou uf para lojas do mapa de produção.');
   }
 
@@ -1196,13 +1213,16 @@ async function fetchProductionHeatmapStoresFromCache({
   request.input('period', period);
   if (code) request.input('municipalityCode', code);
   if (ufCode) request.input('uf', ufCode);
+  if (storeKeys) request.input('heatmapStoreKeys', JSON.stringify(storeKeys));
   const accessSql = applyProductionAccessScope(
     request,
     user,
     'esc',
     'heatmapStoresCacheAuthCodFunc'
   );
-  const scopeFilter = code
+  const scopeFilter = storeKeys
+    ? 'AND CONVERT(nvarchar(100), cache.CHAVE_LOJA) IN (SELECT value FROM OPENJSON(@heatmapStoreKeys))'
+    : code
     ? 'AND cache.COD_MUNICIPIO = @municipalityCode'
     : 'AND cache.UF = @uf';
 
@@ -1226,7 +1246,7 @@ async function fetchProductionHeatmapStoresFromCache({
     LEFT JOIN DATALAKE..DL_BRADESCO_EXPRESSO AS details
       ON TRY_CONVERT(bigint, details.CHAVE_LOJA) = cache.CHAVE_LOJA
     WHERE cache.PERIODO = @period
-      AND cache.MUNICIPIO_INFORMADO = 1
+      ${storeKeys ? '' : 'AND cache.MUNICIPIO_INFORMADO = 1'}
       ${scopeFilter}
       AND EXISTS (
         SELECT 1
@@ -1241,7 +1261,9 @@ async function fetchProductionHeatmapStoresFromCache({
 }
 
 export async function fetchProductionHeatmapStores(args) {
-  if (await productionHeatmapCacheReady()) {
+  // An explicit empty territory must never turn into an unfiltered query.
+  if (Array.isArray(args.storeKeys) && args.storeKeys.length === 0) return [];
+  if (await productionHeatmapCacheReady(args.period)) {
     try {
       return await fetchProductionHeatmapStoresFromCache(args);
     } catch (error) {
@@ -1486,7 +1508,7 @@ async function fetchProductionHeatmapStoresExportFromSource({
 }
 
 export async function fetchProductionHeatmapStoresExport(args) {
-  if (await productionHeatmapCacheReady()) {
+  if (await productionHeatmapCacheReady(args.period)) {
     try {
       return await fetchProductionHeatmapStoresExportFromCache(args);
     } catch (error) {

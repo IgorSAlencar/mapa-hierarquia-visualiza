@@ -1,6 +1,7 @@
 import { apiFetch } from '@/lib/apiClient';
 import type { AuthUser } from '@/lib/authApi';
 import type { CommercialStructureItem } from '@/lib/commercialStructureApi';
+import type { SimulationData } from './territorySimulation';
 
 export interface TerritoryItem {
   chaveSupervisao: number;
@@ -12,6 +13,12 @@ export interface TerritoryItem {
   agencyCount: number;
   unmappedStoreCount: number;
   municipalityCodes: string[];
+  storeRadius?: {
+    averageKm: number | null;
+    maximumKm: number | null;
+    minimumKm: number | null;
+    calculatedStoreCount: number;
+  };
 }
 export interface TerritoryData {
   period: number;
@@ -26,7 +33,7 @@ export interface TerritoryData {
   storePoints: GeoJSON.FeatureCollection;
   agencyPoints: GeoJSON.FeatureCollection;
 }
-export interface TerritoryMapState { data: TerritoryData | null; selectedKeys: number[]; presentation?: 'performance'; filterKey?: string }
+export interface TerritoryMapState { data: TerritoryData | null; selectedKeys: number[]; showAllPoints?: boolean; presentation?: 'performance' | 'simulation'; filterKey?: string; simulationLinks?: GeoJSON.FeatureCollection }
 export interface TerritoryFocus { key: number; tick: number }
 export interface SharedTerritory { municipalityCode: string; managerKeys: number[] }
 
@@ -34,14 +41,25 @@ export function canViewTerritories(user: AuthUser | null) {
   return Boolean(user?.isAdmin || user?.role === 'gerente_area' || user?.role === 'coordenador');
 }
 
+export async function fetchTerritorySimulation(ga: readonly string[], coord: readonly string[], signal?: AbortSignal): Promise<SimulationData> {
+  const params = new URLSearchParams();
+  if (ga.length) params.set('chaveGerenciaArea', ga.join(','));
+  if (coord.length) params.set('chaveCoordenacao', coord.join(','));
+  const response = await apiFetch(`${import.meta.env.VITE_API_BASE_URL ?? ''}/api/map/territorios-atuacao/simulacao?${params}`, { signal, cache: 'no-store' });
+  if (!response.ok) throw new Error((await response.json().catch(() => null))?.message ?? 'Não foi possível carregar a simulação.');
+  return response.json();
+}
+
 export function territoryCalendarKey(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).format(now);
 }
 
-export async function fetchTerritories({ ga, coord, refresh, signal }: { ga: string; coord: string; refresh?: boolean; signal?: AbortSignal }): Promise<TerritoryData> {
+export async function fetchTerritories({ ga, coord, refresh, signal }: { ga: string | readonly string[]; coord: string | readonly string[]; refresh?: boolean; signal?: AbortSignal }): Promise<TerritoryData> {
   const query = new URLSearchParams();
-  if (ga) query.set('chaveGerenciaArea', ga);
-  if (coord) query.set('chaveCoordenacao', coord);
+  const gaFilter = typeof ga === 'string' ? ga : ga.join(',');
+  const coordFilter = typeof coord === 'string' ? coord : coord.join(',');
+  if (gaFilter) query.set('chaveGerenciaArea', gaFilter);
+  if (coordFilter) query.set('chaveCoordenacao', coordFilter);
   if (refresh) query.set('refresh', '1');
   const response = await apiFetch(`${import.meta.env.VITE_API_BASE_URL ?? ''}/api/map/territorios-atuacao?${query}`, { signal, cache: 'no-store' });
   if (!response.ok) {

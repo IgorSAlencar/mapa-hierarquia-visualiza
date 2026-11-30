@@ -21,7 +21,7 @@ try {
       input: (...args) => request.input(...args),
       query: (query) => request.query(`
         DECLARE @FixtureStructure TABLE(CHAVE_SUPERVISAO int, DESC_SUPERVISAO varchar(30), CHAVE_COORDENACAO int, DESC_COORDENACAO varchar(30), CHAVE_GERENCIA_AREA int, DESC_GERENCIA_AREA varchar(30), COD_AG bigint);
-        INSERT @FixtureStructure VALUES(100,'GC A',10,'Coord',1,'Gestão',1),(100,'GC A',10,'Coord',1,'Gestão',1),(200,'GC B',10,'Coord',1,'Gestão',2),(300,'GC C',20,'Coord 2',1,'Gestão',3);
+        INSERT @FixtureStructure VALUES(100,'GC A',10,'Coord',1,'Gestão',1),(100,'GC A',10,'Coord',1,'Gestão',1),(200,'GC B',10,'Coord',1,'Gestão',2),(300,'GC C',20,'Coord 2',2,'Gestão 2',3);
         DECLARE @FixtureIndicators TABLE(PERIODO bigint, CHAVE_LOJA bigint, QTD_ATIVOS bigint);
         INSERT @FixtureIndicators VALUES(202608,1,1),(202608,1,1),(202608,2,0),(202608,3,NULL),(202608,4,-1),(202609,5,1),(202607,6,1),(202608,7,2),(202608,8,0),(202608,8,1),
           (202608,9,1),(202608,10,1),(202608,11,1),(202608,12,1),(202608,13,1);
@@ -31,8 +31,8 @@ try {
           (5,1,'4101002','Loja 5','Tradicional'),(6,1,'4101002','Loja 6','Tradicional'),(7,1,NULL,'Loja 7','Ilha'),(8,2,'4101002','Loja 8',' Tradicional '),
           (9,1,'4101200','Rede','Gerenciada'),(10,1,'4101200','Exclusiva','Exclusivo'),(11,1,'4101200','Mesa',N'Mesa de Negócios'),
           (12,1,'4101200','Sem tipo',NULL),(13,1,'4101200','Tipo vazio','');
-        DECLARE @FixtureSupervisors TABLE(CHAVE_SUPERVISAO int, NOME_FUNC nvarchar(40));
-        INSERT @FixtureSupervisors VALUES(100,'Gerente A'),(200,'Gerente B'),(300,'Gerente C');
+        DECLARE @FixtureSupervisors TABLE(CHAVE_SUPERVISAO int, NOME_FUNC nvarchar(40), LON float, LAT float);
+        INSERT @FixtureSupervisors VALUES(100,'Gerente A',-49,-25),(200,'Gerente B',-48,-25),(300,'Gerente C',NULL,NULL);
         DECLARE @FixtureStoreCoords TABLE(CHAVE_LOJA bigint, LONGITUDE float, LATITUDE float);
         INSERT @FixtureStoreCoords SELECT DISTINCT CHAVE_LOJA,-48,-25 FROM @FixtureStores;
         DECLARE @FixtureAgencies TABLE(COD_AG bigint, NOME_AG nvarchar(40), LONGITUDE float, LATITUDE float);
@@ -59,6 +59,22 @@ try {
   assert.deepEqual(fixtureData.items.map((item) => item.storeCount), [2, 1, 0], 'cards use the same store universe');
   assert.equal(fixtureData.summary.municipalityCount, 1, 'other store types cannot add municipalities');
   assert.equal(fixtureData.storePoints.features.length, 3, 'map markers use the same store universe');
+  assert.equal(fixtureData.items[0].storeRadius.calculatedStoreCount, 2);
+  assert.ok(fixtureData.items[0].storeRadius.averageKm > 100);
+  assert.equal(fixtureData.items[1].storeRadius.minimumKm, 0);
+  assert.equal(fixtureData.items[2].storeRadius.averageKm, null);
+  for (const filters of [{ chaveGerenciaArea: [1, 2] }, { chaveCoordenacao: [10, 20] }]) {
+    const multiple = await fetchTerritorySnapshot({ user: admin, period: 202608, ...filters }, fixtureRequest());
+    assert.deepEqual(multiple.structure.map(row => row.chaveSupervisao), [100, 200, 300]);
+    assert.deepEqual(multiple.stores, fixture.stores);
+  }
+  const intersection = await fetchTerritorySnapshot({ user: admin, period: 202608,
+    chaveGerenciaArea: [2], chaveCoordenacao: [10, 20] }, fixtureRequest());
+  assert.deepEqual(intersection.structure.map(row => row.chaveSupervisao), [300]);
+  const emptyIntersection = await fetchTerritorySnapshot({ user: admin, period: 202608,
+    chaveGerenciaArea: [1], chaveCoordenacao: [20] }, fixtureRequest());
+  assert.equal(emptyIntersection.structure.length, 0);
+  assert.equal(emptyIntersection.storePoints.length, 0);
   const absent = await fetchTerritorySnapshot({ user: admin, period: 202606 }, fixtureRequest());
   assert.equal(absent.available, false);
   assert.deepEqual(absent.stores, []);
@@ -112,6 +128,11 @@ try {
       const outside = await getTerritoryData({ user, chaveGerenciaArea: outsideGa.chave });
       assert.equal(outside.items.length, 0);
       assert.equal(outside.areas.features.length, 0);
+      const ownGa = scoped.options.gerencias[0].chave;
+      const own = await getTerritoryData({ user, chaveGerenciaArea: ownGa });
+      const mixed = await getTerritoryData({ user, chaveGerenciaArea: [ownGa, outsideGa.chave] });
+      assert.deepEqual(mixed.summary, own.summary, 'multiple regions cannot widen the authenticated access scope');
+      assert.deepEqual(mixed.items, own.items);
     }
     users.push(user);
     console.log(JSON.stringify({ role, ...scoped.summary }));
@@ -128,6 +149,20 @@ try {
     assert.equal(response.status, user.role === 'supervisor' ? 403 : 200);
     assert.equal((await fetch(`${base}/areas-supervisao`, { headers })).status, 200);
     if (user.role !== 'supervisor') assert.equal((await fetch(`${base}/territorios-atuacao?chaveCoordenacao=abc`, { headers })).status, 400);
+  }
+  const adminHeaders = { cookie: `map_session=${createSession(admin)}` };
+  const gaKeys = data.options.gerencias.slice(0, 2).map(item => item.chave);
+  assert.equal(gaKeys.length, 2);
+  const combined = await fetch(`${base}/territorios-atuacao?chaveGerenciaArea=${gaKeys.join(',')}`, { headers: adminHeaders });
+  assert.equal(combined.status, 200);
+  const combinedData = await combined.json();
+  const expected = await getTerritoryData({ user: admin, chaveGerenciaArea: gaKeys });
+  assert.deepEqual(combinedData, expected);
+  const repeated = await fetch(`${base}/territorios-atuacao?chaveGerenciaArea=${gaKeys[1]}&chaveGerenciaArea=${gaKeys[0]}`, { headers: adminHeaders });
+  assert.equal(repeated.status, 200);
+  assert.deepEqual(await repeated.json(), combinedData, 'same multi-selection uses a canonical cached snapshot');
+  for (const invalid of ['1,abc', '1,', '0,1', '2147483648']) {
+    assert.equal((await fetch(`${base}/territorios-atuacao?chaveGerenciaArea=${invalid}`, { headers: adminHeaders })).status, 400);
   }
   console.log('SQL totals, scoped filters, own-area compatibility, HTTP authorization: OK');
 } finally {

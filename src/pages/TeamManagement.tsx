@@ -15,7 +15,6 @@ import {
   History,
   LayoutDashboard,
   Loader2,
-  MapPin,
   PencilLine,
   RefreshCw,
   Search,
@@ -372,6 +371,7 @@ function MemberDetail({
                     minDate="1900-01-01"
                     required
                     accent="red"
+                    size="comfortable"
                     disabled={saving}
                   />
                   {form.status !== "ativo" && !indefinite && (
@@ -383,6 +383,7 @@ function MemberDetail({
                       required
                       clearable
                       accent="red"
+                      size="comfortable"
                       align="end"
                       disabled={saving}
                     />
@@ -660,21 +661,13 @@ export default function TeamManagement() {
     [scoped, scope, status, level, view, search],
   );
   const regions = useMemo(() => {
-    const field = !scope.area
-      ? "areaKey"
-      : !scope.coordination
-        ? "coordinationKey"
-        : "regionKey";
-    const labelField = !scope.area
-      ? "areaLabel"
-      : !scope.coordination
-        ? "coordinationLabel"
-        : "label";
+    if (scope.coordination || scope.region) return [];
+    const field = scope.area ? "coordinationKey" : "areaKey";
+    const labelField = scope.area ? "coordinationLabel" : "areaLabel";
     const groups = new Map<
       number,
       { key: number; label: string; people: Map<number, TeamMember> }
     >();
-    if (scope.region) return [];
     for (const member of scoped) {
       const key = member[field];
       if (!key) continue;
@@ -871,8 +864,8 @@ export default function TeamManagement() {
       </aside>
       <div className="tm-workspace">
         <header className="tm-topbar">
-          <div>
-            <Users size={16} />
+          <nav className="tm-breadcrumb" aria-label="Filtro de hierarquia">
+            <Users size={16} aria-hidden="true" />
             <span>Gestão de equipe</span>
             <ChevronRight size={13} />
             <strong>
@@ -884,7 +877,43 @@ export default function TeamManagement() {
                     ? "Férias e ausências"
                     : "Vínculos anteriores"}
             </strong>
-          </div>
+            <ChevronRight size={13} aria-hidden="true" />
+            <button onClick={() => setScope({})}>
+              Toda a minha hierarquia
+            </button>
+            {scope.area && (
+              <>
+                <ChevronRight size={13} aria-hidden="true" />
+                <button onClick={() => setScope({ area: scope.area })}>
+                  {areaLabel || `${LEVEL_LABEL[5]} ${scope.area}`}
+                </button>
+              </>
+            )}
+            {scope.coordination && (
+              <>
+                <ChevronRight size={13} aria-hidden="true" />
+                <button
+                  onClick={() =>
+                    setScope({
+                      area: scope.area,
+                      coordination: scope.coordination,
+                    })
+                  }
+                >
+                  {coordinationLabel ||
+                    `${LEVEL_LABEL[4]} ${scope.coordination}`}
+                </button>
+              </>
+            )}
+            {scope.region && (
+              <>
+                <ChevronRight size={13} aria-hidden="true" />
+                <span>
+                  {regionLabel || `${LEVEL_LABEL[3]} ${scope.region}`}
+                </span>
+              </>
+            )}
+          </nav>
           <span className="tm-access">
             <ShieldCheck size={14} />
             Acesso por hierarquia
@@ -918,44 +947,6 @@ export default function TeamManagement() {
               </strong>
               <small>Horário de Brasília</small>
             </div>
-          </div>
-          <div className="tm-breadcrumb" aria-label="Filtro de hierarquia">
-            <button onClick={() => setScope({})}>
-              <Users size={14} />
-              Toda a minha hierarquia
-            </button>
-            {scope.area && (
-              <>
-                <ChevronRight size={13} />
-                <button onClick={() => setScope({ area: scope.area })}>
-                  {areaLabel || `${LEVEL_LABEL[5]} ${scope.area}`}
-                </button>
-              </>
-            )}
-            {scope.coordination && (
-              <>
-                <ChevronRight size={13} />
-                <button
-                  onClick={() =>
-                    setScope({
-                      area: scope.area,
-                      coordination: scope.coordination,
-                    })
-                  }
-                >
-                  {coordinationLabel ||
-                    `${LEVEL_LABEL[4]} ${scope.coordination}`}
-                </button>
-              </>
-            )}
-            {scope.region && (
-              <>
-                <ChevronRight size={13} />
-                <span>
-                  {regionLabel || `${LEVEL_LABEL[3]} ${scope.region}`}
-                </span>
-              </>
-            )}
           </div>
           {query.isPending ? (
             <div className="tm-loading" role="status">
@@ -1070,65 +1061,35 @@ export default function TeamManagement() {
                   className="tm-territories"
                   aria-label="Explorar hierarquia"
                 >
-                  <div className="tm-section-heading">
-                    <div>
-                      <h2>
-                        Um olhar por{" "}
-                        {scope.coordination
-                          ? LEVEL_LABEL[3]
-                          : scope.area
-                            ? LEVEL_LABEL[4]
-                            : LEVEL_LABEL[5]}
-                      </h2>
-                      <p>Clique para aprofundar o acompanhamento.</p>
-                    </div>
-                    <span>
-                      {regions.length}{" "}
-                      {scope.coordination
-                        ? LEVEL_LABEL[3]
-                        : scope.area
-                          ? LEVEL_LABEL[4]
-                          : LEVEL_LABEL[5]}
-                    </span>
+                  <div className="tm-region-heading">
+                    <h2>Explorar regiões</h2>
+                    <span>{scope.area ? LEVEL_LABEL[4] : LEVEL_LABEL[5]}</span>
                   </div>
-                  <div className="tm-region-grid">
+                  <div className="tm-region-options">
                     {regions.map((region) => (
                       <button
+                        type="button"
                         key={region.key}
                         className="tm-region"
+                        aria-label={`${region.label}, ${region.total} ${region.total === 1 ? "pessoa" : "pessoas"}, ${region.absent ? `${region.absent} em ausência` : "equipe ativa"}. Explorar região`}
+                        title={`${region.total} ${region.total === 1 ? "pessoa" : "pessoas"} · ${region.absent ? `${region.absent} em ausência` : "Equipe ativa"}`}
                         onClick={() => {
                           setScope((current) =>
                             !current.area
                               ? { area: region.key }
-                              : !current.coordination
-                                ? { ...current, coordination: region.key }
-                                : { ...current, region: region.key },
+                              : { ...current, coordination: region.key },
                           );
                           resetFilters();
                         }}
                       >
-                        <span className="tm-region-title">
-                          <MapPin size={16} />
-                          <strong>{region.label}</strong>
-                          <ArrowUpRight size={16} />
-                        </span>
-                        <div>
-                          <span>
-                            <strong>{region.total}</strong> pessoa
-                            {region.total !== 1 ? "s" : ""}
+                        <span className="tm-region-name">{region.label}</span>
+                        <span className="tm-region-total">{region.total}</span>
+                        {region.absent > 0 && (
+                          <span className="tm-region-absent">
+                            {region.absent} em ausência
                           </span>
-                          <span
-                            className={
-                              region.absent
-                                ? "tm-region-absent"
-                                : "tm-region-ok"
-                            }
-                          >
-                            {region.absent
-                              ? `${region.absent} em ausência`
-                              : "Equipe ativa"}
-                          </span>
-                        </div>
+                        )}
+                        <ChevronRight size={13} aria-hidden="true" />
                       </button>
                     ))}
                   </div>

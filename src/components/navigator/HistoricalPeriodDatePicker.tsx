@@ -23,6 +23,7 @@ interface HistoricalPeriodDatePickerProps {
   disabled?: boolean;
   required?: boolean;
   clearable?: boolean;
+  size?: "compact" | "comfortable";
 }
 
 const ACCENTS = {
@@ -92,7 +93,9 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
   disabled = false,
   required = false,
   clearable = false,
+  size = "compact",
 }) => {
+  const comfortable = size === "comfortable";
   const [open, setOpen] = useState(false);
   const selectedDate = useMemo(() => parseLocalDate(value), [value]);
   const firstAllowedDate = minDate ? parseLocalDate(minDate) : undefined;
@@ -113,7 +116,7 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
   return (
     <div className="min-w-0">
       <div className="mb-1.5 flex items-center justify-between gap-1">
-        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+        <span className={cn("font-semibold uppercase tracking-wide text-slate-500", comfortable ? "text-xs" : "text-[10px]")}>
           {label}
           {required && (
             <span className={cn("ml-1", colors.text)} aria-hidden>
@@ -123,7 +126,7 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
         </span>
         {futureHint && (
           <span
-            className={cn("truncate text-[9px] font-semibold", colors.text)}
+            className={cn("truncate font-semibold", comfortable ? "text-[11px]" : "text-[9px]", colors.text)}
           >
             aceita datas futuras
           </span>
@@ -155,7 +158,7 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
             >
               <CalendarDays className="h-3.5 w-3.5" aria-hidden />
             </span>
-            <span className="min-w-0 flex-1 truncate text-xs font-bold capitalize text-slate-800">
+            <span className={cn("min-w-0 flex-1 truncate font-bold capitalize text-slate-800", comfortable ? "text-sm" : "text-xs")}>
               {compactDateLabel(value)}
             </span>
             <ChevronDown
@@ -198,7 +201,7 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
             classNames={{
               month: "w-full space-y-2.5",
               caption: "relative flex h-8 items-center justify-center",
-              caption_label: "text-xs font-bold capitalize text-slate-800",
+              caption_label: cn("font-bold capitalize text-slate-800", comfortable ? "text-sm" : "text-xs"),
               nav: "flex items-center",
               nav_button: cn(
                 "inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white p-0 text-slate-500 opacity-100 transition [&>svg]:mx-auto [&>svg]:shrink-0",
@@ -209,11 +212,12 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
               table: "w-full border-collapse",
               head_row: "flex justify-between",
               head_cell:
-                "w-8 rounded-md text-center text-[9px] font-bold uppercase text-slate-400",
+                cn("w-8 rounded-md text-center font-bold uppercase text-slate-400", comfortable ? "text-[11px]" : "text-[9px]"),
               row: "mt-1 flex w-full justify-between",
               cell: "relative h-8 w-8 p-0 text-center text-xs focus-within:relative focus-within:z-20",
               day: cn(
-                "h-8 w-8 rounded-lg p-0 text-[11px] font-semibold text-slate-700 transition",
+                "h-8 w-8 rounded-lg p-0 font-semibold text-slate-700 transition",
+                comfortable ? "text-[13px]" : "text-[11px]",
                 colors.hover,
               ),
               day_selected: cn(
@@ -233,7 +237,7 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
               colors.footer,
             )}
           >
-            <span className="text-[10px] font-medium text-slate-500">
+            <span className={cn("font-medium text-slate-500", comfortable ? "text-xs" : "text-[10px]")}>
               {maxDate
                 ? `Até ${compactDateLabel(maxDate)}`
                 : futureHint
@@ -248,7 +252,7 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
                     onChange("");
                     setOpen(false);
                   }}
-                  className="rounded-lg px-2 py-1.5 text-[10px] font-semibold text-slate-500 transition hover:bg-slate-100"
+                  className={cn("rounded-lg px-2 py-1.5 font-semibold text-slate-500 transition hover:bg-slate-100", comfortable ? "text-xs" : "text-[10px]")}
                 >
                   Limpar
                 </button>
@@ -259,7 +263,8 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
                   selectDate(parseLocalDate(shortcutDate) ?? new Date())
                 }
                 className={cn(
-                  "rounded-lg px-2.5 py-1.5 text-[10px] font-bold transition",
+                  "rounded-lg px-2.5 py-1.5 font-bold transition",
+                  comfortable ? "text-xs" : "text-[10px]",
                   colors.shortcut,
                 )}
               >

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTerritoryData, canCompareTerritories, normalizeMunicipalityCode, previousTerritoryPeriod, territoryColor } from './territory.js';
+import { buildTerritoryData, canCompareTerritories, normalizeMunicipalityCode, previousTerritoryPeriod, territoryColor, territoryFilterKeys } from './territory.js';
 
 const square = (x) => ({ type: 'Feature', properties: { codarea: '' }, geometry: {
   type: 'Polygon', coordinates: [[[x, 0], [x + 1, 0], [x + 1, 1], [x, 1], [x, 0]]],
@@ -9,6 +9,21 @@ const mesh = new Map([['4101002', square(0)], ['4101200', square(1)], ['4101507'
 const row = (manager, agency) => ({ chaveSupervisao: manager, nomeSupervisao: `GC ${manager}`, codAg: agency,
   chaveGerenciaArea: 1, nomeGerenciaArea: 'Gestão', chaveCoordenacao: 10, nomeCoordenacao: 'GC III' });
 const store = (manager, key, code) => ({ chaveSupervisao: manager, chaveLoja: key, cdMunic: code });
+
+test('territory filters accept one or multiple keys, deduplicate and normalize cache ordering', () => {
+  assert.deepEqual(territoryFilterKeys(null), []);
+  assert.deepEqual(territoryFilterKeys([]), []);
+  assert.deepEqual(territoryFilterKeys(3), [3]);
+  assert.deepEqual(territoryFilterKeys('3'), [3]);
+  assert.deepEqual(territoryFilterKeys('3, 1,3'), [1, 3]);
+  assert.deepEqual(territoryFilterKeys(['3', '1,2']), [1, 2, 3]);
+});
+
+test('territory filters reject invalid lists instead of silently widening their scope', () => {
+  for (const value of ['', '1,', ',2', '1,abc', '0', '-1', '1.2', '1e2', '2147483648', {}, [[1]], ['1', null], Array(201).fill(1)]) {
+    assert.throws(() => territoryFilterKeys(value), /Filtro de estrutura inválido/);
+  }
+});
 
 test('previous month follows São Paulo calendar, including year rollover and UTC boundary', () => {
   assert.equal(previousTerritoryPeriod(new Date('2026-09-05T12:00:00Z')), 202608);
@@ -51,6 +66,45 @@ test('manager names and mapped points follow the counted territory rows', () => 
   assert.equal(data.storePoints.features.length, 1);
   assert.equal(data.agencyPoints.features.length, 1);
   assert.deepEqual(data.storePoints.features[0].geometry.coordinates, [-48, -25]);
+});
+
+test('seat-to-active-store radius uses straight-line distances, zero distances and distinct valid stores', () => {
+  const data = buildTerritoryData({ period: 202608, available: true, mesh,
+    structure: [{ ...row(100, 1), seatLng: 0, seatLat: 0 }, { ...row(100, 2), seatLng: 0, seatLat: 0 }],
+    stores: [1, 2, 3, 4].map((id) => store(100, id, '4101002')),
+    storePoints: [
+      { chaveSupervisao: 100, chaveLoja: 1, lng: 0, lat: 0 },
+      { chaveSupervisao: 100, chaveLoja: 2, lng: 1, lat: 0 },
+      { chaveSupervisao: 100, chaveLoja: 2, lng: 1, lat: 0 },
+      { chaveSupervisao: 100, chaveLoja: 3, lng: null, lat: 0 },
+      { chaveSupervisao: 100, chaveLoja: 4, lng: 181, lat: 0 },
+      { chaveSupervisao: 100, chaveLoja: 99, lng: 2, lat: 0 },
+      { chaveSupervisao: 200, chaveLoja: 5, lng: 3, lat: 0 },
+    ],
+  });
+  const radius = data.items[0].storeRadius;
+  assert.equal(radius.calculatedStoreCount, 2);
+  assert.equal(radius.minimumKm, 0);
+  assert.ok(Math.abs(radius.maximumKm - 111.195) < 0.001);
+  assert.ok(Math.abs(radius.averageKm - 55.5975) < 0.001);
+});
+
+test('missing or conflicting seats, absent periods and stores without coordinates have no invented radius', () => {
+  const emptyRadius = { averageKm: null, maximumKm: null, minimumKm: null, calculatedStoreCount: 0 };
+  for (const structure of [
+    [row(100, 1)],
+    [{ ...row(100, 1), seatLng: '', seatLat: '' }],
+    [{ ...row(100, 1), seatLng: -48, seatLat: -25 }, { ...row(100, 2), seatLng: -49, seatLat: -25 }],
+  ]) {
+    const data = buildTerritoryData({ period: 202608, available: true, mesh, structure,
+      stores: [store(100, 1, '4101002')], storePoints: [{ chaveSupervisao: 100, chaveLoja: 1, lng: -48, lat: -25 }] });
+    assert.deepEqual(data.items[0].storeRadius, emptyRadius);
+  }
+  for (const available of [true, false]) {
+    const data = buildTerritoryData({ period: 202608, available, mesh,
+      structure: [{ ...row(100, 1), seatLng: -48, seatLat: -25 }], stores: [store(100, 1, '4101002')] });
+    assert.deepEqual(data.items[0].storeRadius, emptyRadius);
+  }
 });
 
 test('disconnected polygons and holes survive the union', () => {
