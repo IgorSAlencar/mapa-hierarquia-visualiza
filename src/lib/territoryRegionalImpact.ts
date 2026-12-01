@@ -149,6 +149,63 @@ export function regionalSeatDistance(region: ImpactRegion, routes: GeoJSON.Featu
   return { total: region.seatKeys.length, calculated: measured.length, km: measured.length ? measured.reduce((a, b) => a + b, 0) : null };
 }
 
+export type RegionalSeatFilter = 'all' | 'changed' | 'maintained' | 'absorbed';
+export type RegionalImpactSort = 'attention' | 'name' | 'distance' | 'stores' | 'seat-changes' | 'road-desc' | 'road-asc';
+const impactRank: Record<ImpactStatus, number> = { attention: 0, mixed: 1, insufficient: 2, redistributed: 3, improved: 4, unchanged: 5 };
+const normalizeSearch = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export function regionalImpactRows(regions: readonly ImpactRegion[], routes: GeoJSON.FeatureCollection,
+  options: { level: ImpactLevel; area: string; status: string; search: string; seats: RegionalSeatFilter; sort: RegionalImpactSort }) {
+  const byId = new Map(regions.map(region => [region.id, region]));
+  const term = normalizeSearch(options.search.trim());
+  const scoped = regions.filter(region => {
+    const area = region.level === 'area' ? region.id : region.level === 'coordination' ? region.parentId : byId.get(region.parentId!)?.parentId;
+    return region.level === options.level && (options.area === 'all' || area === options.area)
+      && (options.status === 'all' || region.status === options.status)
+      && normalizeSearch(`${region.name} ${region.area} ${region.coordination} ${region.person}`).includes(term);
+  });
+  const matches = (region: ImpactRegion, filter: RegionalSeatFilter) => filter === 'all' || (filter === 'changed' ? region.seatKeys.length > 0
+    : filter === 'absorbed' ? region.absorbed > 0 : region.after.managers > 0 && region.seatKeys.length === 0);
+  const counts = Object.fromEntries((['all', 'changed', 'maintained', 'absorbed'] as const).map(filter => [filter, scoped.filter(region => matches(region, filter)).length])) as Record<RegionalSeatFilter, number>;
+  const roads = new Map(scoped.map(region => [region.id, regionalSeatDistance(region, routes)]));
+  const completeKm = (region: ImpactRegion) => {
+    const road = roads.get(region.id)!;
+    return road.total > 0 && road.calculated === road.total ? road.km : null;
+  };
+  const rows = scoped.filter(region => matches(region, options.seats)).sort((a, b) => {
+    let difference = 0;
+    if (options.sort === 'road-desc' || options.sort === 'road-asc') {
+      const left = completeKm(a), right = completeKm(b);
+      if (left == null) { if (right != null) return 1; }
+      else if (right == null) return -1;
+      else difference = options.sort === 'road-asc' ? left - right : right - left;
+    } else if (options.sort === 'seat-changes') difference = b.seatKeys.length - a.seatKeys.length;
+    else if (options.sort === 'attention') difference = impactRank[a.status] - impactRank[b.status];
+    else if (options.sort === 'stores') difference = b.after.stores - a.after.stores;
+    else if (options.sort === 'distance') difference = (b.after.averageKm ?? -1) - (a.after.averageKm ?? -1);
+    return difference || a.name.localeCompare(b.name, 'pt-BR');
+  });
+  return { rows, counts, roads };
+}
+
+export type RegionalSeatSort = 'distance-desc' | 'distance-asc' | 'name';
+/** Sort measured driving distances numerically; unavailable routes stay last in either direction. */
+export function sortRegionalSeatKeys(keys: readonly number[], input: SimulationData, routes: GeoJSON.FeatureCollection, sort: RegionalSeatSort): number[] {
+  const names = new Map(input.managers.map(manager => [manager.key, manager.name]));
+  const distances = new Map(routes.features.flatMap(feature => {
+    const km = feature.properties?.distanceKm;
+    return typeof km === 'number' && Number.isFinite(km) && km >= 0 ? [[Number(feature.properties?.chave_supervisao), km] as const] : [];
+  }));
+  return [...keys].sort((a, b) => {
+    if (sort !== 'name') {
+      const left = distances.get(a), right = distances.get(b);
+      if (left == null) { if (right != null) return 1; }
+      else if (right == null) return -1;
+      else if (left !== right) return sort === 'distance-asc' ? left - right : right - left;
+    }
+    return (names.get(a) ?? '').localeCompare(names.get(b) ?? '', 'pt-BR') || a - b;
+  });
+}
+
 export type ImpactIndicatorKind = 'count' | 'quantity' | 'currency' | 'km' | 'index';
 export interface ImpactIndicator { key: string; label: string; kind: ImpactIndicatorKind; value: (stats: ImpactStats) => number | null }
 export function impactIndicators(report: RegionalImpactReport): ImpactIndicator[] {

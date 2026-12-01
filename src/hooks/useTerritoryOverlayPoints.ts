@@ -4,16 +4,12 @@ import { useAuth } from '@/context/AuthContext';
 import { fetchAgencyPoints, fetchStorePoints } from '@/lib/mapDataApi';
 import { territoryOverlayPoints } from '@/lib/territoryOverlayPoints';
 import { simulationComparisonPoints } from '@/lib/territorySimulationPresentation';
+import { territoryMarkerScope } from '@/lib/territorySelection';
 import type { TerritoryFocus, TerritoryMapState } from '@/lib/territoryApi';
 
 export function useTerritoryOverlayPoints(state: TerritoryMapState | null, focus: TerritoryFocus | null) {
   const { user } = useAuth();
-  const managerKey = focus && state?.selectedKeys.includes(focus.key)
-    && state.data?.items.some((item) => item.chaveSupervisao === focus.key) ? focus.key : null;
-  const showAllPoints = state?.showAllPoints === true;
-  const visibleManagerKeys = useMemo(() => showAllPoints
-    ? (state?.data?.items ?? []).filter((item) => state?.selectedKeys.includes(item.chaveSupervisao)).map((item) => item.chaveSupervisao)
-    : managerKey == null ? [] : [managerKey], [showAllPoints, state?.data?.items, state?.selectedKeys, managerKey]);
+  const { managerKey, visibleManagerKeys } = useMemo(() => territoryMarkerScope(state, focus), [state, focus]);
   const pointsVisible = visibleManagerKeys.length > 0;
   const query = useQuery({
     queryKey: ['territory-marker-details', user?.funcional, user?.role, user?.isAdmin, managerKey, state?.data?.generatedAt],

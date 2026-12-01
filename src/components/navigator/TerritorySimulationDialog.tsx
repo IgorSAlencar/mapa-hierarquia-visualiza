@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { BarChart3, Building2, Download, Loader2, Map, MapPin, Play, Scale, Shuffle, Users } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Switch } from '@/components/ui/switch';
-import { fetchTerritorySimulation, type TerritoryData } from '@/lib/territoryApi';
+import { fetchTerritorySimulation, type TerritoryData, type TerritorySimulationView } from '@/lib/territoryApi';
 import { simulationMetricLabels, simulationBreakEvenAvailable, type SimulationData, type SimulationMetric, type SimulationOptions, type SimulationResult } from '@/lib/territorySimulation';
 import { ACCOUNTING_BREAK_EVEN_TARGET, BUSINESS_BREAK_EVEN_TARGET } from '../../../shared/storeBreakEven.js';
 import './TerritorySimulationDialog.css';
@@ -17,7 +17,7 @@ import TerritoryBalanceHelp from './TerritoryBalanceHelp';
 
 interface Props {
   base: TerritoryData; scopeKey: string; ga: string[]; coord: string[]; initialSelected: number[]; onClose: () => void;
-  onPreview: (data: TerritoryData, input: SimulationData, result: SimulationResult, managerKey?: number) => void;
+  onPreview: (data: TerritoryData, input: SimulationData, result: SimulationResult, managerKey?: number, view?: TerritorySimulationView) => void;
 }
 const number = (value: number | null | undefined, decimals = 0) => value == null ? '—' : value.toLocaleString('pt-BR', { maximumFractionDigits: decimals, minimumFractionDigits: decimals });
 const km = (value: number | null) => value == null ? '—' : `${number(value, 1)} km`;
@@ -192,7 +192,7 @@ export default function TerritorySimulationDialog({ base, scopeKey, ga, coord, i
         </section>
       </div>
     </DialogContent>
-    {regionalImpactOpen && input && result && <Suspense fallback={null}><TerritoryRegionalImpactDialog input={input} result={result} onClose={() => setRegionalImpactOpen(false)} /></Suspense>}
+    {regionalImpactOpen && input && result && <Suspense fallback={null}><TerritoryRegionalImpactDialog input={input} result={result} onClose={() => setRegionalImpactOpen(false)} onMap={key => { onPreview(output!.preview, input, result, key, 'compare'); onClose(); }} /></Suspense>}
   </Dialog>;
 }
 

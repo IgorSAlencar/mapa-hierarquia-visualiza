@@ -1,7 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { territoryFocusAfterMapChange, territoryKeyAtClick, toggleTerritoryFocus } from './territorySelection.ts';
+import { territoryFocusAfterMapChange, territoryKeyAtClick, territoryMarkerScope, toggleTerritoryFocus } from './territorySelection.ts';
 import type { TerritoryData, TerritoryMapState } from './territoryApi';
+
+test('focused markers override bulk visibility in current, proposed and comparison views without changing checked regions', () => {
+  const data = { items: [100, 200, 300].map(chaveSupervisao => ({ chaveSupervisao })) } as TerritoryData;
+  for (const mode of ['current', 'proposed', 'compare'] as const) {
+    const state: TerritoryMapState = { data, selectedKeys: [100, 200], showAllPoints: true, presentation: 'simulation',
+      simulationComparison: { mode } as NonNullable<TerritoryMapState['simulationComparison']> };
+    assert.deepEqual(territoryMarkerScope(state, { key: 100, tick: 1 }), { managerKey: 100, visibleManagerKeys: [100] });
+    assert.deepEqual(territoryMarkerScope(state, { key: 200, tick: 2 }), { managerKey: 200, visibleManagerKeys: [200] });
+    assert.deepEqual(territoryMarkerScope(state, null), { managerKey: null, visibleManagerKeys: [100, 200] });
+    assert.deepEqual(state.selectedKeys, [100, 200]);
+    assert.deepEqual(territoryMarkerScope({ ...state, selectedKeys: [] }, { key: 100, tick: 1 }), { managerKey: null, visibleManagerKeys: [] });
+    assert.deepEqual(territoryMarkerScope({ ...state, showAllPoints: false }, { key: 100, tick: 1 }), { managerKey: 100, visibleManagerKeys: [100] });
+    assert.deepEqual(territoryMarkerScope({ ...state, showAllPoints: false }, null), { managerKey: null, visibleManagerKeys: [] });
+  }
+  assert.deepEqual(territoryMarkerScope(null, { key: 100, tick: 1 }), { managerKey: null, visibleManagerKeys: [] });
+  assert.deepEqual(territoryMarkerScope({ data, selectedKeys: [100, 999], showAllPoints: true }, { key: 999, tick: 1 }), { managerKey: null, visibleManagerKeys: [100] });
+});
 
 test('card and map clicks select, switch and clear the same territory focus', () => {
   const selected = toggleTerritoryFocus(null, 100, 1);

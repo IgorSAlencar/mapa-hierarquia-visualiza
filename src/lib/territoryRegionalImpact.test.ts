@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { simulateTerritories, type SimulationData, type SimulationOptions } from './territorySimulation.ts';
-import { buildRegionalImpact, regionalBalance, regionalSeatDistance } from './territoryRegionalImpact.ts';
+import { buildRegionalImpact, regionalBalance, regionalImpactRows, regionalSeatDistance, sortRegionalSeatKeys } from './territoryRegionalImpact.ts';
 import { buildRegionalImpactWorkbook } from './territoryRegionalImpactExport.ts';
 
 const options: SimulationOptions = { managerKeys: [1, 2, 3], metrics: ['stores', 'credit'], priority: 100, preserve: 0, radiusKm: 1000, relocate: false };
@@ -21,6 +21,52 @@ function fixture(): SimulationData {
 const noRoutes: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 const road = (key: number, km: number): GeoJSON.Feature => ({ type: 'Feature', properties: { chave_supervisao: key, distanceKm: km },
   geometry: { type: 'LineString', coordinates: [[-48, -23], [-47, -23]] } });
+
+test('seat-change rows sort by numeric driving kilometres with unavailable routes last and no snapshot mutation', () => {
+  const input = fixture(), keys = [4, 3, 2, 1], routes = { ...noRoutes, features: [road(1, 900), road(2, 1000), road(3, 0), road(4, NaN)] };
+  const original = structuredClone({ input, keys, routes });
+  assert.deepEqual(sortRegionalSeatKeys(keys, input, routes, 'distance-desc'), [2, 1, 3, 4]);
+  assert.deepEqual(sortRegionalSeatKeys(keys, input, routes, 'distance-asc'), [3, 1, 2, 4]);
+  assert.deepEqual(sortRegionalSeatKeys(keys, input, routes, 'name'), [1, 2, 3, 4]);
+  assert.deepEqual(sortRegionalSeatKeys([2, 1, 4, 3], input, { ...noRoutes, features: [road(1, 12), road(2, 12), road(3, -1)] }, 'distance-asc'), [1, 2, 3, 4]);
+  assert.deepEqual({ input, keys, routes }, original);
+});
+
+test('regional seat filters distinguish relocations, maintained seats and absorbed managers while combining hierarchy and search', () => {
+  const input = fixture(), result = simulateTerritories(input, options);
+  result.seatAgencies = { 1: '2' }; result.activeManagerKeys = [1, 2]; result.removedManagerKeys = [3];
+  const report = buildRegionalImpact(input, result), original = structuredClone(report), roads = { ...noRoutes, features: [road(1, 123.45)] };
+  const filters = { level: 'manager' as const, area: 'all', status: 'all', search: '', seats: 'all' as const, sort: 'name' as const };
+  const all = regionalImpactRows(report.regions, roads, filters);
+  assert.deepEqual(all.counts, { all: 3, changed: 1, maintained: 1, absorbed: 1 });
+  assert.deepEqual(regionalImpactRows(report.regions, roads, { ...filters, seats: 'changed' }).rows.map(row => row.keys[0]), [1]);
+  assert.deepEqual(regionalImpactRows(report.regions, roads, { ...filters, seats: 'maintained' }).rows.map(row => row.keys[0]), [2]);
+  assert.deepEqual(regionalImpactRows(report.regions, roads, { ...filters, seats: 'absorbed' }).rows.map(row => row.keys[0]), [3]);
+  const searched = regionalImpactRows(report.regions, roads, { ...filters, search: 'responsavel 2', seats: 'changed' });
+  assert.equal(searched.rows.length, 0); assert.deepEqual(searched.counts, { all: 1, changed: 0, maintained: 1, absorbed: 0 });
+  const northeast = report.regions.find(row => row.level === 'area' && row.name === 'NORDESTE')!;
+  assert.deepEqual(regionalImpactRows(report.regions, roads, { ...filters, area: northeast.id }).rows.map(row => row.keys[0]), [1, 2]);
+  const coordination = regionalImpactRows(report.regions, roads, { ...filters, level: 'coordination', seats: 'changed' });
+  assert.equal(coordination.rows.length, 1); assert.equal(coordination.rows[0].area, 'NORDESTE');
+  assert.equal(coordination.roads.get(coordination.rows[0].id)!.km, 123.45);
+  assert.deepEqual(report, original);
+});
+
+test('regional ordering prioritizes changed-seat counts or complete driving totals and never treats missing/partial routes as zero', () => {
+  const input = fixture(), result = simulateTerritories(input, options);
+  result.seatAgencies = { 1: '2', 2: '1', 3: '3' };
+  const report = buildRegionalImpact(input, result), filters = { level: 'area' as const, area: 'all', status: 'all', search: '', seats: 'all' as const, sort: 'road-desc' as const };
+  const complete = { ...noRoutes, features: [road(1, 900), road(2, 1000), road(3, 0)] };
+  assert.deepEqual(regionalImpactRows(report.regions, complete, filters).rows.map(row => row.name), ['NORDESTE', 'SUL']);
+  assert.deepEqual(regionalImpactRows(report.regions, complete, { ...filters, sort: 'road-asc' }).rows.map(row => row.name), ['SUL', 'NORDESTE']);
+  const partial = { ...noRoutes, features: [road(1, 9000), road(3, 10)] };
+  for (const sort of ['road-desc', 'road-asc'] as const) {
+    const { rows, roads } = regionalImpactRows(report.regions, partial, { ...filters, sort });
+    assert.deepEqual(rows.map(row => row.name), ['SUL', 'NORDESTE']);
+    assert.deepEqual(roads.get(rows[1].id), { total: 2, calculated: 1, km: 9000 });
+  }
+  assert.deepEqual(regionalImpactRows(report.regions, noRoutes, { ...filters, sort: 'seat-changes' }).rows.map(row => row.name), ['NORDESTE', 'SUL']);
+});
 
 test('regional distance is weighted by measured stores and regressions remain visible despite a global improvement', () => {
   const input = fixture(), result = simulateTerritories(input, options);

@@ -158,7 +158,7 @@ try {
           stores: Array.from({ length: 26 }, (_, i) => ({ ...agency.stores[0], id: `13-${i + 1}`, name: `Loja ampliada ${i + 1}` })) } : agency),
       } : noisyCoordinates ? { ...simulation, agencies: simulation.agencies.map(agency => agency.id === '101' ? { ...agency,
         stores: Array.from({ length: 41 }, (_, i) => ({ ...agency.stores[0], id: `review-${i}`, name: `Loja para revisão ${i}`, position: i === 40 ? [-62, -4] : [-48.7 + i / 10000, -23.7] })) } : agency) }
-        : process.argv[4] === 'manager-list-only' ? { ...simulation, managers: simulation.managers.map(manager => manager.key === 2 ? { ...manager, seat: [-47.8, -23.8] } : manager) } : simulation }); }
+        : ['manager-list-only', 'regional-seat-overview-only'].includes(process.argv[4]) ? { ...simulation, managers: simulation.managers.map(manager => manager.key === 2 ? { ...manager, seat: [-47.8, -23.8] } : manager) } : simulation }); }
     if (url.pathname.includes('territorios-atuacao')) return route.fulfill({ status: failTerritories ? 503 : 200,
       json: failTerritories ? { message: 'Atualização temporariamente indisponível' } : { ...filterGeography(url), generatedAt: `2026-11-30T12:00:${String(territoryRevision).padStart(2, '0')}Z` } });
     if (url.pathname === '/api/map/lojas' || url.pathname === '/api/map/agencias') detailRequests.push(url);
@@ -185,7 +185,7 @@ try {
   assert.equal(await toggle.getAttribute('aria-checked'), 'true');
   assert.equal(detailRequests.filter(url => url.searchParams.has('chaveSupervisao')).length, 0, 'bulk mode needs no per-manager detail requests');
   await panel.getByRole('button', { name: 'Selecionar BARREIRAS-CENTRO no mapa', exact: true }).click();
-  await waitCounts(3, 2);
+  await waitCounts(2, 1);
   await toggle.click(); await waitCounts(2, 1);
   await panel.getByRole('button', { name: 'Desselecionar BARREIRAS-CENTRO no mapa', exact: true }).click();
   await waitCounts(0, 0);
@@ -311,6 +311,70 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 });
   finishLoading();
   await dialog.getByText('2 selecionados', { exact: true }).waitFor();
+  if (process.argv[4] === 'regional-seat-overview-only') {
+    failSeatDirections = false;
+    for (const name of ['Prioridade de equilíbrio', 'Preservar carteira atual']) {
+      await dialog.getByRole('slider', { name, exact: true }).focus(); await page.keyboard.press('End');
+    }
+    await dialog.getByRole('switch', { name: 'Permitir mudar a sede', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    let releaseRoads; seatDirectionsGate = new Promise(resolve => { releaseRoads = resolve; });
+    await dialog.getByRole('button', { name: 'Análise regional', exact: true }).click();
+    const analysis = page.getByRole('dialog', { name: 'Análise de impacto regional', exact: true });
+    const table = analysis.locator('.tri-regions-table');
+    await table.getByText('Calculando rota…', { exact: true }).waitFor();
+    releaseRoads(); seatDirectionsGate = Promise.resolve();
+    await table.getByText('123,5 km', { exact: true }).waitFor();
+    await table.getByRole('button', { name: 'Detalhar trocas de sede de GESTÃO TESTE', exact: true }).click();
+    await analysis.getByRole('heading', { name: 'GESTÃO TESTE', exact: true }).waitFor();
+    assert.equal(await analysis.locator('.tri-seat-list>button').count(), 1);
+    await analysis.getByRole('button', { name: 'Voltar às regiões', exact: true }).click();
+    await analysis.getByRole('group', { name: 'Nível da análise regional' }).getByRole('button', { name: 'Ger. Comercial', exact: true }).click();
+    const seatFilters = analysis.getByRole('group', { name: 'Filtrar alterações de sede', exact: true });
+    assert.equal(await table.locator('tbody tr').count(), 2);
+    assert.equal(await table.locator('tbody tr[data-seat-change=true]').count(), 1);
+    await table.getByText('Sede mantida', { exact: true }).waitFor();
+    await table.getByRole('button', { name: 'Comparar troca de sede de BARREIRAS-CENTRO no mapa', exact: true }).waitFor();
+    assert.equal(await seatFilters.getByRole('button', { name: /^Com troca de sede/ }).locator('b').innerText(), '1');
+    assert.equal(await seatFilters.getByRole('button', { name: /^Sem troca de sede/ }).locator('b').innerText(), '1');
+    await seatFilters.getByRole('button', { name: /^Com troca de sede/ }).click();
+    assert.equal(await table.locator('tbody tr').count(), 1); assert.match(await table.innerText(), /BARREIRAS-CENTRO/);
+    const search = analysis.getByRole('textbox', { name: 'Buscar região na análise', exact: true });
+    await search.fill('Jamerson'); assert.equal(await table.locator('tbody tr').count(), 0);
+    assert.equal(await seatFilters.getByRole('button', { name: /^Com troca de sede/ }).locator('b').innerText(), '0');
+    await seatFilters.getByRole('button', { name: /^Sem troca de sede/ }).click();
+    assert.equal(await table.locator('tbody tr').count(), 1); assert.match(await table.innerText(), /BALSAS - MA/);
+    await search.fill(''); await seatFilters.getByRole('button', { name: /^Gerências absorvidas/ }).click();
+    assert.equal(await table.locator('tbody tr').count(), 0);
+    await seatFilters.getByRole('button', { name: /^Todas/ }).click();
+    const ordering = analysis.getByRole('combobox', { name: 'Ordenar impacto regional', exact: true });
+    for (const name of ['Mais trocas de sede', 'Maior km de carro · sedes', 'Menor km de carro · sedes']) {
+      await ordering.click(); await page.getByRole('option', { name, exact: true }).click();
+      assert.match(await table.locator('tbody tr').first().innerText(), /BARREIRAS-CENTRO/);
+    }
+    const sortHeading = table.getByRole('button', { name: 'Ordenar sedes por km de carro', exact: true });
+    await sortHeading.click(); assert.equal(await sortHeading.locator('..').getAttribute('aria-sort'), 'descending');
+    await sortHeading.click(); assert.equal(await sortHeading.locator('..').getAttribute('aria-sort'), 'ascending');
+    for (const width of [1440, 800, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 }); await seatFilters.scrollIntoViewIfNeeded();
+      assert.equal(await analysis.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true, `seat overview fits ${width}px`);
+      assert.equal(await seatFilters.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true, `seat filters fit ${width}px`);
+      await page.screenshot({ path: `tmp/territory-regional-seat-overview-${width}.png`, animations: 'disabled' });
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await table.getByRole('button', { name: 'Comparar troca de sede de BARREIRAS-CENTRO no mapa', exact: true }).click();
+    await analysis.waitFor({ state: 'hidden' });
+    const controls = page.getByRole('region', { name: 'Visualização da redistribuição', exact: true });
+    const focus = page.getByRole('region', { name: 'Gerência em foco no mapa', exact: true });
+    await focus.getByRole('heading', { name: 'BARREIRAS-CENTRO', exact: true }).waitFor();
+    await focus.getByText('123,5 km', { exact: true }).waitFor();
+    assert.equal(await controls.getByRole('button', { name: 'Comparar', exact: true }).getAttribute('aria-pressed'), 'true');
+    await waitKeys([1]); await waitCounts(2, 1);
+    assert.equal(simulationRequests, 1); assert.equal(seatDirectionsCalls.length, 1, 'regional filters and map navigation reuse the loaded driving route');
+    assert.deepEqual(errors, []);
+    console.log('PASS: regional seat-change badges/row accents, measured driving km/loading, hierarchy details, combined search/seat filters/counts, numeric sorting/header toggle, direct map comparison and 1440/800/390/320px layouts.');
+    return;
+  }
   if (process.argv[4] === 'regional-impact-only') {
     assert.equal(await dialog.getByRole('button', { name: 'Análise regional', exact: true }).count(), 0);
     for (const name of ['Prioridade de equilíbrio', 'Preservar carteira atual']) {
@@ -376,14 +440,33 @@ try {
     await page.waitForFunction(() => document.querySelector('.tri-export')?.disabled === false);
     assert.match(await analysis.locator('.tri-road-summary').innerText(), /1 de 2 rotas calculadas/);
     assert.match(await analysis.locator('.tri-road-summary').innerText(), /123,5 km/);
+    await analysis.getByRole('button', { name: 'Ver trocas de sede por gerência', exact: true }).click();
+    const seatRows = analysis.locator('.tri-seat-list>button');
+    assert.equal(await seatRows.count(), 2);
+    assert.match(await seatRows.first().innerText(), /BARREIRAS-CENTRO/);
+    assert.match(await seatRows.last().innerText(), /Rota indisponível/);
     failSeatDirections = false;
     await analysis.getByRole('button', { name: 'Tentar rotas novamente', exact: true }).click();
+    await analysis.locator('.tri-road-summary').getByText(/2 de 2 rotas calculadas/).waitFor();
     await page.waitForFunction(() => document.querySelector('.tri-export')?.disabled === false);
     assert.match(await analysis.locator('.tri-road-summary').innerText(), /2 de 2 rotas calculadas/);
     assert.match(await analysis.locator('.tri-road-summary').innerText(), /358 km/);
     assert.equal(seatDirectionsCalls.length, 3, 'retry reuses the successful driving route');
-    await analysis.getByRole('button', { name: 'Ver trocas de sede por gerência', exact: true }).click();
-    assert.equal(await analysis.locator('.tri-seat-list article').count(), 2);
+    assert.equal(await seatRows.count(), 2);
+    assert.match(await seatRows.first().innerText(), /BALSAS - MA/);
+    const seatOrder = analysis.getByRole('combobox', { name: 'Ordenar trocas de sede', exact: true });
+    await seatOrder.click(); await page.getByRole('option', { name: 'Menor km de carro', exact: true }).click();
+    assert.match(await seatRows.first().innerText(), /BARREIRAS-CENTRO/);
+    await seatOrder.click(); await page.getByRole('option', { name: 'Nome A–Z', exact: true }).click();
+    assert.match(await seatRows.first().innerText(), /BALSAS - MA/);
+    await seatOrder.click(); await page.getByRole('option', { name: 'Maior km de carro', exact: true }).click();
+    assert.match(await seatRows.first().innerText(), /234,6 km/);
+    for (const width of [1440, 800, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 }); await seatOrder.scrollIntoViewIfNeeded();
+      assert.equal(await analysis.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true, `seat list fits ${width}px`);
+      await page.screenshot({ path: `tmp/territory-regional-seat-list-${width}.png`, animations: 'disabled' });
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
     assert.match(await analysis.locator('.tri-seat-list').innerText(), /101 - Agência 1/);
     const routesDownloaded = page.waitForEvent('download');
     await analysis.getByRole('button', { name: 'Exportar relatório', exact: true }).click();
@@ -397,8 +480,33 @@ try {
     await (await originalDownloaded).saveAs('tmp/territory-regional-original-export.xlsx');
     await workbook.xlsx.readFile('tmp/territory-regional-original-export.xlsx');
     assert.deepEqual(workbook.worksheets.map(sheet => sheet.name), ['Resumo', 'Gerentes', 'Movimentações', 'Sedes', 'Lojas']);
+    await dialog.getByRole('button', { name: 'Análise regional', exact: true }).click();
+    await analysis.getByRole('button', { name: 'Ver trocas de sede por gerência', exact: true }).click();
+    await analysis.getByRole('button', { name: 'Ver BARREIRAS-CENTRO no mapa', exact: true }).focus(); await page.keyboard.press('Enter');
+    await analysis.waitFor({ state: 'hidden' }); await dialog.waitFor({ state: 'hidden' });
+    const controls = page.getByRole('region', { name: 'Visualização da redistribuição', exact: true });
+    const focusCard = page.getByRole('region', { name: 'Gerência em foco no mapa', exact: true });
+    await focusCard.getByRole('heading', { name: 'BARREIRAS-CENTRO', exact: true }).waitFor();
+    assert.equal(await controls.getByRole('button', { name: 'Comparar', exact: true }).getAttribute('aria-pressed'), 'true');
+    await waitKeys([1]); await waitCounts(2, 1);
+    await focusCard.getByText('123,5 km', { exact: true }).waitFor();
+    await controls.getByRole('checkbox', { name: 'Rotas de troca de sede', exact: true }).check();
+    await page.waitForFunction(() => window.testMap.getSource('territory-seat-routes').serialize().data.features[0]?.properties.label === '123,5 km');
+    for (const name of ['Atual', 'Proposta', 'Comparar']) {
+      await controls.getByRole('button', { name, exact: true }).click(); await waitCounts(2, 1);
+      assert.match(await focusCard.innerText(), /BARREIRAS-CENTRO/);
+    }
+    territoryRevision++; await page.evaluate(() => window.testQueryClient.refetchQueries({ queryKey: ['territories'] }));
+    assert.match(await focusCard.innerText(), /BARREIRAS-CENTRO/);
+    assert.equal(seatDirectionsCalls.length, 3, 'the map reuses the driving routes already loaded by the analysis');
+    assert.equal(simulationRequests, 1, 'opening the region on the map uses the same frozen input and result');
+    await page.screenshot({ path: 'tmp/territory-regional-seat-focus-map.png', animations: 'disabled' });
+    await focusCard.getByRole('button', { name: 'Limpar foco da gerência', exact: true }).click();
+    await focusCard.waitFor({ state: 'hidden' });
+    await controls.getByRole('button', { name: 'Atual', exact: true }).click();
+    assert.equal(await focusCard.count(), 0, 'the initial focus is applied once and can be cleared normally');
     assert.deepEqual(errors, []);
-    console.log('PASS: additive regional analysis, three hierarchy levels, participant coverage, search, drilldown, preserved simulation, separate Excel, partial driving routes/retry/cache and 1440/800/390/320px layouts.');
+    console.log('PASS: regional hierarchy/search/drilldown, numeric driving-km sorting, clickable seat rows opening a focused real-map comparison, all three modes, clear focus, route cache, preserved input/Excel, partial route retry and 1440/800/390/320px layouts.');
     return;
   }
   if (process.argv[4] === 'manager-limits-only') {
@@ -511,6 +619,22 @@ try {
     await list.getByRole('button', { name: 'Selecionar BARREIRAS-CENTRO no mapa', exact: true }).click();
     await page.getByRole('region', { name: 'Gerência em foco no mapa', exact: true }).getByText('123,5 km', { exact: true }).waitFor();
     assert.equal(seatDirectionsCalls.length, 1, 'the map summary reuses the distance already exported');
+    await waitKeys([1, 2]);
+    for (const name of ['Atual', 'Comparar', 'Proposta']) {
+      await controls.getByRole('button', { name, exact: true }).click(); await waitCounts(2, 1);
+      assert.deepEqual(await page.evaluate(() => window.testMap.getSource('region-overlay-agencias').serialize().data.features.map(feature => feature.properties.cod_ag)), ['101'], `focused agency markers stay scoped in ${name}`);
+      assert.equal(await list.getByRole('checkbox', { checked: true }).count(), 2, 'focusing a manager preserves the checked regions');
+    }
+    await list.getByRole('button', { name: 'Selecionar BALSAS - MA no mapa', exact: true }).click(); await waitCounts(1, 1);
+    assert.deepEqual(await page.evaluate(() => window.testMap.getSource('region-overlay-agencias').serialize().data.features.map(feature => feature.properties.cod_ag)), ['102']);
+    await search.fill('Leomiro');
+    await panel.getByRole('button', { name: 'Desmarcar todas', exact: true }).click(); await waitKeys([]); await waitCounts(0, 0);
+    await page.getByRole('region', { name: 'Gerência em foco no mapa', exact: true }).waitFor({ state: 'hidden' });
+    await search.fill('');
+    assert.equal(await list.getByRole('checkbox', { checked: true }).count(), 0, 'clear removes every selected manager, including those hidden by search');
+    assert.equal(await panel.getByRole('button', { name: 'Desmarcar todas', exact: true }).isDisabled(), true);
+    await panel.getByRole('button', { name: 'Exibir filtradas no mapa', exact: true }).click(); await waitKeys([1, 2]); await waitCounts(3, 2);
+    await list.getByRole('button', { name: 'Selecionar BARREIRAS-CENTRO no mapa', exact: true }).click(); await waitCounts(2, 1);
     for (const width of [1440, 800, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       assert.equal(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
@@ -521,7 +645,7 @@ try {
     await panel.getByRole('button', { name: 'Minimizar território', exact: true }).click();
     await controls.getByRole('button', { name: 'Encerrar prévia', exact: true }).click();
     assert.deepEqual(errors, []);
-    console.log('PASS: compact manager rows, seat status colors/filter, sorting/search, map visibility/focus, responsive widths, region hierarchy and driving seat distances exported before map viewing.');
+    console.log('PASS: focused store/agency markers override bulk visibility in all three modes, global clear across search filters, compact manager rows, seat status/filter, sorting/search, map visibility/focus, responsive widths, hierarchy and driving seat distances.');
     return;
   }
   if (process.argv[4] === 'seat-summary-only') {
@@ -609,6 +733,8 @@ try {
     for (const name of ['Proposta', 'Comparar', 'Atual']) {
       await controls.getByRole('button', { name, exact: true }).click();
       assert.equal(await summary.innerText(), unchangedSummary, `focus survives switching to ${name}`);
+      await waitCounts(name === 'Proposta' ? 1 : name === 'Comparar' ? 3 : 2, name === 'Comparar' ? 2 : 1);
+      if (name !== 'Comparar') assert.deepEqual(await page.evaluate(() => window.testMap.getSource('region-overlay-agencias').serialize().data.features.map(feature => feature.properties.cod_ag)), [name === 'Proposta' ? '102' : '101'], `polygon focus follows ${name} ownership instead of showing both checked portfolios`);
     }
     await controls.getByRole('button', { name: 'Comparar', exact: true }).click();
     await page.waitForFunction(() => window.testMap.getLayoutProperty('territory-simulation-proposed-fill', 'visibility') === 'visible');

@@ -1,5 +1,15 @@
 import type { TerritoryFocus, TerritoryMapState } from './territoryApi';
 
+/** A focused portfolio takes precedence over the bulk marker toggle. */
+export function territoryMarkerScope(state: TerritoryMapState | null, focus: TerritoryFocus | null) {
+  const selected = new Set(state?.selectedKeys ?? []);
+  const items = state?.data?.items ?? [];
+  const managerKey = focus && selected.has(focus.key) && items.some(item => item.chaveSupervisao === focus.key) ? focus.key : null;
+  const visibleManagerKeys = managerKey != null ? [managerKey]
+    : state?.showAllPoints ? items.filter(item => selected.has(item.chaveSupervisao)).map(item => item.chaveSupervisao) : [];
+  return { managerKey, visibleManagerKeys };
+}
+
 /** Map and card clicks share the same toggle, independently of region visibility. */
 export function toggleTerritoryFocus(current: TerritoryFocus | null, key: number, tick: number): TerritoryFocus | null {
   return current?.key === key ? null : { key, tick };

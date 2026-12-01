@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, BarChart3, Car, ChevronRight, Download, Info, Loader2, Search, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpDown, BarChart3, Car, Check, ChevronRight, Download, Info, Loader2, MapPin, Search, TriangleAlert, UserMinus } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { SelectField } from '@/components/ui/select-field';
 import type { SimulationData, SimulationResult } from '@/lib/territorySimulation';
-import { buildRegionalImpact, impactIndicators, impactLevelLabels, impactStatusLabels, regionalSeatDistance,
-  type ImpactIndicatorKind, type ImpactLevel, type ImpactRegion, type ImpactStatus } from '@/lib/territoryRegionalImpact';
+import { buildRegionalImpact, impactIndicators, impactLevelLabels, impactStatusLabels, regionalImpactRows, regionalSeatDistance, sortRegionalSeatKeys,
+  type ImpactIndicatorKind, type ImpactLevel, type ImpactRegion, type RegionalImpactSort, type RegionalSeatFilter, type RegionalSeatSort } from '@/lib/territoryRegionalImpact';
 import { loadTerritorySeatRoutes, simulationSeatRouteCandidates } from '@/lib/territorySeatRoutes';
 import './TerritoryRegionalImpactDialog.css';
 
@@ -13,8 +13,6 @@ const period = (value: number) => `${String(value % 100).padStart(2, '0')}/${Mat
 const format = (value: number | null, kind: ImpactIndicatorKind = 'count') => value == null ? '—' : kind === 'currency'
   ? value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', notation: 'compact', maximumFractionDigits: 1 })
   : `${value.toLocaleString('pt-BR', { maximumFractionDigits: kind === 'count' ? 0 : 1 })}${kind === 'km' ? ' km' : ''}`;
-const rank: Record<ImpactStatus, number> = { attention: 0, mixed: 1, insufficient: 2, redistributed: 3, improved: 4, unchanged: 5 };
-const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function Comparison({ before, after, kind = 'count' }: { before: number | null; after: number | null; kind?: ImpactIndicatorKind }) {
   const delta = before == null || after == null ? null : after - before;
   return <span className="tri-comparison"><span><span>{format(before, kind)}</span><ArrowRight size={11} aria-hidden="true" /><strong>{format(after, kind)}</strong></span>
@@ -23,7 +21,7 @@ function Comparison({ before, after, kind = 'count' }: { before: number | null; 
     </small></span>;
 }
 
-export default function TerritoryRegionalImpactDialog({ input, result, onClose }: { input: SimulationData; result: SimulationResult; onClose: () => void }) {
+export default function TerritoryRegionalImpactDialog({ input, result, onClose, onMap }: { input: SimulationData; result: SimulationResult; onClose: () => void; onMap: (managerKey: number) => void }) {
   const report = useMemo(() => buildRegionalImpact(input, result), [input, result]);
   const indicators = useMemo(() => impactIndicators(report), [report]);
   const candidates = useMemo(() => simulationSeatRouteCandidates(input, result), [input, result]);
@@ -31,12 +29,15 @@ export default function TerritoryRegionalImpactDialog({ input, result, onClose }
   const [routeCompleted, setRouteCompleted] = useState(0), [attempt, setAttempt] = useState(0);
   const [exporting, setExporting] = useState(false), [error, setError] = useState<string | null>(null);
   const [level, setLevel] = useState<ImpactLevel>('area'), [area, setArea] = useState('all'), [search, setSearch] = useState('');
-  const [status, setStatus] = useState('all'), [sort, setSort] = useState('attention'), [page, setPage] = useState(1);
+  const [status, setStatus] = useState('all'), [sort, setSort] = useState<RegionalImpactSort>('attention'), [page, setPage] = useState(1);
+  const [seatFilter, setSeatFilter] = useState<RegionalSeatFilter>('all');
   const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [seatSort, setSeatSort] = useState<RegionalSeatSort>('distance-desc');
   const content = useRef<HTMLDivElement>(null), focusHeading = useRef<HTMLHeadingElement>(null);
   const byId = useMemo(() => new Map(report.regions.map(region => [region.id, region])), [report]);
   const areas = useMemo(() => report.regions.filter(region => region.level === 'area'), [report]);
   const focused = focusedId === 'all' ? report.overall : focusedId ? byId.get(focusedId) : null;
+  const sortedSeatKeys = useMemo(() => sortRegionalSeatKeys(focused?.seatKeys ?? [], input, routes, seatSort), [focused, input, routes, seatSort]);
   const overallRoads = regionalSeatDistance(report.overall, routes);
   useEffect(() => {
     if (!candidates.length) { setRouteLoading(false); return; }
@@ -49,13 +50,8 @@ export default function TerritoryRegionalImpactDialog({ input, result, onClose }
     return () => controller.abort();
   }, [candidates, attempt]);
   useEffect(() => { content.current?.scrollTo({ top: 0 }); if (focusedId) focusHeading.current?.focus({ preventScroll: true }); }, [focusedId]);
-  const visible = useMemo(() => report.regions.filter(region => {
-    const regionArea = region.level === 'area' ? region.id : region.level === 'coordination' ? region.parentId : byId.get(region.parentId!)?.parentId;
-    return region.level === level && (area === 'all' || regionArea === area) && (status === 'all' || region.status === status)
-      && normalize(`${region.name} ${region.area} ${region.coordination} ${region.person}`).includes(normalize(search.trim()));
-  }).sort((a, b) => (sort === 'attention' ? rank[a.status] - rank[b.status] : sort === 'stores' ? b.after.stores - a.after.stores
-    : sort === 'distance' ? (b.after.averageKm ?? -1) - (a.after.averageKm ?? -1) : 0) || a.name.localeCompare(b.name, 'pt-BR')),
-  [report, level, area, status, search, sort, byId]);
+  const { rows: visible, counts: seatCounts, roads: regionalRoads } = useMemo(() => regionalImpactRows(report.regions, routes,
+    { level, area, status, search, sort, seats: seatFilter }), [report, routes, level, area, status, search, sort, seatFilter]);
   const pages = Math.max(1, Math.ceil(visible.length / 25)), currentPage = Math.min(page, pages);
   const exportReport = async () => {
     setExporting(true); setError(null);
@@ -68,7 +64,7 @@ export default function TerritoryRegionalImpactDialog({ input, result, onClose }
     return <div className="tri-road-summary"><Car size={18} aria-hidden="true" /><div><strong>{roads.total ? `${roads.total} troca(s) de sede` : 'Sem troca de sede neste recorte'}</strong>
       {roads.total > 0 && <p>{roads.km == null ? 'Distância de carro ainda indisponível' : `${format(roads.km, 'km')} somados nas rotas calculadas`} · {roads.calculated} de {roads.total} rotas calculadas</p>}
       {routeLoading && <p role="status">Consultando rotas de carro: {routeCompleted} de {candidates.length}…</p>}</div>
-      {!routeLoading && roads.calculated < roads.total && <button type="button" onClick={() => { setError(null); setAttempt(value => value + 1); }}>Tentar rotas novamente</button>}</div>;
+      {!routeLoading && roads.calculated < roads.total && <button type="button" onClick={() => { setError(null); setRouteLoading(true); setAttempt(value => value + 1); }}>Tentar rotas novamente</button>}</div>;
   };
   const openNode = (id: string) => setFocusedId(id);
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent className="territory-regional-impact">
@@ -94,11 +90,13 @@ export default function TerritoryRegionalImpactDialog({ input, result, onClose }
           {focused.reasons.map(reason => <li key={reason}>{reason}.</li>)}
         </ul>{focused.after.managers === 1 && <p className="tri-warning">Com uma única gerência, o índice não demonstra distribuição de carga entre gerentes nem capacidade de atendimento.</p>}</aside></div>
         {routeSummary(focused)}
-        {focused.seatKeys.length > 0 && <div className="tri-seat-list" aria-label="Trocas de sede do recorte">{focused.seatKeys.map(key => {
+        {focused.seatKeys.length > 0 && <section aria-label="Trocas de sede do recorte"><div className="tri-seat-heading"><div><h4>Trocas de sede</h4><p>Clique em uma linha para comparar a gerência no mapa.</p></div>
+          <SelectField aria-label="Ordenar trocas de sede" value={seatSort} onValueChange={value => setSeatSort(value as RegionalSeatSort)} options={[{ value: 'distance-desc', label: 'Maior km de carro' }, { value: 'distance-asc', label: 'Menor km de carro' }, { value: 'name', label: 'Nome A–Z' }]} /></div>
+          <div className="tri-seat-list">{sortedSeatKeys.map(key => {
           const manager = input.managers.find(row => row.key === key)!, agency = input.agencies.find(row => row.id === result.seatAgencies[key]);
           const road = regionalSeatDistance({ ...focused, seatKeys: [key] }, routes);
-          return <article key={key}><strong>{manager.name}</strong><span>{[manager.seatAgencyId, manager.seatAgencyName].filter(Boolean).join(' - ') || 'Sede atual não informada'} <ArrowRight size={12} />{[result.seatAgencies[key], agency?.name].filter(Boolean).join(' - ')}</span><b>{road.km == null ? 'Rota indisponível' : `${format(road.km, 'km')} de carro`}</b></article>;
-        })}</div>}
+          return <button type="button" key={key} aria-label={`Ver ${manager.name} no mapa`} onClick={() => onMap(key)}><strong>{manager.name}</strong><span>{[manager.seatAgencyId, manager.seatAgencyName].filter(Boolean).join(' - ') || 'Sede atual não informada'} <ArrowRight size={12} />{[result.seatAgencies[key], agency?.name].filter(Boolean).join(' - ')}</span><b>{road.km == null ? 'Rota indisponível' : `${format(road.km, 'km')} de carro`}<MapPin size={13} aria-hidden="true" /></b></button>;
+        })}</div></section>}
         {report.regions.some(region => region.parentId === focused.id || focused.id === 'all' && region.level === 'area') && <section className="tri-children"><h4>Detalhar o próximo nível</h4>{report.regions.filter(region => region.parentId === focused.id || focused.id === 'all' && region.level === 'area').map(child => <button type="button" key={child.id} onClick={() => openNode(child.id)}><span><strong>{child.name}</strong><small>{child.before.managers} participantes · {child.after.stores} lojas na proposta</small></span><ChevronRight size={15} /></button>)}</section>}
       </> : <>
         <div className="tri-kpis">
@@ -112,12 +110,23 @@ export default function TerritoryRegionalImpactDialog({ input, result, onClose }
           <label className="tri-search"><Search size={15} /><input aria-label="Buscar região na análise" placeholder="Buscar região ou responsável…" value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} /></label>
           <SelectField aria-label="Filtrar Gestão na análise" value={area} onValueChange={value => { setArea(value); setPage(1); }} options={[{ value: 'all', label: 'Todas as Gestões' }, ...areas.map(node => ({ value: node.id, label: node.name }))]} />
           <SelectField aria-label="Filtrar impacto regional" value={status} onValueChange={value => { setStatus(value); setPage(1); }} options={[{ value: 'all', label: 'Todos os impactos' }, ...Object.entries(impactStatusLabels).map(([value, label]) => ({ value, label }))]} />
-          <SelectField aria-label="Ordenar impacto regional" value={sort} onValueChange={value => { setSort(value); setPage(1); }} options={[{ value: 'attention', label: 'Atenção primeiro' }, { value: 'name', label: 'Nome A–Z' }, { value: 'distance', label: 'Maior média proposta' }, { value: 'stores', label: 'Mais lojas na proposta' }]} /></div>
+          <SelectField aria-label="Ordenar impacto regional" value={sort} onValueChange={value => { setSort(value as RegionalImpactSort); setPage(1); }} options={[{ value: 'attention', label: 'Atenção primeiro' }, { value: 'seat-changes', label: 'Mais trocas de sede' }, { value: 'road-desc', label: 'Maior km de carro · sedes' }, { value: 'road-asc', label: 'Menor km de carro · sedes' }, { value: 'name', label: 'Nome A–Z' }, { value: 'distance', label: 'Maior média proposta' }, { value: 'stores', label: 'Mais lojas na proposta' }]} /></div>
+        <div className="tri-seat-filters"><span>Sedes na proposta</span><div role="group" aria-label="Filtrar alterações de sede">{([
+          ['all', 'Todas', null], ['changed', 'Com troca de sede', MapPin], ['maintained', 'Sem troca de sede', Check], ['absorbed', level === 'manager' ? 'Gerências absorvidas' : 'Com gerências absorvidas', UserMinus],
+        ] as const).map(([value, label, Icon]) => <button type="button" key={value} aria-pressed={seatFilter === value} data-seat-filter={value} onClick={() => { setSeatFilter(value); setPage(1); }}>{Icon && <Icon size={12} aria-hidden="true" />}{label}<b>{seatCounts[value]}</b></button>)}</div></div>
+        {(sort === 'road-desc' || sort === 'road-asc') && <p className="tri-sort-note">Distância de carro entre a sede atual e a proposta. Nos grupos, soma das trocas; rotas incompletas ficam no final.</p>}
         <div className="tri-list-heading"><h3>Antes e depois por região</h3><span>{visible.length} resultados · Atual → Proposta</span></div>
-        <div className="tri-regions-table" tabIndex={0} aria-label="Comparação do impacto regional"><table><thead><tr><th>Região e abrangência</th><th>Leitura</th><th>Gerências</th><th>Lojas</th><th>Média · km</th><th>Máxima · km</th>{level !== 'manager' && <th>Equilíbrio</th>}<th>Mudanças</th></tr></thead><tbody>
-          {visible.slice((currentPage - 1) * 25, currentPage * 25).map(node => <tr key={node.id}><th scope="row"><button type="button" aria-label={`Detalhar impacto de ${node.name}`} onClick={() => openNode(node.id)}><strong>{node.name}</strong><span>{node.level === 'manager' ? node.person : node.area !== node.name ? node.area : 'Ger. Gestão'}</span><small>{node.before.managers} de {node.universeCount} gerências · {node.partial ? 'parcial' : 'escopo completo'}</small></button></th>
-            <td><span className="tri-status" data-impact={node.status}>{impactStatusLabels[node.status]}</span></td><td><Comparison before={node.before.managers} after={node.after.managers} /></td><td><Comparison before={node.before.stores} after={node.after.stores} /></td><td><Comparison kind="km" before={node.before.averageKm} after={node.after.averageKm} /></td><td><Comparison kind="km" before={node.before.maximumKm} after={node.after.maximumKm} /></td>
-            {level !== 'manager' && <td><Comparison kind="index" before={node.before.balance} after={node.after.balance} /></td>}<td><span>{node.movedAgencies} agências</span><small className="tri-cell-note">{node.seatKeys.length} sedes · {node.absorbed} absorvidas</small></td></tr>)}
+        <div className="tri-regions-table" tabIndex={0} aria-label="Comparação do impacto regional"><table><thead><tr><th>Região e abrangência</th><th>Leitura</th><th aria-sort={sort === 'road-desc' ? 'descending' : sort === 'road-asc' ? 'ascending' : undefined}><button type="button" className="tri-sort-heading" aria-label="Ordenar sedes por km de carro" onClick={() => { setSort(sort === 'road-desc' ? 'road-asc' : 'road-desc'); setPage(1); }}>Sede · km de carro<ArrowUpDown size={12} aria-hidden="true" /></button></th><th>Gerências</th><th>Lojas</th><th>Média · km</th><th>Máxima · km</th>{level !== 'manager' && <th>Equilíbrio</th>}<th>Mudanças</th></tr></thead><tbody>
+          {visible.slice((currentPage - 1) * 25, currentPage * 25).map(node => {
+            const roads = regionalRoads.get(node.id)!, changed = node.seatKeys.length > 0, absorbed = node.after.managers === 0;
+            return <tr key={node.id} data-seat-change={changed}><th scope="row"><button type="button" aria-label={`Detalhar impacto de ${node.name}`} onClick={() => openNode(node.id)}><strong>{changed && <MapPin size={12} aria-hidden="true" />}{node.name}</strong><span>{node.level === 'manager' ? node.person : node.area !== node.name ? node.area : 'Ger. Gestão'}</span><small>{node.before.managers} de {node.universeCount} gerências · {node.partial ? 'parcial' : 'escopo completo'}</small></button></th>
+            <td><span className="tri-status" data-impact={node.status}>{impactStatusLabels[node.status]}</span></td><td className="tri-regional-seat">{changed ? <>
+              <button type="button" className="tri-seat-badge" data-seat-status="changed" aria-label={node.level === 'manager' ? `Comparar troca de sede de ${node.name} no mapa` : `Detalhar trocas de sede de ${node.name}`} onClick={() => node.level === 'manager' ? onMap(node.keys[0]) : openNode(node.id)}><MapPin size={12} aria-hidden="true" />{node.level === 'manager' ? 'Sede trocada' : `${roads.total} ${roads.total === 1 ? 'sede trocada' : 'sedes trocadas'}`}<ChevronRight size={11} aria-hidden="true" /></button>
+              <strong>{roads.km == null ? routeLoading ? 'Calculando rota…' : 'Rota indisponível' : `${format(roads.km, 'km')}${roads.calculated < roads.total ? ' · parcial' : ''}`}</strong><small>{roads.km != null && (roads.calculated < roads.total ? `${roads.calculated} de ${roads.total} rotas calculadas` : node.level === 'manager' ? 'Entre a sede atual e a proposta' : 'Soma das trocas de sede')}</small>
+            </> : <span className="tri-seat-badge" data-seat-status={absorbed ? 'absorbed' : 'maintained'}>{absorbed ? <UserMinus size={12} aria-hidden="true" /> : <Check size={12} aria-hidden="true" />}{absorbed ? node.level === 'manager' ? 'Gerência absorvida' : 'Gerências absorvidas' : node.level === 'manager' ? 'Sede mantida' : 'Sem troca de sede'}</span>}</td>
+            <td><Comparison before={node.before.managers} after={node.after.managers} /></td><td><Comparison before={node.before.stores} after={node.after.stores} /></td><td><Comparison kind="km" before={node.before.averageKm} after={node.after.averageKm} /></td><td><Comparison kind="km" before={node.before.maximumKm} after={node.after.maximumKm} /></td>
+            {level !== 'manager' && <td><Comparison kind="index" before={node.before.balance} after={node.after.balance} /></td>}<td><span>{node.movedAgencies} agências</span><small className="tri-cell-note">{node.absorbed} gerências absorvidas</small></td></tr>;
+          })}
         </tbody></table></div>
         {!visible.length && <p className="tri-empty">Nenhuma região corresponde aos filtros.</p>}
         <div className="tri-pagination"><button type="button" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>Anterior</button><span>{currentPage} de {pages}</span><button type="button" disabled={currentPage >= pages} onClick={() => setPage(currentPage + 1)}>Próxima</button></div>
