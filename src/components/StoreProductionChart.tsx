@@ -20,6 +20,7 @@ import {
   Users,
 } from 'lucide-react';
 import CieloIcon from '@/components/CieloIcon';
+import { ACCOUNTING_BREAK_EVEN_TARGET, BUSINESS_BREAK_EVEN_TARGET, storeBreakEvenReached } from '../../shared/storeBreakEven.js';
 import {
   CartesianGrid,
   Line,
@@ -39,8 +40,6 @@ import {
 
 type StoreProductionMetricKey = Exclude<keyof StoreProductionPoint, 'periodo'>;
 type SelectedStoreProductionMetricKey = StoreProductionMetricKey | '';
-const ACCOUNTING_BREAK_EVEN_TARGET = 200;
-const BUSINESS_BREAK_EVEN_TARGET = 5;
 
 type MetricMeta = {
   key: StoreProductionMetricKey;
@@ -792,7 +791,7 @@ const StoreProductionChart: React.FC<StoreProductionChartProps> = ({
     (latestHistory ? Number(latestHistory.vlrFatCielo) > 0 : null);
   const accountingBreakEven = accountingTransactions >= ACCOUNTING_BREAK_EVEN_TARGET;
   const businessBreakEven = businessTransactions >= BUSINESS_BREAK_EVEN_TARGET;
-  const breakEvenReached = accountingBreakEven || businessBreakEven;
+  const breakEvenReached = storeBreakEvenReached(accountingTransactions, businessTransactions);
 
   if (loading) {
     return (

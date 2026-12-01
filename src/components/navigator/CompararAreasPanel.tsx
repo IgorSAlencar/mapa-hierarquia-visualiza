@@ -24,7 +24,9 @@ import { fetchTerritories, territoryCalendarKey, type SharedTerritory, type Terr
 import type { TerritoryData } from '@/lib/territoryApi';
 import { cn } from '@/lib/utils';
 import TerritorySimulationDialog from './TerritorySimulationDialog';
-import { territorySimulationLinks } from '@/lib/territorySimulationMap';
+import TerritorySimulationPreviewControls from './TerritorySimulationPreviewControls';
+import { territorySimulationChanges, territorySimulationCurrent, territorySimulationLinks } from '@/lib/territorySimulationMap';
+import type { TerritorySimulationView } from '@/lib/territoryApi';
 
 interface Props {
   onBack: () => void;
@@ -51,7 +53,9 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
   const [selected, setSelected] = useState<number[]>([]);
   const [showAllPoints, setShowAllPoints] = useState(false);
   const [simulationOpen, setSimulationOpen] = useState(false);
-  const [simulationPreview, setSimulationPreview] = useState<{ source: TerritoryData; data: TerritoryData; links: GeoJSON.FeatureCollection; previousSelected: number[]; previousPoints: boolean } | null>(null);
+  const [simulationPreview, setSimulationPreview] = useState<{ source: TerritoryData; current: TerritoryData; data: TerritoryData; links: GeoJSON.FeatureCollection; currentLinks: GeoJSON.FeatureCollection; changes: GeoJSON.FeatureCollection; previousSelected: number[]; previousPoints: boolean } | null>(null);
+  const [simulationView, setSimulationView] = useState<TerritorySimulationView>('proposed');
+  const [simulationShowLinks, setSimulationShowLinks] = useState(false);
   const [calendar, setCalendar] = useState(territoryCalendarKey);
   const forceRefresh = useRef(false);
   const selectionScope = useRef('');
@@ -68,7 +72,7 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
   });
   const sourceData = query.isError ? undefined : query.data;
   const previewActive = simulationPreview?.source === sourceData && simulationPreview !== null;
-  const data = previewActive ? simulationPreview.data : sourceData;
+  const data = previewActive ? simulationView === 'proposed' ? simulationPreview.data : simulationPreview.current : sourceData;
   if (data) optionsRef.current = data.options;
   const options = data?.options ?? optionsRef.current;
   const scopeKey = JSON.stringify([calendar, ga, coord]);
@@ -89,8 +93,10 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
       return;
     }
     onMapChange({ data, selectedKeys: selected, showAllPoints, filterKey: scopeKey + (previewActive ? ':simulation' : ''),
-      ...(previewActive ? { presentation: 'simulation', simulationLinks: simulationPreview.links } : {}) });
-  }, [data, scopeKey, selected, showAllPoints, previewActive, simulationPreview, onMapChange]);
+      ...(previewActive ? { presentation: 'simulation', simulationLinks: simulationView === 'current' ? simulationPreview.currentLinks : simulationPreview.links,
+        simulationComparison: { mode: simulationView, current: simulationPreview.current, proposed: simulationPreview.data,
+          currentLinks: simulationPreview.currentLinks, proposedLinks: simulationPreview.links, changes: simulationPreview.changes, showLinks: simulationShowLinks } } : {}) });
+  }, [data, scopeKey, selected, showAllPoints, previewActive, simulationPreview, simulationView, simulationShowLinks, onMapChange]);
   useEffect(() => () => onMapChange(null), [onMapChange]);
 
   const rows = useMemo(() => {
@@ -119,15 +125,21 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
     onSelect(key);
   };
   const refresh = () => { setSimulationPreview(null); forceRefresh.current = true; void query.refetch(); };
+  const endPreview = () => {
+    if (!simulationPreview) return;
+    setSelected(simulationPreview.previousSelected); setShowAllPoints(simulationPreview.previousPoints); setSimulationPreview(null); setMinimized(false);
+  };
+  const previewControls = (inline = false) => previewActive && <TerritorySimulationPreviewControls inline={inline} mode={simulationView} showLinks={simulationShowLinks}
+    onMode={setSimulationView} onLinks={setSimulationShowLinks} onEnd={endPreview} onExpand={inline ? undefined : () => setMinimized(false)} />;
   const periodLabel = data ? new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
     .format(new Date(Date.UTC(Math.floor(data.period / 100), data.period % 100 - 1, 1))) : 'mês anterior';
 
-  if (minimized) return <button type="button" onClick={() => setMinimized(false)} aria-label="Reabrir Território de Atuação"
+  if (minimized) return <>{previewControls()}<button type="button" onClick={() => setMinimized(false)} aria-label="Reabrir Território de Atuação"
     className="pointer-events-auto absolute left-0 top-1/2 z-30 flex w-14 -translate-y-1/2 flex-col items-center gap-2 rounded-r-2xl border border-l-0 border-slate-200 bg-white px-2 py-3 text-slate-700 shadow-xl shadow-slate-900/10 transition-colors hover:bg-red-50">
     <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#CC092F] text-white"><Layers3 className="h-4 w-4" /></span>
     <span className="rotate-180 text-[10px] font-bold uppercase tracking-[0.12em] [writing-mode:vertical-rl]">Território</span>
     <ChevronRight className="h-4 w-4 text-[#CC092F]" />
-  </button>;
+  </button></>;
 
   return <aside aria-labelledby="territory-title" data-territory-sidebar
     className="pointer-events-auto absolute inset-y-0 left-0 z-30 flex w-[min(94vw,410px)] flex-col overflow-hidden border-r border-slate-200 bg-white shadow-2xl shadow-slate-950/20">
@@ -170,7 +182,7 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
       {query.isFetching && <p role="status" className="flex items-center gap-2 px-4 py-3 text-xs text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />Atualizando territórios…</p>}
       {(query.isError || mapError) && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800"><p>{query.error?.message ?? mapError}</p><button type="button" onClick={refresh} className="mt-2 font-semibold underline">Tentar novamente</button></div>}
       {data && <>
-        {previewActive && <div role="status" className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900"><strong>Prévia da redistribuição</strong><p className="mt-1 text-[10px]">Carteira simulada. Os vínculos reais permanecem iguais. As linhas ligam as sedes às agências.</p><button type="button" className="mt-2 font-semibold underline" onClick={() => { setSelected(simulationPreview.previousSelected); setShowAllPoints(simulationPreview.previousPoints); setSimulationPreview(null); }}>Voltar à carteira atual</button></div>}
+        {previewActive && previewControls(true)}
         {!data.available && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">A base de {periodLabel} ainda não está disponível. Nenhum outro mês foi utilizado.</p>}
         <section aria-label="Visão geral" className="border-b border-slate-200 bg-white px-4 py-4">
           <div className="flex items-end justify-between gap-3">
@@ -197,7 +209,6 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
           </dl>
           <p className="mt-2 text-[10px] leading-relaxed text-slate-500">Lojas ativas: Tradicional e Ilhas, sem duplicidade. Agências incluem vínculos atuais, mesmo sem lojas ativas.</p>
         </section>
-        {data.summary.unmappedStoreCount > 0 && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">{format(data.summary.unmappedStoreCount)} lojas estão no total, mas não puderam compor o contorno por município inválido ou geometria ausente.</p>}
         {shared && <section className="rounded-xl border border-slate-200 bg-white p-3 text-xs"><h3 className="font-semibold text-slate-900">Município compartilhado · {shared.municipalityCode}</h3><p className="mt-1 text-slate-600">Atendido por:</p><div className="mt-2 space-y-1">{data.items.filter((item) => shared.managerKeys.includes(item.chaveSupervisao)).map((item) => <button type="button" key={item.chaveSupervisao} onClick={() => selectTerritory(item.chaveSupervisao)} aria-pressed={focus?.key === item.chaveSupervisao} className="block text-left font-medium text-[#900F15] underline">{item.nome}</button>)}</div></section>}
         <section aria-label="Comparação de gerentes" className="space-y-3 px-4 py-4">
           <div className="flex items-end justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#900F15]">Comparação</p><h3 className="mt-0.5 text-sm font-bold text-slate-950">Gerentes Comerciais</h3></div><span className="text-[11px] font-medium text-slate-500">{rows.length} resultados</span></div>
@@ -206,27 +217,29 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
             <SelectField aria-label="Ordenar gerentes" value={sort} onValueChange={(value) => setSort(value as typeof sort)} className="h-10 w-[142px] shrink-0"
               options={[{ value: 'storeCount', label: 'Mais lojas' }, { value: 'municipalityCount', label: 'Mais municípios' }, { value: 'agencyCount', label: 'Mais agências' }, { value: 'nome', label: 'Nome A–Z' }, { value: 'averageKm', label: 'Maior média (km)' }, { value: 'maximumKm', label: 'Maior máxima (km)' }, { value: 'minimumKm', label: 'Menor mínima (km)' }]} />
           </div>
-          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-[10px] shadow-sm">
-            <span className="flex items-center gap-2 font-medium text-slate-600"><span className="flex h-5 w-5 items-center justify-center rounded-md bg-red-50 text-[#CC092F]"><Check className="h-3 w-3" /></span><strong className="text-slate-900">{selectedInScope}</strong> de {data.items.length} no mapa</span>
-            <div className="flex items-center gap-1"><button type="button" onClick={() => setSelected(data.items.map((item) => item.chaveSupervisao))} className="rounded-lg px-2 py-1.5 font-semibold text-[#900F15] transition hover:bg-red-50">Selecionar todos</button><span className="h-3 w-px bg-slate-200" /><button type="button" onClick={() => setSelected([])} className="rounded-lg px-2 py-1.5 font-semibold text-slate-500 transition hover:bg-slate-100">Limpar</button></div>
-          </div>
-          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-3.5">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#CC092F] text-white"><Eye aria-hidden="true" className="h-4 w-4" /></span>
-            <div className="min-w-0 flex-1">
-              <label htmlFor="territory-all-points" className="cursor-pointer text-xs font-semibold text-slate-900">Exibir todos os pontos</label>
-              <p id="territory-all-points-description" className="mt-1 text-[10px] leading-4 text-slate-500">Lojas e agências das supervisões marcadas</p>
+          <div role="group" aria-label="Opções de comparação" className="overflow-hidden rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-3 py-1.5 text-[10px]">
+              <span className="flex items-center gap-1.5 whitespace-nowrap font-medium text-slate-600"><Check aria-hidden="true" className="h-3.5 w-3.5 text-[#CC092F]" /><strong className="text-slate-900">{selectedInScope}</strong> de {data.items.length} no mapa</span>
+              <div className="ml-auto flex items-center gap-0.5"><button type="button" onClick={() => setSelected(data.items.map((item) => item.chaveSupervisao))} className="rounded-md px-1.5 py-1.5 font-semibold text-[#900F15] transition hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CC092F]">Selecionar todos</button><span className="h-3 w-px bg-slate-200" /><button type="button" onClick={() => setSelected([])} className="rounded-md px-1.5 py-1.5 font-semibold text-slate-500 transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CC092F]">Limpar</button></div>
             </div>
-            <Switch id="territory-all-points" aria-describedby="territory-all-points-description" checked={showAllPoints} onCheckedChange={setShowAllPoints} className="data-[state=checked]:bg-[#CC092F]" />
+            <div className="flex items-center gap-2.5 px-3 py-2">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-red-50 text-[#CC092F]"><Eye aria-hidden="true" className="h-3.5 w-3.5" /></span>
+              <div className="min-w-0 flex-1">
+                <label htmlFor="territory-all-points" className="cursor-pointer text-xs font-semibold text-slate-900">Exibir todos os pontos</label>
+                <p id="territory-all-points-description" className="text-[10px] leading-4 text-slate-500">Lojas e agências das supervisões marcadas</p>
+              </div>
+              <Switch id="territory-all-points" aria-describedby="territory-all-points-description" checked={showAllPoints} onCheckedChange={setShowAllPoints} className="h-[18px] w-8 data-[state=checked]:bg-[#CC092F] [&>span]:h-3.5 [&>span]:w-3.5 [&>span[data-state=checked]]:translate-x-3.5" />
+            </div>
+            <button type="button" aria-label="Simular redistribuição" aria-describedby="territory-redistribution-description" onClick={() => setSimulationOpen(true)}
+              className="group flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-red-50/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#CC092F]">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-red-50 text-[#CC092F]"><Shuffle aria-hidden="true" className="h-3.5 w-3.5" /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-xs font-semibold text-slate-900">Simular redistribuição</span>
+                <span id="territory-redistribution-description" className="block text-[10px] leading-4 text-slate-500">Equilibra carteiras e raio de atuação dos gerentes</span>
+              </span>
+              <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-[#CC092F] transition-transform group-hover:translate-x-0.5" />
+            </button>
           </div>
-          <button type="button" aria-label="Simular redistribuição" aria-describedby="territory-redistribution-description" onClick={() => setSimulationOpen(true)}
-            className="group flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-3.5 text-left transition-colors hover:border-red-200 hover:bg-red-50/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CC092F] focus-visible:ring-offset-2">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center text-[#CC092F]"><Shuffle aria-hidden="true" className="h-4 w-4" /></span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-xs font-semibold text-slate-900">Simular redistribuição</span>
-              <span id="territory-redistribution-description" className="mt-1 block text-[10px] leading-4 text-slate-500">Equilibra carteiras e raio de atuação dos gerentes</span>
-            </span>
-            <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-[#CC092F] transition-transform group-hover:translate-x-0.5" />
-          </button>
           {rows.length === 0 && <p className="rounded-xl border border-dashed border-slate-200 p-4 text-xs text-slate-500">Nenhum gerente encontrado neste filtro.</p>}
           <div className="space-y-2.5">
           {rows.map((item) => {
@@ -264,8 +277,10 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
     <footer className="shrink-0 border-t border-slate-200 bg-white px-4 py-3"><div className="mb-2 flex gap-4 text-[10px] text-slate-600"><span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-teal-600" />Lojas ativas</span><span className="flex items-center gap-1.5"><img src="/agencia.png" alt="" className="h-4 w-4 object-contain" />Agências</span></div><div className="flex items-start gap-2.5"><span className="mt-0.5 h-4 w-6 shrink-0 rounded border border-slate-300" style={{ backgroundImage: 'repeating-linear-gradient(135deg, transparent, transparent 3px, #64748b 3px, #64748b 4px)' }} /><p className="text-[9px] leading-relaxed text-slate-500"><strong className="font-semibold text-slate-700">Áreas hachuradas</strong> indicam municípios compartilhados. Clique no mapa para ver os responsáveis.</p></div></footer>
     {simulationOpen && sourceData && <TerritorySimulationDialog base={sourceData} ga={ga} coord={coord} initialSelected={selected}
       onClose={() => setSimulationOpen(false)} onPreview={(preview, input, result, managerKey) => {
-        setSimulationPreview({ source: sourceData, data: preview, links: territorySimulationLinks(input, result, sourceData), previousSelected: selected, previousPoints: showAllPoints });
-        setSelected(managerKey == null ? result.options.managerKeys : [managerKey]); setShowAllPoints(true); setMinimized(false);
+        setSimulationPreview({ source: sourceData, current: territorySimulationCurrent(input.territory ?? sourceData, input, result), data: preview, links: territorySimulationLinks(input, result, sourceData),
+          currentLinks: territorySimulationLinks(input, result, sourceData, false), changes: territorySimulationChanges(input, result), previousSelected: selected, previousPoints: showAllPoints });
+        setSimulationView(managerKey != null && result.removedManagerKeys.includes(managerKey) ? 'compare' : 'proposed'); setSimulationShowLinks(false);
+        setSelected(managerKey == null ? result.options.managerKeys : [managerKey]); setShowAllPoints(true); setMinimized(true);
       }} />}
   </aside>;
 }

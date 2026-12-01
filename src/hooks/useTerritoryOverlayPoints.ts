@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/context/AuthContext';
 import { fetchAgencyPoints, fetchStorePoints } from '@/lib/mapDataApi';
 import { territoryOverlayPoints } from '@/lib/territoryOverlayPoints';
+import { simulationComparisonPoints } from '@/lib/territorySimulationPresentation';
 import type { TerritoryFocus, TerritoryMapState } from '@/lib/territoryApi';
 
 export function useTerritoryOverlayPoints(state: TerritoryMapState | null, focus: TerritoryFocus | null) {
@@ -30,9 +31,12 @@ export function useTerritoryOverlayPoints(state: TerritoryMapState | null, focus
     gcTime: 5 * 60_000,
     retry: false,
   });
-  const stores = useMemo(() => territoryOverlayPoints(state?.data?.storePoints, visibleManagerKeys, 'loja', state?.presentation === 'simulation' ? undefined : query.data?.stores),
-    [state?.data?.storePoints, state?.presentation, visibleManagerKeys, query.data?.stores]);
-  const agencies = useMemo(() => territoryOverlayPoints(state?.data?.agencyPoints, visibleManagerKeys, 'agencia', state?.presentation === 'simulation' ? undefined : query.data?.agencies),
-    [state?.data?.agencyPoints, state?.presentation, visibleManagerKeys, query.data?.agencies]);
+  const comparison = state?.simulationComparison;
+  const stores = useMemo(() => territoryOverlayPoints(comparison?.mode === 'compare' ? simulationComparisonPoints(comparison, visibleManagerKeys, 'store') : state?.data?.storePoints,
+    visibleManagerKeys, 'loja', state?.presentation === 'simulation' ? undefined : query.data?.stores),
+    [comparison, state?.data?.storePoints, state?.presentation, visibleManagerKeys, query.data?.stores]);
+  const agencies = useMemo(() => territoryOverlayPoints(comparison?.mode === 'compare' ? simulationComparisonPoints(comparison, visibleManagerKeys, 'agency') : state?.data?.agencyPoints,
+    visibleManagerKeys, 'agencia', state?.presentation === 'simulation' ? undefined : query.data?.agencies),
+    [comparison, state?.data?.agencyPoints, state?.presentation, visibleManagerKeys, query.data?.agencies]);
   return { managerKey, pointsVisible, stores, agencies, error: query.error };
 }

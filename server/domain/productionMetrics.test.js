@@ -120,6 +120,19 @@ test('períodos são válidos, ordenados, limitados e não futuros', () => {
   );
 });
 
+test('schema compatibility omits only missing optional insurance columns and retains available values', () => {
+  const superColumn = 'QTD_CONTA_SALARIO_SUPERPROTEGIDO_CONTRATADO';
+  const debitColumn = 'QTD_CONTA_SALARIO_SEG_CART_DEB_CONTRATADO';
+  for (const columns of [[], [superColumn], [debitColumn], [superColumn, debitColumn]]) {
+    const expression = productionMetricSql('segTotal', 'historySource', 'E', new Set(columns));
+    assert.match(expression, /historySource\.QTD_MICROSSEGUROS/);
+    assert.match(expression, /historySource\.QTD_SUPER_PROTEGIDO/);
+    assert.equal(expression.includes(`historySource.${superColumn}`), columns.includes(superColumn));
+    assert.equal(expression.includes(`historySource.${debitColumn}`), columns.includes(debitColumn));
+  }
+  assert.equal(productionMetricSql('vlrCred', 'A', 'E', new Set()), productionMetricSql('vlrCred'));
+});
+
 test('janela da exportação atravessa a virada do ano', () => {
   assert.deepEqual(productionHeatmapPeriodWindow(202601, 4), [
     202601,

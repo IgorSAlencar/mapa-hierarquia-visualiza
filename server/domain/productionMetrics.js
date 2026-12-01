@@ -146,10 +146,20 @@ export function getProductionHeatmapMetric(metricId) {
   return metricsById.get(String(metricId ?? '').trim()) ?? null;
 }
 
-export function productionMetricSql(metricId, indicatorAlias = 'A', consortiumAlias = 'E') {
+export const PRODUCTION_OPTIONAL_SOURCE_COLUMNS = [
+  'QTD_CONTA_SALARIO_SUPERPROTEGIDO_CONTRATADO',
+  'QTD_CONTA_SALARIO_SEG_CART_DEB_CONTRATADO',
+];
+
+export function productionMetricSql(metricId, indicatorAlias = 'A', consortiumAlias = 'E', availableOptionalColumns = null) {
   const builder = sqlBuilders[metricId];
   if (!builder) return null;
-  return builder(indicatorAlias, consortiumAlias);
+  const expression = builder(indicatorAlias, consortiumAlias);
+  if (availableOptionalColumns == null) return expression;
+  // ISNULL cannot protect references to columns absent from an older source schema.
+  return expression.replace(/ISNULL\([A-Za-z][A-Za-z0-9_]*\.([A-Z0-9_]+), 0\)/g, (term, column) =>
+    PRODUCTION_OPTIONAL_SOURCE_COLUMNS.includes(column) && !availableOptionalColumns.has(column) ? '0' : term
+  );
 }
 
 /** Colunas materializadas escolhidas exclusivamente pela whitelist de indicadores. */

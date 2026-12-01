@@ -15,13 +15,15 @@ export function agencyComparison(agency: SimulationAgency, input: SimulationData
   const beforeSeat = input.managers.find(manager => manager.key === agency.owner)?.seat;
   const afterSeat = result.seats[nextOwner] ?? input.managers.find(manager => manager.key === nextOwner)?.seat;
   const distance = (seat: Position | null | undefined) => {
-    const km = agency.stores.map(store => storeDistance(store, seat)).filter(value => value != null) as number[];
+    const excluded = new Set(result.excludedDistanceStoreIds);
+    const km = agency.stores.filter(store => !excluded.has(store.id)).map(store => storeDistance(store, seat)).filter(value => value != null) as number[];
     return { averageKm: km.length ? km.reduce((a, b) => a + b, 0) / km.length : null, maximumKm: km.length ? Math.max(...km) : null, mapped: km.length };
   };
   return { agency, nextOwner, beforeSeat, afterSeat, before: distance(beforeSeat), after: distance(afterSeat),
     credit: agency.stores.reduce((sum, store) => sum + store.credit, 0),
     business: agency.stores.reduce((sum, store) => sum + store.business, 0),
     accounting: agency.stores.reduce((sum, store) => sum + store.accounting, 0),
+    breakEven: agency.stores.every(store => typeof store.breakEven === 'number') ? agency.stores.reduce((sum, store) => sum + store.breakEven!, 0) : null,
     good: Object.fromEntries(Object.keys(result.thresholds).map(metric => [metric, agency.stores.filter(store => goodStoreMetrics(store, result).includes(metric)).length])),
   };
 }

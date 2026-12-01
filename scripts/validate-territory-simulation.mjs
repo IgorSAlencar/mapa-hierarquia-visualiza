@@ -35,6 +35,27 @@ try {
     agencies: result.before.reduce((n, r) => n + r.agencies, 0), stores: result.before.reduce((n, r) => n + r.stores, 0),
     balanceBefore: result.balanceBefore, balanceAfter: result.balanceAfter, maximumBefore: result.maximumBefore, maximumAfter: result.maximumAfter,
     movedAgencies: result.movedAgencies, ms: Math.round(performance.now() - started) }));
+  assert.ok(input.managers.every(manager => manager.areaManagerKey > 0), 'Gestão keys must reach the simulator');
+  const consolidationStarted = performance.now();
+  const consolidated = simulateTerritories(input, { managerKeys: keys, metrics: ['stores', 'credit', 'business'], priority: 60, preserve: 25,
+    radiusKm: null, relocate: true, reduceManagers: true, minimumManagers: Math.max(1, keys.length - 1), storeTolerancePercent: 20, ignoreCoordinateOutliers: true });
+  assert.ok(consolidated.maximumAfter <= consolidated.radiusKm + 1e-7);
+  assert.equal(Object.keys(consolidated.assignments).length, Object.keys(result.assignments).length);
+  assert.ok(Object.values(consolidated.assignments).every(key => consolidated.activeManagerKeys.includes(key)));
+  const managersByKey = new Map(input.managers.map(manager => [manager.key, manager]));
+  for (const agency of input.agencies.filter(agency => consolidated.assignments[agency.id] != null)) {
+    assert.equal(managersByKey.get(agency.owner).areaManagerKey, managersByKey.get(consolidated.assignments[agency.id]).areaManagerKey);
+  }
+  if (consolidated.removedManagerKeys.length) for (const row of consolidated.after.filter(row => consolidated.activeManagerKeys.includes(row.key))) {
+    assert.ok(row.stores <= consolidated.capacity.find(limit => limit.key === row.key).maximumStores);
+  }
+  for (const metric of ['agencies', 'stores', 'credit', 'business', 'accounting']) {
+    const total = side => consolidated[side].reduce((sum, row) => sum + row[metric], 0);
+    assert.ok(Math.abs(total('before') - total('after')) <= Math.max(1, Math.abs(total('before'))) * 1e-10);
+  }
+  console.log(JSON.stringify({ consolidation: true, participants: keys.length, proposed: consolidated.activeManagerKeys.length,
+    absorbed: consolidated.removedManagerKeys.length, suspectCoordinates: consolidated.coordinateOutliers.length,
+    ignoredForDistances: consolidated.excludedDistanceStoreIds.length, ms: Math.round(performance.now() - consolidationStarted) }));
   const app = express(); app.use('/api/map', requireAuth, mapRoutes);
   server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}/api/map/territorios-atuacao/simulacao`;

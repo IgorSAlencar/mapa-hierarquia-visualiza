@@ -1,0 +1,49 @@
+.territory-comparison-map{display:flex;flex:1;flex-direction:column;gap:10px;min-height:440px;min-width:0;color:#25354b}
+.territory-comparison-map h3{font-size:14px;font-weight:650;margin:0}.territory-comparison-map .ts-map-heading p{font-size:10px;line-height:1.6;color:#718095;margin:3px 0 0}
+.territory-comparison-map .ts-map-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.territory-comparison-map .ts-map-modes{display:flex;gap:2px;flex-wrap:wrap;border:1px solid #e2e8f0;background:#f5f7fa;border-radius:9px;padding:3px}
+.territory-comparison-map .ts-map-modes button{border-radius:6px;padding:7px 10px;font-size:10px;font-weight:500;color:#6b7b8e}
+.territory-comparison-map .ts-map-modes button[aria-pressed=true]{background:#fff;color:#9c2440;box-shadow:0 1px 3px #17253814;font-weight:650}
+.territory-comparison-map .ts-map-toolbar>[role=combobox]{width:230px;font-size:11px;height:34px}
+.territory-comparison-map .ts-map-layout{display:grid;grid-template-columns:minmax(0,1fr) 270px;flex:1;min-height:330px;border:1px solid #dfe6ee;border-radius:12px;overflow:hidden;background:#f8fafc}
+.territory-comparison-map .ts-map-geography{position:relative;min-width:0;min-height:330px;isolation:isolate}
+.territory-comparison-map .ts-map-canvas{position:absolute;inset:0}
+.territory-comparison-map .ts-map-overview{position:absolute;left:12px;top:12px;z-index:1;display:flex;align-items:center;gap:5px;background:#fff;border:1px solid #dfe6ee;border-radius:8px;padding:8px 10px;box-shadow:0 2px 8px #1725380b;color:#50647f;font-size:10px}
+.territory-comparison-map .ts-map-caption{position:absolute;left:12px;bottom:38px;max-width:calc(100% - 60px);display:flex;align-items:center;gap:6px;border:1px solid #dfe6ee;border-radius:8px;padding:7px 10px;background:#ffffffed;font-size:10px;color:#4f6075;pointer-events:none}.territory-comparison-map .ts-map-caption span{overflow-wrap:anywhere}
+.territory-comparison-map .ts-map-status,.territory-comparison-map .ts-map-error{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:85%;background:#fff;border:1px solid #dfe6ee;border-radius:9px;padding:12px;font-size:11px;color:#64748b;text-align:center;z-index:3}
+.territory-comparison-map .ts-map-error{display:grid;gap:8px;color:#99531f}.territory-comparison-map .ts-map-error button{color:#9c2440;text-decoration:underline}
+.territory-comparison-map .ts-map-detail{min-width:0;overflow-y:auto;max-height:600px;border-left:1px solid #dfe6ee;background:#fff;scrollbar-width:thin}
+.territory-comparison-map .ts-map-selection{padding:12px;border-bottom:1px solid #e7edf3}
+.territory-comparison-map .ts-map-eyebrow{font-size:8px;font-weight:700;color:#8a7180;letter-spacing:.09em}.territory-comparison-map h4{font-size:12px;line-height:1.5;font-weight:650;margin:4px 0 12px;overflow-wrap:anywhere}
+.territory-comparison-map .ts-map-owner{border-left:3px solid #c66912;padding-left:8px}.territory-comparison-map .ts-map-owner[data-tone=proposed]{border-left-color:#1769cc}
+.territory-comparison-map .ts-map-owner span{display:block;font-size:9px;color:#7c8ba0}.territory-comparison-map .ts-map-owner strong{display:block;font-size:10px;line-height:1.6;font-weight:600;overflow-wrap:anywhere}.territory-comparison-map .ts-map-route-arrow{margin:5px 10px;color:#a3b0c0;transform:rotate(90deg)}
+.territory-comparison-map .ts-map-distances{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding-top:12px}.territory-comparison-map .ts-map-distances span{font-size:9px;color:#8b99ab;display:block}.territory-comparison-map .ts-map-distances strong{font-size:14px;font-weight:650;display:block;line-height:1.7}
+.territory-comparison-map .ts-map-impact{font-size:10px;color:#9c6728;margin:5px 0}.territory-comparison-map .ts-map-impact[data-improved=true]{color:#14816b}
+.territory-comparison-map .ts-map-note{font-size:9px;line-height:1.7;color:#8a98ab;margin:6px 0}
+.territory-comparison-map .ts-map-stores{display:flex;align-items:center;gap:7px;font-size:10px;color:#63758d;margin-top:10px}.territory-comparison-map .ts-map-stores input{accent-color:#cc092f}
+.territory-comparison-map .ts-map-open-manager{display:flex;align-items:center;gap:5px;font-size:10px;font-weight:500;color:#9c2440;margin-top:11px;padding:4px 0}
+.territory-comparison-map .ts-map-list-heading{padding:12px 12px 8px}.territory-comparison-map .ts-map-list-heading>strong{font-size:10px;font-weight:600}.territory-comparison-map .ts-map-list-heading label{display:flex;align-items:center;gap:6px;margin-top:8px;padding:8px;border:1px solid #e2e8f0;border-radius:7px;color:#8c9aac}.territory-comparison-map .ts-map-list-heading input{font-size:10px;min-width:0;width:100%;outline:0;color:#4e627b}
+.territory-comparison-map .ts-map-list{padding:0 6px 6px}.territory-comparison-map .ts-map-list>button{display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;width:100%;padding:9px 6px;border-radius:7px;border:1px solid transparent}
+.territory-comparison-map .ts-map-list>button:hover{background:#f8fafc}.territory-comparison-map .ts-map-list>button[aria-pressed=true]{background:#eff5fd;border-color:#d0e0f5}.territory-comparison-map .ts-map-list>button>span:first-child{min-width:0}.territory-comparison-map .ts-map-list strong{display:block;font-size:10px;font-weight:600;overflow-wrap:anywhere}.territory-comparison-map .ts-map-list small{display:block;font-size:9px;line-height:1.7;color:#8a99ac;margin-top:3px;overflow-wrap:anywhere}.territory-comparison-map .ts-map-list-distance{flex-shrink:0;font-size:10px;font-weight:500;color:#607894}
+.territory-comparison-map .ts-map-empty{font-size:11px;line-height:1.8;color:#8696aa;padding:4px 12px 16px}.territory-comparison-map .ts-map-pagination{display:flex;align-items:center;justify-content:center;gap:8px;font-size:10px;padding:7px}.territory-comparison-map .ts-map-pagination button{border:1px solid #e2e8f0;border-radius:5px;padding:5px 7px}
+.territory-comparison-map .ts-map-legend{display:flex;align-items:center;flex-wrap:wrap;gap:7px 14px;font-size:10px;color:#6c7d93}.territory-comparison-map .ts-map-legend>span{display:flex;align-items:center;gap:6px}.territory-comparison-map .ts-map-legend i{width:19px;border-top:2px dashed #c66912}.territory-comparison-map .ts-map-legend i[data-tone=proposed]{border-top-style:solid;border-top-color:#1769cc}.territory-comparison-map .ts-map-legend b{width:8px;height:8px;background:#172f4d;border-radius:50%}.territory-comparison-map .ts-map-legend small{display:block;width:100%;font-size:9px;line-height:1.7;color:#8a99ac}
+.territory-comparison-map .ts-map-label{padding:5px 8px;border:1px solid #dfe6ee;border-radius:6px;box-shadow:0 2px 7px #17253812;background:#fff;pointer-events:none;max-width:200px}.territory-comparison-map .ts-map-label span{display:block;font-size:10px;font-weight:650;line-height:1.5}
+.territory-comparison-map .ts-map-legend i[data-tone=both]{border-top-style:solid;border-top-color:#7553a6}
+.territory-comparison-map button:focus-visible,.territory-comparison-map input:focus-visible{outline:2px solid #cc092f;outline-offset:2px}
+.territory-simulation--map .territory-simulation__results{display:flex;flex-direction:column}
+.territory-simulation--map .territory-simulation__actions,.territory-simulation--map .territory-simulation__summary,.territory-simulation--map .territory-simulation__results>nav{flex-shrink:0}
+@media(max-width:1000px){.territory-comparison-map .ts-map-layout{grid-template-columns:minmax(0,1fr) 235px}.territory-comparison-map .ts-map-toolbar>[role=combobox]{width:200px}}
+@media(max-width:700px){
+  .territory-simulation--map .territory-simulation__body{display:flex;overflow:hidden}
+  .territory-simulation--map .territory-simulation__results{overflow:auto;padding:12px}
+  .territory-comparison-map{flex-shrink:0;min-height:0}
+  .territory-comparison-map .ts-map-toolbar{align-items:stretch;flex-direction:column;gap:7px}
+  .territory-comparison-map .ts-map-modes{display:grid;grid-template-columns:1fr 1fr 1fr}
+  .territory-comparison-map .ts-map-modes button{padding:7px 3px;font-size:9px}
+  .territory-comparison-map .ts-map-toolbar>[role=combobox]{width:100%}
+  .territory-comparison-map .ts-map-layout{grid-template-columns:1fr;flex:none}
+  .territory-comparison-map .ts-map-geography{height:340px;min-height:0}
+  .territory-comparison-map .ts-map-detail{border-left:0;border-top:1px solid #dfe6ee;max-height:500px}
+  .territory-comparison-map .ts-map-distances strong{font-size:15px}
+  .territory-comparison-map .ts-map-label span{font-size:9px}
+}

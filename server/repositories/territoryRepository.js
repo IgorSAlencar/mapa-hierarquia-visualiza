@@ -27,6 +27,10 @@ export async function fetchTerritorySnapshot({ period, user, chaveGerenciaArea, 
       ent.CHAVE_SUPERVISAO AS chaveSupervisao,
       LTRIM(RTRIM(ent.DESC_SUPERVISAO)) AS nomeSupervisao,
       NULLIF(LTRIM(RTRIM(supervisor.NOME_FUNC)), '') AS nomeGerenteComercial,
+      NULLIF(LTRIM(RTRIM(coordinator.NOME_FUNC)), '') AS nomeCoordenador,
+      NULLIF(LTRIM(RTRIM(areaManager.NOME_FUNC)), '') AS nomeGerenteArea,
+      TRY_CONVERT(bigint, supervisor.COD_AG) AS codAgSede,
+      NULLIF(LTRIM(RTRIM(seatAgency.NOME_AG)), '') AS nomeAgSede,
       TRY_CONVERT(float, supervisor.LON) AS seatLng,
       TRY_CONVERT(float, supervisor.LAT) AS seatLat,
       ent.CHAVE_COORDENACAO AS chaveCoordenacao,
@@ -37,6 +41,9 @@ export async function fetchTerritorySnapshot({ period, user, chaveGerenciaArea, 
     INTO #TerritoryStructure
     FROM MESU..CONS_DISTRIBUICAO_ENTIDADES ent
     LEFT JOIN TESTE..TB_COORD_SUP supervisor ON supervisor.CHAVE_SUPERVISAO = ent.CHAVE_SUPERVISAO
+    LEFT JOIN TESTE..TB_COORD_COORDENADOR coordinator ON coordinator.CHAVE_COORDENACAO = ent.CHAVE_COORDENACAO
+    LEFT JOIN TESTE..TB_COORD_GA areaManager ON areaManager.CHAVE_GERENCIA_AREA = ent.CHAVE_GERENCIA_AREA
+    LEFT JOIN TESTE..TB_COORD_AG_IGOR seatAgency ON TRY_CONVERT(bigint, seatAgency.COD_AG) = TRY_CONVERT(bigint, supervisor.COD_AG)
     WHERE ent.CHAVE_SUPERVISAO > 0 AND TRY_CONVERT(bigint, ent.COD_AG) > 0
       ${access};
 

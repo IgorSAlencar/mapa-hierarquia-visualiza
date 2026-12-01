@@ -1,3 +1,5 @@
+import { storeBreakEvenReached } from '../../shared/storeBreakEven.js';
+
 export function previousSimulationPeriod(period) {
   return period % 100 === 1 ? (Math.floor(period / 100) - 1) * 100 + 12 : period - 1;
 }
@@ -23,7 +25,9 @@ export function averageSimulationProduction(batches, period, previousPeriod) {
   return [...stores].map(([id, values]) => {
     const hasLatest = Object.keys(SIMULATION_PRODUCTION_METRICS).some(metric => values.has(`${period}:${metric}`));
     const hasPrevious = Object.keys(SIMULATION_PRODUCTION_METRICS).some(metric => values.has(`${previousPeriod}:${metric}`));
+    const monthlyValue = (month, metric) => [...(values.get(`${month}:${metric}`) ?? [])].reduce((sum, value) => sum + value, 0);
     return { id, months: Number(hasLatest) + Number(hasPrevious), hasLatest, hasPrevious,
+      breakEven: [previousPeriod, period].reduce((sum, month) => sum + Number(storeBreakEvenReached(monthlyValue(month, 'accounting'), monthlyValue(month, 'business'))), 0) / 2,
       ...Object.fromEntries(Object.keys(SIMULATION_PRODUCTION_METRICS).map(metric => [metric,
         [previousPeriod, period].reduce((total, month) => total + [...(values.get(`${month}:${metric}`) ?? [])].reduce((sum, value) => sum + value, 0), 0) / 2,
       ])),
@@ -41,7 +45,11 @@ export function prepareTerritorySimulation(snapshot, production, ownership, peri
   const metrics = new Map(production.map(row => [String(row.id), row]));
   for (const row of snapshot.structure) {
     const key = Number(row.chaveSupervisao);
-    if (!managers.has(key)) managers.set(key, { key, name: row.nomeSupervisao, person: row.nomeGerenteComercial || '', seats: new Map() });
+    if (!managers.has(key)) managers.set(key, { key, name: row.nomeSupervisao, person: row.nomeGerenteComercial || '',
+      coordinator: String(row.nomeCoordenador || '').trim(), areaManager: String(row.nomeGerenteArea || '').trim(),
+      areaManagerKey: Number(row.chaveGerenciaArea) || undefined,
+      seatAgencyId: row.codAgSede == null ? null : String(row.codAgSede), seatAgencyName: String(row.nomeAgSede || '').trim(),
+      seats: new Map() });
     const seat = position(row.seatLng, row.seatLat);
     if (seat) managers.get(key).seats.set(seat.join(':'), seat);
     const id = String(row.codAg);
@@ -62,6 +70,7 @@ export function prepareTerritorySimulation(snapshot, production, ownership, peri
     agencies.get(agencyId).stores.push({ id, name: row.nome || id, agencyId, municipalityCode,
       position: position(point?.lng, point?.lat), credit: Number(metric?.credit) || 0,
       business: Number(metric?.business) || 0, accounting: Number(metric?.accounting) || 0,
+      breakEven: Number.isFinite(metric?.breakEven) ? Number(metric.breakEven) : null,
       months: Number(metric?.months) || 0 });
   }
   return { period, productionPeriods: [previousSimulationPeriod(period), period], available: snapshot.available,

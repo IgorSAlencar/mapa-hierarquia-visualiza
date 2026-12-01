@@ -1,12 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Building2, Download, Loader2, Map, Play, Scale, Shuffle } from 'lucide-react';
+import { Building2, Download, Loader2, Map, MapPin, Play, Scale, Shuffle, Users } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Switch } from '@/components/ui/switch';
 import { fetchTerritorySimulation, type TerritoryData } from '@/lib/territoryApi';
-import { simulationMetricLabels, type SimulationData, type SimulationMetric, type SimulationOptions, type SimulationResult } from '@/lib/territorySimulation';
+import { simulationMetricLabels, simulationBreakEvenAvailable, type SimulationData, type SimulationMetric, type SimulationOptions, type SimulationResult } from '@/lib/territorySimulation';
+import { ACCOUNTING_BREAK_EVEN_TARGET, BUSINESS_BREAK_EVEN_TARGET } from '../../../shared/storeBreakEven.js';
 import './TerritorySimulationDialog.css';
 import TerritorySimulationManagement from './TerritorySimulationManagement';
+import TerritorySimulationComparisonMap from './TerritorySimulationComparisonMap';
+import { simulationCoordinateOutliers } from '@/lib/territorySimulationCoordinates';
+import TerritorySimulationQualityReview from './TerritorySimulationQualityReview';
+import TerritoryCoordinateReview from './TerritoryCoordinateReview';
+import TerritorySimulationHelp from './TerritorySimulationHelp';
+import TerritoryBalanceHelp from './TerritoryBalanceHelp';
 
 interface Props {
   base: TerritoryData; ga: string[]; coord: string[]; initialSelected: number[]; onClose: () => void;
@@ -24,6 +31,10 @@ export default function TerritorySimulationDialog({ base, ga, coord, initialSele
   const [metrics, setMetrics] = useState<SimulationMetric[]>(['stores', 'credit', 'business']);
   const [priority, setPriority] = useState(60), [preserve, setPreserve] = useState(25);
   const [radius, setRadius] = useState(''), [relocate, setRelocate] = useState(false);
+  const [reduceManagers, setReduceManagers] = useState(false), [minimumManagers, setMinimumManagers] = useState('');
+  const [tolerance, setTolerance] = useState('20'), [protectedKeys, setProtectedKeys] = useState<number[]>([]);
+  const [ignoreOutliers, setIgnoreOutliers] = useState(true);
+  const [coordinateReviewOpen, setCoordinateReviewOpen] = useState(false);
   const [busy, setBusy] = useState(false), [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [output, setOutput] = useState<{ result: SimulationResult; preview: TerritoryData } | null>(null);
@@ -36,6 +47,7 @@ export default function TerritorySimulationDialog({ base, ga, coord, initialSele
     if (!input) return;
     worker.current?.terminate(); worker.current = null; setBusy(false); setOutput(null); setError(null);
     setManagerFocus(null);
+    setCoordinateReviewOpen(false);
     setSelected(current => current.filter(key => input.managers.some(manager => manager.key === key && manager.seat)
       && input.agencies.some(agency => agency.owner === key && !agency.locked)));
     if (!input.productionAvailable) setMetrics(['stores']);
@@ -44,11 +56,13 @@ export default function TerritorySimulationDialog({ base, ga, coord, initialSele
   const eligible = query.data?.managers.filter(manager => manager.seat && query.data!.agencies.some(a => a.owner === manager.key && !a.locked)) ?? [];
   const run = () => {
     if (!query.data) return;
-    reset(); setBusy(true);
+    reset(); setCoordinateReviewOpen(false); setBusy(true);
     try {
       const task = new Worker(new URL('../../lib/territorySimulation.worker.ts', import.meta.url), { type: 'module' });
       worker.current = task;
-      const options: SimulationOptions = { managerKeys: selected, metrics, priority, preserve, radiusKm: radius.trim() ? Number(radius.replace(',', '.')) : null, relocate };
+      const options: SimulationOptions = { managerKeys: selected, metrics, priority, preserve, radiusKm: radius.trim() ? Number(radius.replace(',', '.')) : null, relocate,
+        reduceManagers, minimumManagers: minimumManagers.trim() ? Number(minimumManagers) : Math.max(1, selected.length - 1), storeTolerancePercent: tolerance.trim() ? Number(tolerance) : NaN,
+        protectedManagerKeys: protectedKeys.filter(key => selected.includes(key)), ignoreCoordinateOutliers: ignoreOutliers };
       task.onmessage = ({ data }) => {
         if (worker.current !== task) return;
         setBusy(false); task.terminate(); worker.current = null;
@@ -67,18 +81,23 @@ export default function TerritorySimulationDialog({ base, ga, coord, initialSele
   };
   const result = output?.result;
   const input = query.data;
+  const coordinateReview = useMemo(() => input ? simulationCoordinateOutliers(input, selected) : [], [input, selected]);
+  const breakEvenAvailable = useMemo(() => input ? simulationBreakEvenAvailable(input) : false, [input]);
   const focusedManager = result && input && managerFocus != null ? input.managers.find(manager => manager.key === managerFocus) : null;
+  const mapExpanded = Boolean(result && tab === 'Mapa' && !focusedManager);
   const managerName = (key: number) => input?.managers.find(m => m.key === key)?.name ?? String(key);
   const moves = input?.agencies.filter(a => result?.assignments[a.id] != null && result.assignments[a.id] !== a.owner) ?? [];
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent className={`territory-simulation${focusedManager ? ' territory-simulation--focused' : ''}`} aria-busy={busy}>
+    <DialogContent className={`territory-simulation${focusedManager ? ' territory-simulation--focused' : ''}${mapExpanded ? ' territory-simulation--map' : ''}`} aria-busy={busy}>
       <header className="territory-simulation__header">
         <span>{focusedManager ? <Building2 size={22} /> : <Shuffle size={22} />}</span><div><DialogTitle>{focusedManager ? `Gerência ${focusedManager.name}` : 'Simular redistribuição de carteira'}</DialogTitle>
           <DialogDescription>{focusedManager ? `${focusedManager.person || 'Gerente comercial'} · Explore a carteira, as agências e as lojas da proposta.` : 'Move agências inteiras com suas lojas ativas para equilibrar produção e raio de atuação. A carteira real permanece igual.'}</DialogDescription></div>
+        <TerritorySimulationHelp settings={{ periods: input?.productionPeriods, metrics, priority, preserve, radius, relocate, reduceManagers,
+          minimumManagers: minimumManagers.trim() ? Number(minimumManagers) : Math.max(1, selected.length - 1), tolerance, ignoreOutliers }} />
       </header>
       <div className="territory-simulation__body">
-        {!focusedManager && <aside className="territory-simulation__config" aria-label="Configuração da simulação">
-          {query.isPending && <p role="status"><Loader2 size={16} className="animate-spin" /> Carregando lojas e produção…</p>}
+        {!focusedManager && !mapExpanded && <aside className="territory-simulation__config" aria-label="Configuração da simulação">
+          {query.isPending && <SimulationLoadingConfiguration />}
           {query.isError && <div role="alert"><p>{query.error.message}</p><button type="button" onClick={() => void query.refetch()}>Tentar novamente</button></div>}
           {input && <>
             <p className="territory-simulation__basis">Produção: média mensal de {input.productionPeriods.map(period).join(' e ')}, na mesma base do Mapa de Produção.<br />{number(input.managers.length)} gerentes · {number(input.agencies.length)} agências · {number(input.agencies.reduce((n, a) => n + a.stores.length, 0))} lojas ativas.</p>
@@ -97,37 +116,67 @@ export default function TerritorySimulationDialog({ base, ga, coord, initialSele
               {selected.length < 2 && <small className="block">Selecione pelo menos dois gerentes para comparar carteiras.</small>}
             </fieldset>
             <fieldset><legend>Equilibrar por</legend><div className="territory-simulation__criteria">{(Object.keys(simulationMetricLabels) as SimulationMetric[]).map(metric =>
-              <button key={metric} type="button" aria-pressed={metrics.includes(metric)} disabled={metric !== 'stores' && !input.productionAvailable}
+              <button key={metric} type="button" aria-pressed={metrics.includes(metric)} className={metric === 'breakEven' ? 'territory-simulation__criterion-wide' : undefined} disabled={metric !== 'stores' && !input.productionAvailable || metric === 'breakEven' && !breakEvenAvailable}
                 onClick={() => { reset(); setMetrics(current => current.includes(metric) ? current.filter(value => value !== metric) : [...current, metric]); }}>{simulationMetricLabels[metric]}</button>)}</div>
-              <small>Equilibra o volume e a quantidade de lojas boas (P75 entre lojas com produção) de cada métrica.</small>
+              <small>Crédito e transações equilibram volume e lojas boas (P75). Lojas ativas e ponto de equilíbrio equilibram quantidades.</small>
+              <small className="block">Ponto de equilíbrio: {ACCOUNTING_BREAK_EVEN_TARGET} transações contábeis ou {BUSINESS_BREAK_EVEN_TARGET} de negócio por mês. Usa a média mensal de lojas que atingiram a regra nos dois meses.</small>
+              {!breakEvenAvailable && input.productionAvailable && <small className="block">Atualize os dados da simulação para habilitar o ponto de equilíbrio.</small>}
             </fieldset>
             <label className="territory-simulation__range">Prioridade<input aria-label="Prioridade de equilíbrio" type="range" min="0" max="100" step="5" value={priority} onChange={e => { reset(); setPriority(Number(e.target.value)); }} /><span><small>Proximidade</small><b>{priority}% equilíbrio</b><small>Equilíbrio</small></span></label>
             <label className="territory-simulation__range">Preservar carteira atual<input aria-label="Preservar carteira atual" type="range" min="0" max="100" step="5" value={preserve} onChange={e => { reset(); setPreserve(Number(e.target.value)); }} /><span><small>Livre</small><b>{preserve}%</b><small>Menos mudanças</small></span></label>
             <label className="territory-simulation__radius">Raio máximo (km)<input aria-label="Raio máximo (km)" inputMode="decimal" placeholder="Padrão: pior distância atual" value={radius} onChange={e => { reset(); setRadius(e.target.value); }} /></label>
-            <div className="territory-simulation__relocate"><label htmlFor="simulation-relocate">Permitir mudar a sede<small>Sugere outra agência da carteira como sede</small></label><Switch id="simulation-relocate" checked={relocate} onCheckedChange={value => { reset(); setRelocate(value); }} /></div>
-            <button className="territory-simulation__run" type="button" disabled={busy || selected.length < 2 || !metrics.length || !input.available} onClick={run}>{busy ? <Loader2 size={17} className="animate-spin" /> : <Play size={17} />}{busy ? 'Simulando…' : 'Simular'}</button>
+            <div className="territory-simulation__options" role="group" aria-label="Opções da simulação">
+              <SimulationOption id="simulation-relocate" icon={<Building2 size={14} />} title="Permitir mudar a sede" description="Sugere outra agência da carteira" checked={relocate} onChange={value => { reset(); setRelocate(value); }} />
+              <SimulationOption id="simulation-outliers" icon={<MapPin size={14} />} title="Desconsiderar coordenadas suspeitas" description={`${coordinateReview.length} ${coordinateReview.length === 1 ? 'loja sinalizada' : 'lojas sinalizadas'} · revisar no mapa`} checked={ignoreOutliers}
+                onReview={() => { setManagerFocus(null); setCoordinateReviewOpen(true); }} onChange={value => { reset(); setIgnoreOutliers(value); setCoordinateReviewOpen(true); }} />
+              <SimulationOption id="simulation-reduce" icon={<Users size={14} />} title="Permitir redução de gerências" description="Dentro da mesma Ger. Gestão" checked={reduceManagers} onChange={value => { reset(); setReduceManagers(value); }} />
+            </div>
+            {reduceManagers && <fieldset className="territory-simulation__consolidation"><legend>Limites da consolidação</legend>
+              <label className="territory-simulation__radius">Mínimo de gerências na proposta<input aria-label="Mínimo de gerências na proposta" type="number" min="1" max={selected.length} value={minimumManagers} placeholder={String(Math.max(1, selected.length - 1))} onChange={e => { reset(); setMinimumManagers(e.target.value); }} /></label>
+              <label className="territory-simulation__radius">Tolerância acima da média (%)<input aria-label="Tolerância acima da média (%)" type="number" min="0" max="100" value={tolerance} onChange={e => { reset(); setTolerance(e.target.value); }} /></label>
+              <small>Total de lojas da Ger. Gestão no escopo ÷ gerências que permanecerem, incluindo as não participantes. O limite é essa média + tolerância, arredondado para cima. Agências são transferidas inteiras.</small>
+              <details><summary>Gerências que precisam permanecer</summary><div className="territory-simulation__participants">{eligible.filter(manager => selected.includes(manager.key)).map(manager => <label key={manager.key}><input type="checkbox" checked={protectedKeys.includes(manager.key)} onChange={e => { reset(); setProtectedKeys(current => e.target.checked ? [...current, manager.key] : current.filter(key => key !== manager.key)); }} />{manager.name}</label>)}</div></details>
+            </fieldset>}
+            <button className="territory-simulation__run" type="button" disabled={busy || selected.length < 2 || !metrics.length || !input.available} onClick={run}>{busy ? <SimulationSpinner size={17} /> : <Play size={17} />}{busy ? 'Simulando…' : 'Simular'}</button>
             {busy && <button type="button" className="territory-simulation__cancel" onClick={reset}>Cancelar cálculo</button>}
           </>}
         </aside>}
-        <section className="territory-simulation__results" aria-label="Resultado da simulação" aria-live="polite">
+        <section className="territory-simulation__results" aria-label={coordinateReviewOpen ? 'Revisão das coordenadas' : 'Resultado da simulação'} aria-live="polite">
           {error && <p role="alert" className="territory-simulation__warning">{error}</p>}
-          {!result && <div className="territory-simulation__empty">{busy ? <Loader2 size={34} className="animate-spin" /> : <Scale size={34} />}<strong>{busy ? 'Calculando uma distribuição…' : 'Configure os critérios e clique em Simular'}</strong><p>As distâncias são em linha reta, da sede às lojas. O raio máximo é respeitado e nenhum gerente fica sem agência.</p></div>}
-          {result && input && <>
+          {query.isPending && <div className="territory-simulation__loading" role="status">
+            <div className="territory-simulation__loading-content">
+              <span className="territory-simulation__loading-icon"><SimulationSpinner size={23} /></span>
+              <span className="territory-simulation__loading-eyebrow">PREPARANDO A SIMULAÇÃO</span>
+              <h3>Carregando lojas e produção…</h3>
+              <p>Estamos reunindo a carteira das gerências e a produção dos dois meses para você configurar a redistribuição.</p>
+              <div className="territory-simulation__loading-scope"><span>Tradicional e Ilha</span><span>Média de dois meses</span></div>
+              <small>Os critérios estarão disponíveis assim que os dados forem carregados.</small>
+            </div>
+          </div>}
+          {coordinateReviewOpen && input && <TerritoryCoordinateReview input={input} suspects={coordinateReview} ignored={ignoreOutliers} onBack={() => setCoordinateReviewOpen(false)} />}
+          {!coordinateReviewOpen && !result && !query.isPending && <div className="territory-simulation__empty">{busy ? <SimulationSpinner size={34} /> : <Scale size={34} />}<strong>{busy ? 'Calculando uma distribuição…' : query.isError && !input ? 'Não foi possível preparar a simulação' : 'Configure os critérios e clique em Simular'}</strong><p>{query.isError && !input ? 'Use “Tentar novamente” para carregar os dados da carteira.' : 'As distâncias são em linha reta, da sede às lojas. O raio máximo é respeitado; a redução de gerências depende dos limites configurados.'}</p></div>}
+          {!coordinateReviewOpen && result && input && <>
             {!focusedManager && <>
-            <div className="territory-simulation__actions"><span>Atual → Simulado</span><button type="button" disabled={exporting} onClick={() => void exportResult()}>{exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}Exportar Excel</button><button type="button" onClick={() => { onPreview(output!.preview, input, result); onClose(); }}><Map size={15} />Visualizar no mapa</button></div>
+            <div className="territory-simulation__actions"><span>Atual → Simulado</span><button type="button" disabled={exporting} onClick={() => void exportResult()}>{exporting ? <SimulationSpinner size={15} /> : <Download size={15} />}Exportar Excel</button><button type="button" onClick={() => { onPreview(output!.preview, input, result); onClose(); }}><Map size={15} />Visualizar no mapa</button></div>
             <div className="territory-simulation__summary">{[
               ['Índice de equilíbrio', `${number(result.balanceBefore, 1)} → ${number(result.balanceAfter, 1)}`],
               ['Distância média', `${km(result.averageBefore)} → ${km(result.averageAfter)}`],
               ['Distância máxima', `${km(result.maximumBefore)} → ${km(result.maximumAfter)}`],
               ['Mudanças', `${number(result.movedAgencies)} agências · ${number(result.movedSeats)} sedes`],
-            ].map(([label, value]) => <div key={label}><small>{label}</small><strong>{value}</strong></div>)}</div>
+              ...(result.options.reduceManagers ? [['Gerências', `${result.before.length} → ${result.activeManagerKeys.length} · ${result.removedManagerKeys.length} absorvidas`]] : []),
+            ].map(([label, value]) => <div key={label}><div className="territory-simulation__summary-label"><small>{label}</small>{label === 'Índice de equilíbrio' && <TerritoryBalanceHelp before={result.balanceBefore} after={result.balanceAfter} consolidated={Boolean(result.options.reduceManagers)} />}</div><strong>{value}</strong></div>)}</div>
             <nav aria-label="Visualização da simulação">{tabs.map(name => <button type="button" key={name} aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}</nav>
             </>}
             {!focusedManager && tab === 'Resumo' && <div className="territory-simulation__notes"><h3>Uma proposta para comparar</h3><p>Foram consideradas {number(result.before.reduce((n, row) => n + row.agencies, 0))} agências dos {result.before.length} gerentes participantes. Agências e suas lojas permanecem juntas.</p><p>Limite de distância: <strong>{km(result.radiusKm)}</strong>. O índice de equilíbrio vai de 0 a 100; valores mais altos indicam carteiras mais parecidas nos critérios escolhidos.</p><p>A proposta busca melhorar o equilíbrio e a proximidade de acordo com os pesos configurados. Pode manter a distribuição atual quando não encontrar uma alternativa melhor dentro dos limites.</p><p>Use “Visualizar no mapa” para explorar a proposta no mapa da aplicação e “Voltar à carteira atual” para sair da prévia.</p>{result.warnings.map(warning => <p className="territory-simulation__warning" key={warning}>{warning}</p>)}</div>}
             {(tab === 'Gerentes' || focusedManager) && <TerritorySimulationManagement input={input} result={result} base={base} focusedKey={managerFocus}
               onFocus={key => { setManagerFocus(key); setTab('Gerentes'); }} onMap={key => { onPreview(output!.preview, input, result, key); onClose(); }} />}
+            {!focusedManager && tab === 'Resumo' && <div className="territory-simulation__notes">
+              {result.options.reduceManagers && <><h3>Consolidação por Ger. Gestão</h3><p>{result.before.length} gerências atuais → {result.activeManagerKeys.length} na proposta. A redução respeita o raio e a média de lojas por Ger. Gestão com {result.options.storeTolerancePercent ?? 20}% de tolerância.</p>
+                {result.removedManagerKeys.map(key => <p key={key}><strong>{managerName(key)}</strong> seria absorvida. Destino das agências: {Array.from(new Set(moves.filter(agency => agency.owner === key).map(agency => managerName(result.assignments[agency.id])))).join(', ')}.</p>)}</>}
+              <TerritorySimulationQualityReview input={input} result={result} onManager={key => { setManagerFocus(key); setTab('Gerentes'); }} />
+            </div>}
             {!focusedManager && tab === 'Movimentações' && <div className="territory-simulation__notes"><h3>{moves.length} agências mudam de gerente</h3>{moves.length === 0 && <p>As agências permanecem com os gerentes atuais.</p>}{moves.map(agency => <div className="territory-simulation__move" key={agency.id}><strong>{agency.id} · {agency.name}</strong><p>{managerName(agency.owner)} → {managerName(result.assignments[agency.id])}</p><small>{agency.stores.length} lojas ativas acompanham a agência</small></div>)}<h3>Sedes sugeridas</h3>{Object.entries(result.seatAgencies).length === 0 ? <p>Sedes atuais mantidas.</p> : Object.entries(result.seatAgencies).map(([key, id]) => <p key={key}>{managerName(Number(key))}: sede atual → {id} · {input.agencies.find(a => a.id === id)?.name}</p>)}</div>}
-            {!focusedManager && tab === 'Mapa' && <div className="territory-simulation__maps"><SimulationSketch input={input} result={result} base={base} simulated={false} /><SimulationSketch input={input} result={result} base={base} simulated /><p>Esquema geográfico: linhas ligam sedes às agências. Círculos maiores destacam as agências movidas. Para explorar contornos e lojas, use “Visualizar no mapa”.</p></div>}
+            {!focusedManager && tab === 'Mapa' && <TerritorySimulationComparisonMap input={input} result={result} base={base} onManager={key => { setManagerFocus(key); setTab('Gerentes'); }} />}
           </>}
         </section>
       </div>
@@ -135,22 +184,28 @@ export default function TerritorySimulationDialog({ base, ga, coord, initialSele
   </Dialog>;
 }
 
-function SimulationSketch({ input, result, base, simulated }: { input: SimulationData; result: SimulationResult; base: TerritoryData; simulated: boolean }) {
-  const agencies = input.agencies.filter(a => result.assignments[a.id] != null && a.position);
-  const positions = [...agencies.map(a => a.position!), ...input.managers.filter(m => result.seats[m.key]).flatMap(m => [m.seat!, result.seats[m.key]])];
-  if (!positions.length) return <p>Não há coordenadas para o esquema.</p>;
-  const left = Math.min(...positions.map(p => p[0])), right = Math.max(...positions.map(p => p[0]));
-  const bottom = Math.min(...positions.map(p => p[1])), top = Math.max(...positions.map(p => p[1]));
-  const cos = Math.cos((top + bottom) / 2 * Math.PI / 180);
-  const scale = Math.min(340 / Math.max(.01, (right - left) * cos), 220 / Math.max(.01, top - bottom));
-  const xy = (p: [number, number]) => [30 + (p[0] - left) * cos * scale, 250 - (p[1] - bottom) * scale];
-  return <figure><figcaption>{simulated ? 'Proposta simulada' : 'Carteira atual'}</figcaption><svg viewBox="0 0 400 280" role="img" aria-label={simulated ? 'Mapa esquemático simulado' : 'Mapa esquemático atual'}>{agencies.map(agency => {
-    const key = simulated ? result.assignments[agency.id] : agency.owner;
-    const seat = simulated ? result.seats[key] : input.managers.find(m => m.key === key)?.seat;
-    if (!seat) return null;
-    const [x, y] = xy(agency.position!), [sx, sy] = xy(seat);
-    const color = base.items.find(item => item.chaveSupervisao === key)?.color ?? '#CC092F';
-    const moved = agency.owner !== result.assignments[agency.id];
-    return <g key={agency.id}><line x1={sx} y1={sy} x2={x} y2={y} stroke={color} opacity=".3" /><circle cx={x} cy={y} r={moved ? 4 : 2} fill={color}><title>{agency.name} · {input.managers.find(m => m.key === key)?.name}</title></circle></g>;
-  })}{input.managers.filter(m => result.seats[m.key]).map(manager => { const [x, y] = xy(simulated ? result.seats[manager.key] : manager.seat!); return <rect key={manager.key} x={x - 4} y={y - 4} width="8" height="8" fill={base.items.find(i => i.chaveSupervisao === manager.key)?.color}><title>Sede · {manager.name}</title></rect>; })}</svg></figure>;
+function SimulationOption({ id, icon, title, description, checked, onChange, onReview }: {
+  id: string; icon: ReactNode; title: string; description: string; checked: boolean; onChange: (value: boolean) => void; onReview?: () => void;
+}) {
+  const content = <><span className="territory-simulation__option-icon" aria-hidden="true">{icon}</span><span className="territory-simulation__option-copy">{title}<small id={`${id}-description`}>{description}</small></span></>;
+  return <div className="territory-simulation__option" data-enabled={checked}>
+    {onReview ? <button type="button" className="territory-simulation__option-trigger" aria-label="Revisar lojas com coordenadas suspeitas" onClick={onReview}>{content}</button> : <label htmlFor={id}>{content}</label>}
+    <Switch id={id} aria-label={title} aria-describedby={`${id}-description`} checked={checked} onCheckedChange={onChange}
+      className="h-[18px] w-8 shrink-0 data-[state=checked]:bg-[#CC092F] focus-visible:ring-[#CC092F]/20 [&>span]:h-3.5 [&>span]:w-3.5 [&>span[data-state=checked]]:translate-x-3.5" />
+  </div>;
+}
+
+function SimulationLoadingConfiguration() {
+  return <div className="territory-simulation__loading-config" aria-hidden="true">
+    <div className="territory-simulation__loading-caption"><SimulationSpinner size={15} /><span>Preparando a carteira</span></div>
+    <div className="territory-simulation__skeleton-summary"><span className="territory-simulation__skeleton" /><span className="territory-simulation__skeleton" /></div>
+    <div className="territory-simulation__skeleton-group"><span className="territory-simulation__skeleton-label territory-simulation__skeleton" /><div className="territory-simulation__skeleton-participants">{[0, 1, 2, 3].map(row => <div key={row}><i className="territory-simulation__skeleton" /><span className="territory-simulation__skeleton" /></div>)}</div></div>
+    <div className="territory-simulation__skeleton-group"><span className="territory-simulation__skeleton-label territory-simulation__skeleton" /><div className="territory-simulation__skeleton-criteria">{[0, 1, 2, 3].map(row => <span className="territory-simulation__skeleton" key={row} />)}</div></div>
+    <div className="territory-simulation__skeleton-group"><span className="territory-simulation__skeleton-label territory-simulation__skeleton" /><span className="territory-simulation__skeleton-range territory-simulation__skeleton" /></div>
+    <div className="territory-simulation__skeleton-group"><span className="territory-simulation__skeleton-label territory-simulation__skeleton" /><span className="territory-simulation__skeleton-range territory-simulation__skeleton" /></div>
+  </div>;
+}
+
+function SimulationSpinner({ size }: { size: number }) {
+  return <span className="territory-simulation__spinner" style={{ width: size, height: size }} aria-hidden="true"><Loader2 size={size} /></span>;
 }

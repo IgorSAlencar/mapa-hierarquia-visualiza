@@ -33,7 +33,17 @@ export interface TerritoryData {
   storePoints: GeoJSON.FeatureCollection;
   agencyPoints: GeoJSON.FeatureCollection;
 }
-export interface TerritoryMapState { data: TerritoryData | null; selectedKeys: number[]; showAllPoints?: boolean; presentation?: 'performance' | 'simulation'; filterKey?: string; simulationLinks?: GeoJSON.FeatureCollection }
+export type TerritorySimulationView = 'current' | 'proposed' | 'compare';
+export interface TerritorySimulationComparison {
+  mode: TerritorySimulationView;
+  current: TerritoryData;
+  proposed: TerritoryData;
+  currentLinks: GeoJSON.FeatureCollection;
+  proposedLinks: GeoJSON.FeatureCollection;
+  changes: GeoJSON.FeatureCollection;
+  showLinks: boolean;
+}
+export interface TerritoryMapState { data: TerritoryData | null; selectedKeys: number[]; showAllPoints?: boolean; presentation?: 'performance' | 'simulation'; filterKey?: string; simulationLinks?: GeoJSON.FeatureCollection; simulationComparison?: TerritorySimulationComparison }
 export interface TerritoryFocus { key: number; tick: number }
 export interface SharedTerritory { municipalityCode: string; managerKeys: number[] }
 

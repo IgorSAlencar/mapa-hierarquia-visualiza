@@ -1,12 +1,17 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
-let calls = [], cacheFails = false;
+let calls = [], cacheFails = false, optionalColumns = [], metadataFails = false;
+let now = Date.now();
 mock.module('../db/sqlServer.js', { namedExports: { pool: { request() {
   const params = {};
   return { parameters: {}, input(name, value) { params[name] = value; this.parameters[name] = { value }; return this; },
     async query(text) {
       calls.push({ text, params });
+      if (text.includes('FROM DATAWAREHOUSE.sys.columns')) {
+        if (metadataFails) throw new Error('Metadata indisponível');
+        return { recordset: optionalColumns.map(name => ({ name })) };
+      }
       if (text.includes('TESTE.sys.tables')) return { recordset: [{ ready: true }] };
       if (params.cachePeriod) return { recordset: [{ ready: params.cachePeriod === 202608 }] };
       if (text.includes('SELECT DISTINCT TOP (12) PERIODO')) return { recordset: [{ periodo: 202608 }] };
@@ -19,9 +24,52 @@ mock.module('../db/sqlServer.js', { namedExports: { pool: { request() {
     },
   };
 } } } });
-const { fetchProductionHeatmapPeriods, fetchProductionHeatmapStores, fetchProductionHeatmapRows, fetchProductionHeatmapStoresExport } = await import('./mapDataRepository.js');
+const { fetchProductionHeatmapPeriods, fetchProductionHeatmapStores, fetchProductionHeatmapRows, fetchProductionHeatmapStoresExport, fetchStoreProductionHistory } = await import('./mapDataRepository.js');
 const user = { role: 'coordenador', funcional: '123', isAdmin: false };
-test.beforeEach(() => { calls = []; cacheFails = false; });
+test.beforeEach(t => {
+  calls = []; cacheFails = false; optionalColumns = []; metadataFails = false;
+  now += 120_000;
+  t.mock.method(Date, 'now', () => now);
+});
+
+test('store history works on older schemas and shares one metadata query across concurrent clicks', async () => {
+  await Promise.all([fetchStoreProductionHistory('7'), fetchStoreProductionHistory('8')]);
+  assert.equal(calls.filter(call => call.text.includes('DATAWAREHOUSE.sys.columns')).length, 1);
+  const histories = calls.filter(call => call.text.includes('SELECT TOP (13)'));
+  assert.equal(histories.length, 2);
+  for (const query of histories) {
+    assert.doesNotMatch(query.text, /A\.QTD_CONTA_SALARIO_(SUPERPROTEGIDO|SEG_CART_DEB)_CONTRATADO/);
+    assert.match(query.text, /A\.QTD_SUPER_PROTEGIDO/);
+    assert.match(query.text, /A\.QTD_SEG_CARTAO_DEB_CTA/);
+    assert.match(query.text, /A\.QTD_TRX_CONTABIL_DTLHES/);
+    assert.match(query.text, /WHERE A\.CHAVE_LOJA = @chaveLoja/);
+  }
+});
+
+test('store history includes salary insurance when the source schema supports it', async () => {
+  optionalColumns = ['QTD_CONTA_SALARIO_SUPERPROTEGIDO_CONTRATADO', 'QTD_CONTA_SALARIO_SEG_CART_DEB_CONTRATADO'];
+  await fetchStoreProductionHistory('7');
+  const history = calls.find(call => call.text.includes('SELECT TOP (13)'));
+  for (const column of optionalColumns) assert.ok(history.text.includes(`A.${column}`));
+});
+
+test('source insurance compatibility covers heatmap totals, store histories and Excel export', async () => {
+  await fetchProductionHeatmapRows({ metricId: 'segTotal', period: 202610, user });
+  await fetchProductionHeatmapStores({ metricId: 'qtdSuper', period: 202610, storeKeys: ['7'], user });
+  await fetchProductionHeatmapStoresExport({ metricId: 'qtdSegDebito', period: 202610, municipalityCode: '3550308', user });
+  assert.equal(calls.filter(call => call.text.includes('DATAWAREHOUSE.sys.columns')).length, 1);
+  const sourceQueries = calls.filter(call => /(?:FROM|JOIN) DATAWAREHOUSE\.\.TB_INDICADORES_BE AS/.test(call.text));
+  assert.equal(sourceQueries.length, 3);
+  for (const query of sourceQueries) assert.doesNotMatch(query.text, /\bA\w*\.QTD_CONTA_SALARIO_(SUPERPROTEGIDO|SEG_CART_DEB)_CONTRATADO/);
+});
+
+test('failed schema reads are retried instead of caching incorrect empty insurance metadata', async () => {
+  metadataFails = true;
+  await assert.rejects(fetchStoreProductionHistory('7'), /Metadata indisponível/);
+  metadataFails = false;
+  await fetchStoreProductionHistory('7');
+  assert.equal(calls.filter(call => call.text.includes('DATAWAREHOUSE.sys.columns')).length, 2);
+});
 
 test('heatmap periods include new source months even when a historical cache is populated', async () => {
   assert.deepEqual((await fetchProductionHeatmapPeriods()).map(row => row.periodo).sort(), [202608, 202609, 202610]);

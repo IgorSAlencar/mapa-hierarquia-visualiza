@@ -1363,6 +1363,10 @@ const MANAGER_CIRCLE_LAYER_IDS = [
  * Seleção e hover ficam no topo para não sumirem no meio de muitas lojas.
  */
 const MARKER_LAYER_STACK_BOTTOM_TO_TOP = [
+  'territory-simulation-links-current',
+  'territory-simulation-links',
+  'territory-simulation-current-halo',
+  'territory-simulation-proposed-halo',
   'region-overlay-lojas-cir',
   'planner-route-lojas-cir',
   'planner-selected-lojas-cir',
@@ -1374,6 +1378,8 @@ const MARKER_LAYER_STACK_BOTTOM_TO_TOP = [
   'region-overlay-agencias-badge',
   'region-overlay-supervisores-cir',
   'structure-people-circles',
+  'territory-simulation-seats',
+  'territory-simulation-seat-badge',
   ...PLANNER_PRIORITY_BADGE_LAYER_IDS,
   'region-overlay-lojas-blocked-badge',
   'region-overlay-lojas-closed-badge',
@@ -3392,7 +3398,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
   }, [mapReadyVersion, overlaySeatFilterKey]);
   useTerritoryMap({ mapRef: map, version: mapReadyVersion, state: territoryState,
     focus: territoryFocus, expanded: leftManagementPanelExpanded,
-    onSelect: onTerritorySelect, onShared: onTerritorySharedSelect, onError: onTerritoryMapError });
+    onSelect: onTerritorySelect, onShared: onTerritorySharedSelect, onError: onTerritoryMapError,
+    markerVisibility: { stores: storesOverlayVisible, agencies: agenciesOverlayVisible } });
   const territoryPanelActiveRef = useRef(territoryPanelActive);
   territoryPanelActiveRef.current = territoryPanelActive || padePortfolioState !== null || teamRouteMapState !== null;
   const mapStyleSwapPreserveRef = useRef(false);
@@ -4225,6 +4232,12 @@ const MapComponent: React.FC<MapComponentProps> = ({
   }, [plannerGenerationTick]);
 
   const previousTerritoryPanelActive = useRef(false);
+  useEffect(() => {
+    storeSelectionHydrationGenerationRef.current += 1;
+    storeFilterCodAgRef.current = null; setStoreFilterCodAg(null); setStoreFilterAgencyName(null); setPinnedAgencyPoint(null);
+    setOverlayMarkerSelection(null); setSelectedStoreHighlightPoint(null); setSelectedAgencyHighlightPoint(null);
+    agencyHoverPopupRef.current?.remove();
+  }, [territoryState?.simulationComparison?.mode]);
   useEffect(() => {
     if (!territoryPanelActive && !previousTerritoryPanelActive.current) return;
     previousTerritoryPanelActive.current = territoryPanelActive;
@@ -9528,7 +9541,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   }, []);
 
   return (
-    <div className="relative h-full rounded-lg overflow-hidden" data-territory-performance={territoryState?.presentation === 'performance' || undefined}>
+    <div className="relative h-full rounded-lg overflow-hidden" data-map-surface data-territory-performance={territoryState?.presentation === 'performance' || undefined}>
       <div ref={mapContainer} data-map-canvas className="absolute inset-0" />
       {(
         tutorialMapDemoMode === 'agency-focus'
@@ -9588,6 +9601,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
         </div>
       )}
       <div
+        data-map-search-controls
         className={cn(
           'absolute top-4 z-20 w-[min(95vw,380px)] bg-transparent transition-[left] duration-300',
           padePortfolioActive && activeOverlayMarkerSelection?.kind === 'loja'

@@ -1,23 +1,38 @@
+import { simulationCoordinateOutliers, straightLineKm, type CoordinateOutlier } from './territorySimulationCoordinates.ts';
+import { consolidationPlans, managerGroup, simulationCapacity } from './territorySimulationConsolidation.ts';
+export { straightLineKm } from './territorySimulationCoordinates.ts';
+
 export type Position = [number, number];
-export type SimulationMetric = 'stores' | 'credit' | 'business' | 'accounting';
+export type SimulationMetric = 'stores' | 'credit' | 'business' | 'accounting' | 'breakEven';
 export const simulationMetricLabels: Record<SimulationMetric, string> = {
   stores: 'Lojas ativas', credit: 'Crédito', business: 'Trx. negócios', accounting: 'Trx. contábeis',
+  breakEven: 'Ativos no ponto de equilíbrio',
 };
 export interface SimulationStore {
   id: string; name: string; agencyId: string; municipalityCode: string; position: Position | null;
   credit: number; business: number; accounting: number; months: number;
+  breakEven?: number | null;
 }
 export interface SimulationAgency { id: string; name: string; owner: number; owners?: number[]; locked: boolean; position: Position | null; stores: SimulationStore[] }
-export interface SimulationManager { key: number; name: string; person: string; seat: Position | null }
+export interface SimulationManager {
+  key: number; name: string; person: string; seat: Position | null;
+  coordinator?: string; areaManager?: string; seatAgencyId?: string | null; seatAgencyName?: string;
+  areaManagerKey?: number;
+}
 export interface SimulationData {
   period: number; productionPeriods: number[]; available: boolean; productionAvailable: boolean;
   managers: SimulationManager[]; agencies: SimulationAgency[]; municipalities: GeoJSON.FeatureCollection;
   territory?: import('./territoryApi').TerritoryData;
 }
-export interface SimulationOptions { managerKeys: number[]; metrics: SimulationMetric[]; priority: number; preserve: number; radiusKm: number | null; relocate: boolean }
+export interface SimulationOptions {
+  managerKeys: number[]; metrics: SimulationMetric[]; priority: number; preserve: number; radiusKm: number | null; relocate: boolean;
+  reduceManagers?: boolean; minimumManagers?: number; protectedManagerKeys?: number[]; storeTolerancePercent?: number;
+  ignoreCoordinateOutliers?: boolean;
+}
 export interface ManagerSimulationStats {
   key: number; agencies: number; stores: number; credit: number; business: number; accounting: number;
   good: Record<string, number>; averageKm: number | null; maximumKm: number | null; mappedStores: number;
+  breakEven: number | null;
 }
 export interface SimulationResult {
   options: SimulationOptions; assignments: Record<string, number>; seats: Record<number, Position>;
@@ -25,12 +40,9 @@ export interface SimulationResult {
   balanceBefore: number; balanceAfter: number; averageBefore: number; averageAfter: number;
   maximumBefore: number; maximumAfter: number; movedAgencies: number; movedSeats: number; radiusKm: number;
   warnings: string[]; thresholds: Record<string, number>;
-}
-export function straightLineKm(a: Position, b: Position): number {
-  const rad = Math.PI / 180;
-  const h = Math.sin((a[1] - b[1]) * rad / 2) ** 2
-    + Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin((a[0] - b[0]) * rad / 2) ** 2;
-  return 6371.0088 * 2 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, h))));
+  activeManagerKeys: number[]; removedManagerKeys: number[];
+  coordinateOutliers: CoordinateOutlier[]; excludedDistanceStoreIds: string[];
+  capacity: { key: number; targetStores: number; maximumStores: number }[];
 }
 const p75 = (values: number[]) => {
   const sorted = values.filter(value => value > 0).sort((a, b) => a - b);
@@ -39,60 +51,82 @@ const p75 = (values: number[]) => {
   return sorted[low] + (sorted[Math.ceil(at)] - sorted[low]) * (at - low);
 };
 
+export function simulationBreakEvenAvailable(data: SimulationData) {
+  const stores = data.agencies.flatMap(agency => agency.stores);
+  return data.productionAvailable && stores.length > 0 && stores.every(store => typeof store.breakEven === 'number' && Number.isFinite(store.breakEven) && store.breakEven >= 0 && store.breakEven <= 1);
+}
+
 /** Deterministic local search. Whole agencies move; hard constraints are verified before returning. */
-export function simulateTerritories(data: SimulationData, options: SimulationOptions): SimulationResult {
+function simulateTerritoriesBase(data: SimulationData, options: SimulationOptions, activeKeys?: number[], seed?: SimulationResult, report?: CoordinateOutlier[]): SimulationResult {
   if (!data.available) throw new Error('A competência de lojas ativas não está disponível.');
   const metrics = [...new Set(options.metrics)];
   if (!metrics.length || metrics.some(metric => !(metric in simulationMetricLabels))) throw new Error('Selecione ao menos um critério de equilíbrio.');
   if (metrics.some(metric => metric !== 'stores') && !data.productionAvailable) throw new Error('A produção dos dois meses ainda não está disponível. Use Lojas ativas ou atualize a base.');
+  if (metrics.includes('breakEven') && !simulationBreakEvenAvailable(data)) throw new Error('Os dados mensais do ponto de equilíbrio ainda não estão disponíveis. Atualize os dados da simulação.');
   if (![options.priority, options.preserve].every(value => Number.isFinite(value) && value >= 0 && value <= 100)
     || (options.radiusKm != null && (!Number.isFinite(options.radiusKm) || options.radiusKm <= 0))) throw new Error('Revise os pesos e o raio máximo informado.');
   const keys = [...new Set(options.managerKeys)].sort((a, b) => a - b);
   const managers = keys.map(key => data.managers.find(manager => manager.key === key));
   if (managers.length < 2 || managers.some(manager => !manager?.seat)) throw new Error('Selecione ao menos dois gerentes com sede válida.');
   const team = managers as (SimulationManager & { seat: Position })[];
+  const active = activeKeys ?? keys, retained = new Set(active);
+  const coordinateOutliers = report ?? simulationCoordinateOutliers(data, keys);
+  const excludedDistanceStoreIds = options.ignoreCoordinateOutliers ? coordinateOutliers.map(row => row.storeId) : [];
+  const excluded = new Set(excludedDistanceStoreIds);
+  const measured = (store: SimulationStore) => store.position != null && !excluded.has(store.id);
+  const capacity = options.reduceManagers ? simulationCapacity(data, options, active) : new Map<number, { targetStores: number; maximumStores: number }>();
   const agencies = data.agencies.filter(agency => keys.includes(agency.owner) && !agency.locked).sort((a, b) => a.id.localeCompare(b.id, 'pt-BR', { numeric: true }));
-  const owner = agencies.map(agency => keys.indexOf(agency.owner));
-  const initial = [...owner];
-  const seats = team.map(manager => [...manager.seat] as Position);
-  const initialSeats = seats.map(seat => [...seat] as Position);
-  const seatAgencies: Record<number, string> = {};
+  const initial = agencies.map(agency => keys.indexOf(agency.owner));
+  const owner = agencies.map(agency => keys.indexOf(seed?.assignments[agency.id] ?? agency.owner));
+  const initialSeats = team.map(manager => [...manager.seat] as Position);
+  const seats = team.map(manager => [...(seed?.seats[manager.key] ?? manager.seat)] as Position);
+  const seatAgencies: Record<number, string> = { ...seed?.seatAgencies };
   const counts = keys.map((_, index) => owner.filter(value => value === index).length);
-  if (counts.some(count => !count)) throw new Error('Cada gerente precisa ter ao menos uma agência com vínculo único para participar.');
+  if (keys.some((key, index) => retained.has(key) && !counts[index])) throw new Error('Cada gerente precisa ter ao menos uma agência com vínculo único para participar.');
+  const fixedStores = keys.map(key => data.agencies.filter(agency => agency.locked && agency.owner === key).reduce((sum, agency) => sum + agency.stores.length, 0));
+  const storeCounts = keys.map((_, index) => agencies.reduce((sum, agency, i) => sum + (owner[i] === index ? agency.stores.length : 0), fixedStores[index]));
   const stores = agencies.flatMap(agency => agency.stores);
   if (!stores.length) throw new Error('Não há lojas ativas nas agências participantes.');
-  if (!stores.some(store => store.position)) throw new Error('Não há lojas com coordenadas válidas para avaliar o raio de atuação.');
-  const thresholds = Object.fromEntries(metrics.filter(metric => metric !== 'stores').map(metric => [metric, p75(stores.map(store => store[metric as 'credit' | 'business' | 'accounting']))]));
-  const dimensions = metrics.flatMap(metric => metric === 'stores' ? ['stores'] : [metric, `${metric}:good`]);
+  if (!stores.some(measured)) throw new Error('Não há lojas com coordenadas válidas para avaliar o raio de atuação.');
+  const thresholds = Object.fromEntries(metrics.filter(metric => metric !== 'stores' && metric !== 'breakEven').map(metric => [metric, p75(stores.map(store => store[metric as 'credit' | 'business' | 'accounting']))]));
+  const dimensions = metrics.flatMap(metric => metric === 'stores' || metric === 'breakEven' ? [metric] : [metric, `${metric}:good`]);
   const vectors = agencies.map(agency => dimensions.map(dimension => {
     if (dimension === 'stores') return agency.stores.length;
+    if (dimension === 'breakEven') return agency.stores.reduce((sum, store) => sum + (store.breakEven ?? 0), 0);
     const [metric, good] = dimension.split(':') as ['credit' | 'business' | 'accounting', string | undefined];
     return agency.stores.reduce((sum, store) => sum + (good ? Number(store[metric] > 0 && store[metric] >= thresholds[metric]) : store[metric]), 0);
   }));
-  const targets = dimensions.map((_, d) => vectors.reduce((sum, vector) => sum + vector[d], 0) / team.length);
+  const targets = team.map(manager => dimensions.map((_, d) => options.reduceManagers
+    ? vectors.reduce((sum, vector, i) => sum + (managerGroup(team[initial[i]]) === managerGroup(manager) ? vector[d] : 0), 0)
+      / Math.max(1, team.filter(other => retained.has(other.key) && managerGroup(other) === managerGroup(manager)).length)
+    : vectors.reduce((sum, vector) => sum + vector[d], 0) / team.length));
   const scales = dimensions.map((_, d) => vectors.reduce((sum, vector) => sum + Math.abs(vector[d]), 0) / team.length);
   const activeDimensions = scales.map((scale, d) => scale > 1e-9 ? d : -1).filter(d => d >= 0);
   const loads = keys.map((_, index) => dimensions.map((_, d) => vectors.reduce((sum, vector, agency) => sum + (owner[agency] === index ? vector[d] : 0), 0)));
   const distances = agencies.map(agency => seats.map(seat => {
-    const values = agency.stores.filter(store => store.position).map(store => straightLineKm(seat, store.position!));
+    const values = agency.stores.filter(measured).map(store => straightLineKm(seat, store.position!));
     return { sum: values.reduce((a, b) => a + b, 0), max: Math.max(0, ...values) };
   }));
-  const baselineSum = distances.reduce((sum, row, index) => sum + row[owner[index]].sum, 0);
-  const baselineMax = Math.max(0, ...distances.map((row, index) => row[owner[index]].max));
+  const baselineDistances = agencies.map((agency, i) => agency.stores.filter(measured).map(store => straightLineKm(initialSeats[initial[i]], store.position!)));
+  const baselineSum = baselineDistances.reduce((sum, values) => sum + values.reduce((a, b) => a + b, 0), 0);
+  const baselineMax = Math.max(0, ...baselineDistances.map(values => Math.max(0, ...values)));
   const radius = options.radiusKm ?? baselineMax;
   const weight = options.priority / 100;
   const balanceDelta = (a: number, b: number, vector: number[]) => activeDimensions.reduce((sum, d) => {
     const unit = Math.max(scales[d] ** 2 * team.length * activeDimensions.length, 1e-12);
-    return sum + ((loads[a][d] - vector[d] - targets[d]) ** 2 + (loads[b][d] + vector[d] - targets[d]) ** 2
-      - (loads[a][d] - targets[d]) ** 2 - (loads[b][d] - targets[d]) ** 2) / unit;
+    return sum + ((loads[a][d] - vector[d] - targets[a][d]) ** 2 + (loads[b][d] + vector[d] - targets[b][d]) ** 2
+      - (loads[a][d] - targets[a][d]) ** 2 - (loads[b][d] - targets[b][d]) ** 2) / unit;
   }, 0);
   const apply = (index: number, to: number) => {
     const from = owner[index];
     vectors[index].forEach((value, d) => { loads[from][d] -= value; loads[to][d] += value; });
     counts[from]--; counts[to]++; owner[index] = to;
+    storeCounts[from] -= agencies[index].stores.length; storeCounts[to] += agencies[index].stores.length;
   };
   const feasible = (index: number, to: number) => distances[index][to].max <= radius + 1e-7
-    && agencies[index].stores.every(store => store.position != null);
+    && retained.has(keys[to]) && agencies[index].stores.every(store => store.position != null || excluded.has(store.id))
+    && (!options.reduceManagers || managerGroup(team[initial[index]]) === managerGroup(team[to]));
+  const withinCapacity = (to: number, extra: number) => !options.reduceManagers || storeCounts[to] + extra <= capacity.get(keys[to])!.maximumStores;
   for (let pass = 0; pass < 18; pass++) {
     let changed = false;
     for (let index = 0; index < agencies.length; index++) {
@@ -101,7 +135,7 @@ export function simulateTerritories(data: SimulationData, options: SimulationOpt
       const violated = distances[index][from].max > radius + 1e-7;
       let best = from, bestDelta = violated ? Infinity : -1e-9;
       for (let to = 0; to < team.length; to++) {
-        if (to === from || !feasible(index, to)) continue;
+        if (to === from || !feasible(index, to) || !withinCapacity(to, agencies[index].stores.length)) continue;
         const moveCost = (Number(to !== initial[index]) - Number(from !== initial[index])) / agencies.length;
         const delta = weight * balanceDelta(from, to, vectors[index])
           + (1 - weight) * (distances[index][to].sum - distances[index][from].sum) / Math.max(1, baselineSum)
@@ -112,10 +146,12 @@ export function simulateTerritories(data: SimulationData, options: SimulationOpt
     }
     // Swaps also let one-agency portfolios improve without leaving a manager empty.
     if (pass === 0 || !changed) {
-      const candidates = agencies.map((_, i) => i).filter(i => agencies[i].stores.length && agencies[i].stores.every(store => store.position)).slice(0, 400);
+      const candidates = agencies.map((_, i) => i).filter(i => agencies[i].stores.length && agencies[i].stores.every(store => store.position || excluded.has(store.id))).slice(0, 400);
       for (let a = 0; a < candidates.length; a++) for (let b = a + 1; b < candidates.length; b++) {
         const i = candidates[a], j = candidates[b], from = owner[i], to = owner[j];
         if (from === to || !feasible(i, to) || !feasible(j, from)) continue;
+        const extra = agencies[i].stores.length - agencies[j].stores.length;
+        if (!withinCapacity(to, extra) || !withinCapacity(from, -extra)) continue;
         const vector = vectors[i].map((value, d) => value - vectors[j][d]);
         const moves = Number(to !== initial[i]) + Number(from !== initial[j]) - Number(from !== initial[i]) - Number(to !== initial[j]);
         const delta = weight * balanceDelta(from, to, vector)
@@ -125,8 +161,9 @@ export function simulateTerritories(data: SimulationData, options: SimulationOpt
       }
     }
     if (options.relocate) for (let m = 0; m < team.length; m++) {
+      if (!retained.has(keys[m])) continue;
       const portfolio = agencies.map((agency, i) => ({ agency, i })).filter(({ i }) => owner[i] === m);
-      const mapped = portfolio.flatMap(({ agency }) => agency.stores).filter(store => store.position);
+      const mapped = portfolio.flatMap(({ agency }) => agency.stores).filter(measured);
       let bestSum = portfolio.reduce((sum, { i }) => sum + distances[i][m].sum, 0);
       let best: SimulationAgency | null = null;
       const currentlyInvalid = portfolio.some(({ i }) => distances[i][m].max > radius + 1e-7);
@@ -142,7 +179,7 @@ export function simulateTerritories(data: SimulationData, options: SimulationOpt
       if (best?.position) {
         seats[m] = best.position; seatAgencies[keys[m]] = best.id; changed = true;
         agencies.forEach((agency, i) => {
-          const values = agency.stores.filter(store => store.position).map(store => straightLineKm(seats[m], store.position!));
+          const values = agency.stores.filter(measured).map(store => straightLineKm(seats[m], store.position!));
           distances[i][m] = { sum: values.reduce((a, b) => a + b, 0), max: Math.max(0, ...values) };
         });
       }
@@ -153,25 +190,36 @@ export function simulateTerritories(data: SimulationData, options: SimulationOpt
     throw new Error('Não foi encontrada uma sede da nova carteira dentro do raio. Ajuste o limite ou desative a mudança de sede.');
   }
   if (agencies.some((_, i) => distances[i][owner[i]].max > radius + 1e-7)) throw new Error('Não foi encontrada uma distribuição que respeite esse raio. Aumente o limite, permita mudar a sede ou ajuste os participantes.');
+  if (options.reduceManagers && seed && keys.some((key, i) => retained.has(key) && !withinCapacity(i, 0))) throw new Error('A busca não encontrou uma carteira dentro da média de lojas e tolerância por Ger. Gestão. Aumente a tolerância ou ajuste os participantes.');
   const stats = (assignment: number[], locations: Position[]) => keys.map((key, index): ManagerSimulationStats => {
     const portfolio = agencies.filter((_, i) => assignment[i] === index);
     const shops = portfolio.flatMap(agency => agency.stores);
-    const km = shops.filter(store => store.position).map(store => straightLineKm(locations[index], store.position!));
+    const km = shops.filter(measured).map(store => straightLineKm(locations[index], store.position!));
     return { key, agencies: portfolio.length, stores: shops.length, credit: shops.reduce((sum, s) => sum + s.credit, 0),
       business: shops.reduce((sum, s) => sum + s.business, 0), accounting: shops.reduce((sum, s) => sum + s.accounting, 0),
+      breakEven: shops.every(store => typeof store.breakEven === 'number' && Number.isFinite(store.breakEven)) ? shops.reduce((sum, store) => sum + store.breakEven!, 0) : null,
       good: Object.fromEntries(Object.keys(thresholds).map(metric => [metric, shops.filter(s => s[metric as 'credit'] > 0 && s[metric as 'credit'] >= thresholds[metric]).length])),
       averageKm: km.length ? km.reduce((a, b) => a + b, 0) / km.length : null, maximumKm: km.length ? Math.max(...km) : null, mappedStores: km.length };
   });
   const before = stats(initial, initialSeats), after = stats(owner, seats);
   const balance = (values: ManagerSimulationStats[]) => {
-    const scores = dimensions.map(dimension => {
+    const score = (rows: ManagerSimulationStats[]) => dimensions.map(dimension => {
       const [metric, good] = dimension.split(':');
-      const numbers = values.map(row => good ? row.good[metric] : row[metric as 'stores']);
+      const numbers = rows.map(row => good ? row.good[metric] : Number(row[metric as 'stores']) || 0);
       const sum = numbers.reduce((a, b) => a + b, 0);
       const squares = numbers.reduce((n, value) => n + value ** 2, 0);
       return squares > 0 ? sum ** 2 / (numbers.length * squares) : null;
     }).filter(value => value != null) as number[];
-    return scores.length ? 100 * scores.reduce((a, b) => a + b, 0) / scores.length : 100;
+    const mean = (scores: number[]) => scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 1;
+    if (!options.reduceManagers) return 100 * mean(score(values));
+    // Compare peers within each Gestão; stable store weights keep before/after comparable.
+    const groups = [...new Set(team.map(managerGroup))];
+    const scores = groups.map(group => {
+      const peers = values.filter(row => managerGroup(team[keys.indexOf(row.key)]) === group);
+      const weight = Math.max(1, agencies.reduce((sum, agency, i) => sum + (managerGroup(team[initial[i]]) === group ? agency.stores.length : 0), 0));
+      return { value: mean(score(peers)), weight };
+    });
+    return 100 * scores.reduce((sum, row) => sum + row.value * row.weight, 0) / scores.reduce((sum, row) => sum + row.weight, 0);
   };
   const avg = (rows: ManagerSimulationStats[]) => rows.reduce((sum, row) => sum + (row.averageKm ?? 0) * row.mappedStores, 0) / Math.max(1, rows.reduce((sum, row) => sum + row.mappedStores, 0));
   const warnings: string[] = [];
@@ -182,8 +230,46 @@ export function simulateTerritories(data: SimulationData, options: SimulationOpt
   const incomplete = stores.filter(s => s.months < 2).length;
   if (incomplete) warnings.push(`${incomplete} lojas sem registro em um dos meses: mês ausente considerado zero na média de dois meses.`);
   return { options: { ...options, managerKeys: keys, metrics }, assignments: Object.fromEntries(agencies.map((agency, i) => [agency.id, keys[owner[i]]])),
-    seats: Object.fromEntries(keys.map((key, i) => [key, seats[i]])), seatAgencies, before, after, balanceBefore: balance(before), balanceAfter: balance(after),
+    seats: Object.fromEntries(keys.filter(key => retained.has(key)).map(key => [key, seats[keys.indexOf(key)]])), seatAgencies, before, after, balanceBefore: balance(before), balanceAfter: balance(after.filter(row => retained.has(row.key))),
     averageBefore: avg(before), averageAfter: avg(after), maximumBefore: Math.max(...before.map(r => r.maximumKm ?? 0)),
     maximumAfter: Math.max(...after.map(r => r.maximumKm ?? 0)), movedAgencies: owner.filter((m, i) => m !== initial[i]).length,
-    movedSeats: seats.filter((seat, i) => straightLineKm(seat, initialSeats[i]) > .001).length, radiusKm: radius, warnings, thresholds };
+    movedSeats: seats.filter((seat, i) => retained.has(keys[i]) && straightLineKm(seat, initialSeats[i]) > .001).length, radiusKm: radius, warnings, thresholds,
+    activeManagerKeys: active, removedManagerKeys: keys.filter(key => !retained.has(key)), coordinateOutliers, excludedDistanceStoreIds,
+    capacity: [...capacity].map(([key, limits]) => ({ key, ...limits })) };
+}
+
+export function simulateTerritories(data: SimulationData, options: SimulationOptions): SimulationResult {
+  const keys = [...new Set(options.managerKeys)];
+  if (options.reduceManagers && (!Number.isInteger(options.minimumManagers ?? Math.max(1, keys.length - 1))
+    || (options.minimumManagers ?? 1) < 1 || (options.minimumManagers ?? 1) > keys.length
+    || !Number.isFinite(options.storeTolerancePercent ?? 20) || (options.storeTolerancePercent ?? 20) < 0 || (options.storeTolerancePercent ?? 20) > 100
+    || (options.protectedManagerKeys ?? []).some(key => !keys.includes(key)))) throw new Error('Revise o mínimo de gerências, a tolerância e as gerências protegidas.');
+  // Keep a full-team alternative when consolidation is infeasible; never discard a portfolio.
+  let current = simulateTerritoriesBase(data, options);
+  if (options.reduceManagers) {
+    const minimum = options.minimumManagers ?? Math.max(1, keys.length - 1);
+    while (current.activeManagerKeys.length > minimum) {
+      const plans = consolidationPlans(data, options, current);
+      let next: SimulationResult | null = null;
+      for (const plan of plans.slice(0, 8)) {
+        try {
+          next = simulateTerritoriesBase(data, options, current.activeManagerKeys.filter(key => key !== plan.removedKey),
+            { ...current, assignments: plan.assignments, seats: plan.seats, seatAgencies: plan.seatAgencies }, current.coordinateOutliers);
+          break;
+        } catch (error) {
+          // Only an infeasible plan is skipped; unexpected calculation failures must surface.
+          if (!(error instanceof Error) || !/^(Não foi encontrada|A busca não encontrou)/.test(error.message)) throw error;
+        }
+      }
+      if (!next) break;
+      current = next;
+    }
+    current.options = { ...options, managerKeys: current.options.managerKeys };
+    current.capacity = [...simulationCapacity(data, options, current.activeManagerKeys)].map(([key, limits]) => ({ key, ...limits }));
+    if (current.activeManagerKeys.length > minimum) current.warnings.push('A busca não encontrou outra redução respeitando raio, média de lojas por Ger. Gestão, tolerância, agências inteiras e gerências protegidas.');
+    if (current.removedManagerKeys.length) current.warnings.push('Gerências absorvidas somente na proposta. O índice de equilíbrio não mede capacidade de atendimento nem comprova necessidade de atenção.');
+  }
+  if (current.coordinateOutliers.length) current.warnings.push(`${current.coordinateOutliers.length} ${current.coordinateOutliers.length === 1 ? 'loja com coordenada suspeita' : 'lojas com coordenadas suspeitas'}: ${options.ignoreCoordinateOutliers ? 'fora dos cálculos de distância' : 'somente sinalização, sem exclusão das distâncias'}. Totais, produção, vínculos e posições no mapa foram preservados. Revise o cadastro antes de decisões operacionais.`);
+  if (options.metrics.includes('breakEven') && current.before.every(row => row.breakEven === 0)) current.warnings.push('Nenhuma loja atingiu o ponto de equilíbrio nos dois meses analisados. Esse critério não diferencia as carteiras neste cenário.');
+  return current;
 }

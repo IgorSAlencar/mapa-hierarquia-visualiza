@@ -12,7 +12,33 @@ import {
   productionMetricSql,
   storeBusinessQuantitySql,
   storeCreditQuantitySql,
+  PRODUCTION_OPTIONAL_SOURCE_COLUMNS,
 } from '../domain/productionMetrics.js';
+
+let optionalProductionColumnsCache = null;
+
+async function sourceProductionMetricSql(metricId, indicatorAlias = 'A', consortiumAlias = 'E') {
+  if (!['qtdSuper', 'qtdSegDebito', 'segTotal'].includes(metricId)) {
+    return productionMetricSql(metricId, indicatorAlias, consortiumAlias);
+  }
+  // Share the metadata lookup across concurrent store clicks; refresh after schema updates.
+  if (!optionalProductionColumnsCache || optionalProductionColumnsCache.expiresAt <= Date.now()) {
+    const entry = { expiresAt: Date.now() + 60_000, promise: null };
+    entry.promise = pool.request().query(`
+      SELECT name
+      FROM DATAWAREHOUSE.sys.columns
+      WHERE object_id = OBJECT_ID('DATAWAREHOUSE..TB_INDICADORES_BE')
+    `).then(result => new Set(result.recordset
+      .map(row => String(row.name).toUpperCase())
+      .filter(name => PRODUCTION_OPTIONAL_SOURCE_COLUMNS.includes(name))))
+      .catch(error => {
+        if (optionalProductionColumnsCache === entry) optionalProductionColumnsCache = null;
+        throw error;
+      });
+    optionalProductionColumnsCache = entry;
+  }
+  return productionMetricSql(metricId, indicatorAlias, consortiumAlias, await optionalProductionColumnsCache.promise);
+}
 
 const STORE_MARKERS_TIMEOUT_MS = (() => {
   const value = Number(process.env.STORE_MARKERS_TIMEOUT_MS);
@@ -916,7 +942,7 @@ async function fetchProductionHeatmapRowsFromCache({ metricId, period, user }) {
 }
 
 async function fetchProductionHeatmapRowsFromSource({ metricId, period, user }) {
-  const metricExpression = productionMetricSql(metricId, 'A', 'E');
+  const metricExpression = await sourceProductionMetricSql(metricId, 'A', 'E');
   if (!metricExpression) throw new Error('Indicador de mapa de produção inválido.');
 
   const request = pool.request();
@@ -1089,8 +1115,8 @@ async function fetchProductionHeatmapStoresFromSource({
   includeHistory = true,
   user,
 }) {
-  const metricExpression = productionMetricSql(metricId, 'A', 'E');
-  const historyMetricExpression = productionMetricSql(metricId, 'AH', 'EH');
+  const metricExpression = await sourceProductionMetricSql(metricId, 'A', 'E');
+  const historyMetricExpression = await sourceProductionMetricSql(metricId, 'AH', 'EH');
   if (!metricExpression) throw new Error('Indicador de mapa de produção inválido.');
 
   const code = String(municipalityCode ?? '').trim();
@@ -1406,9 +1432,9 @@ async function fetchProductionHeatmapStoresExportFromSource({
   uf = null,
   user,
 }) {
-  const metricExpressions = ['A0', 'A1', 'A2', 'A3'].map((alias, index) =>
-    productionMetricSql(metricId, alias, `E${index}`)
-  );
+  const metricExpressions = await Promise.all(['A0', 'A1', 'A2', 'A3'].map((alias, index) =>
+    sourceProductionMetricSql(metricId, alias, `E${index}`)
+  ));
   if (metricExpressions.some((expression) => !expression)) {
     throw new Error('Indicador de mapa de produção inválido.');
   }
@@ -1525,6 +1551,11 @@ export async function fetchStoreProductionHistory(chaveLoja) {
   const creditQuantitySql = storeCreditQuantitySql('A');
   const consigQuantitySql = productionMetricSql('qtdConsig', 'A', 'E') ?? '0';
   const consigValueSql = productionMetricSql('vlrConsig', 'A', 'E') ?? '0';
+  const [superQuantitySql, debitInsuranceQuantitySql, insuranceQuantitySql] = await Promise.all([
+    sourceProductionMetricSql('qtdSuper'),
+    sourceProductionMetricSql('qtdSegDebito'),
+    sourceProductionMetricSql('segTotal'),
+  ]);
 
   const result = await request.query(`
     SELECT
@@ -1590,9 +1621,9 @@ export async function fetchStoreProductionHistory(chaveLoja) {
         ISNULL(A.QTD_PLANO_ODONTO, 0)
           + ISNULL(A.QTD_DEPENDENTES_ODONTO, 0) AS qtdDental,
 
-        ${productionMetricSql('qtdSuper', 'A')} AS qtdSuper,
+        ${superQuantitySql} AS qtdSuper,
 
-        ${productionMetricSql('qtdSegDebito', 'A')} AS qtdSegDebito,
+        ${debitInsuranceQuantitySql} AS qtdSegDebito,
 
         CASE
           WHEN TRY_CONVERT(int, A.PERIODO) > 202606
@@ -1616,7 +1647,7 @@ export async function fetchStoreProductionHistory(chaveLoja) {
           + ISNULL(A.VLR_LIME_DTLHES_EMPRESTIMO_PLATAFORMA, 0)
           + ISNULL(A.VLR_CREDITO_PARCEL_DTLHES_EMPRESTIMO, 0) AS vlrCred,
 
-        ${productionMetricSql('segTotal', 'A')} AS segTotal
+        ${insuranceQuantitySql} AS segTotal
       FROM DATAWAREHOUSE..TB_INDICADORES_BE AS A
       LEFT JOIN (
         SELECT
