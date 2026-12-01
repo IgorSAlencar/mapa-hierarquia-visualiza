@@ -50,7 +50,7 @@ test('missing heatmap month counts as zero without shifting the selected two-mon
 });
 test('preparation uses only scoped agencies and active stores and never invents coordinates or monthly production', () => {
   const snapshot = { available: true, structure: [{ chaveSupervisao: 1, nomeSupervisao: 'Centro', codAg: 10, seatLng: -48, seatLat: -23,
-    nomeGerenteComercial: 'Gerente Centro', nomeCoordenador: 'Coordenador Centro', nomeGerenteArea: 'Gestor Centro', chaveGerenciaArea: 20, codAgSede: 42, nomeAgSede: 'CENTRO - SP' }],
+    nomeGerenteComercial: 'Gerente Centro', nomeCoordenador: 'Coordenador Centro', nomeGerenteArea: 'Gestor Centro', nomeGerenciaArea: 'NORDESTE 1', nomeCoordenacao: 'COMERCIAL BAHIA', chaveGerenciaArea: 20, chaveCoordenacao: 30, codAgSede: 42, nomeAgSede: 'CENTRO - SP' }],
     agencyPoints: [], storePoints: [], stores: [{ chaveLoja: 20, codAg: 10, cdMunic: '3550308', nome: 'Loja' }, { chaveLoja: 21, codAg: 99 }] };
   const input = prepareTerritorySimulation(snapshot, [{ id: 20, credit: 100, months: 1, hasLatest: 1, hasPrevious: 0, breakEven: .5 }], [{ id: 10, owners: 2 }], 202601, new Map());
   assert.equal(input.agencies.length, 1); assert.equal(input.agencies[0].stores.length, 1);
@@ -59,7 +59,10 @@ test('preparation uses only scoped agencies and active stores and never invents 
   assert.equal(input.agencies[0].stores[0].breakEven, .5);
   assert.equal(input.managers[0].coordinator, 'Coordenador Centro');
   assert.equal(input.managers[0].areaManager, 'Gestor Centro');
+  assert.equal(input.managers[0].areaRegion, 'NORDESTE 1');
+  assert.equal(input.managers[0].coordinatorRegion, 'COMERCIAL BAHIA');
   assert.equal(input.managers[0].areaManagerKey, 20);
+  assert.equal(input.managers[0].coordinatorKey, 30);
   assert.equal(input.managers[0].seatAgencyId, '42');
   assert.equal(input.managers[0].seatAgencyName, 'CENTRO - SP');
   assert.deepEqual(input.productionPeriods, [202512, 202601]); assert.equal(previousSimulationPeriod(202601), 202512);

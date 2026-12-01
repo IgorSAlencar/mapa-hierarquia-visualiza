@@ -11,7 +11,7 @@ import { canViewPadePerformance } from '@/lib/padePerformance';
 import NavigatorPanel, { type NavigatorSection } from '@/components/navigator/NavigatorPanel';
 import CompararAreasPanel from '@/components/navigator/CompararAreasPanel';
 import { canViewTerritories, type TerritoryMapState, type TerritoryFocus, type SharedTerritory } from '@/lib/territoryApi';
-import { toggleTerritoryFocus } from '@/lib/territorySelection';
+import { territoryFocusAfterMapChange, toggleTerritoryFocus } from '@/lib/territorySelection';
 import VisitasRoteirosPanel from '@/components/navigator/VisitasRoteirosPanel';
 import MultiRouteMapLegend from '@/components/navigator/MultiRouteMapLegend';
 import VisitStopDetailCard from '@/components/navigator/VisitStopDetailCard';
@@ -225,15 +225,12 @@ const Index = () => {
   const [territoryShared, setTerritoryShared] = useState<SharedTerritory | null>(null);
   const [territoryExpanded, setTerritoryExpanded] = useState(true);
   const [territoryMapError, setTerritoryMapError] = useState<string | null>(null);
-  const territoryDataRef = useRef<TerritoryMapState['data']>(null);
+  const territoryStateRef = useRef<TerritoryMapState | null>(null);
   const handleTerritoryMapChange = useCallback((state: TerritoryMapState | null) => {
-    if (territoryDataRef.current !== (state?.data ?? null)) {
-      setTerritoryShared(null);
-      setTerritoryFocus(null);
-    } else {
-      setTerritoryFocus((current) => current && state?.selectedKeys.includes(current.key) ? current : null);
-    }
-    territoryDataRef.current = state?.data ?? null;
+    const previous = territoryStateRef.current;
+    if (previous?.data !== state?.data) setTerritoryShared(null);
+    setTerritoryFocus(current => territoryFocusAfterMapChange(current, previous, state));
+    territoryStateRef.current = state;
     setTerritoryState(state);
   }, []);
   const handleTerritorySelect = useCallback((key: number) => {

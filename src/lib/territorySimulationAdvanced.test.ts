@@ -48,6 +48,44 @@ test('opt-in consolidation preserves every whole agency, production and input wh
   assert.deepEqual(simulateTerritories(input, { ...options, reduceManagers: true, minimumManagers: 2, storeTolerancePercent: 20 }), result);
 });
 
+test('optional manager bounds support automatic reduction, a floor alone, a ceiling alone and an interval', () => {
+  const input = fixture(), original = structuredClone(input);
+  assert.equal(simulateTerritories(input, { ...options, reduceManagers: true }).activeManagerKeys.length, 1);
+  assert.equal(simulateTerritories(input, { ...options, reduceManagers: true, minimumManagers: 2 }).activeManagerKeys.length, 2);
+  const capped = simulateTerritories(input, { ...options, reduceManagers: true, maximumManagers: 2 });
+  assert.equal(capped.activeManagerKeys.length, 2, 'a ceiling preserves the largest team inside the limit');
+  assert.equal(simulateTerritories(input, { ...options, reduceManagers: true, minimumManagers: 1, maximumManagers: 2 }).activeManagerKeys.length, 2);
+  assert.equal(simulateTerritories(input, { ...options, reduceManagers: true, maximumManagers: 3 }).activeManagerKeys.length, 3);
+  assert.equal(capped.before.reduce((sum, row) => sum + row.stores, 0), capped.after.reduce((sum, row) => sum + row.stores, 0));
+  assert.equal(Object.keys(capped.assignments).length, input.agencies.length);
+  assert.deepEqual(input, original);
+});
+
+test('a requested ceiling never silently returns too many managers or overrides protection, Gestão or capacity', () => {
+  const input = fixture();
+  assert.throws(() => simulateTerritories(input, { ...options, reduceManagers: true, maximumManagers: 1, protectedManagerKeys: [1, 2] }), /máximo de 1.*protegidas/);
+  input.managers[2].areaManagerKey = 20;
+  assert.throws(() => simulateTerritories(input, { ...options, reduceManagers: true, maximumManagers: 1 }), /no máximo 1 gerência.*mantém 2/);
+  const fixed = fixture(); fixed.agencies.filter((_, index) => index % 4 === 0).forEach(agency => { agency.locked = true; });
+  assert.throws(() => simulateTerritories(fixed, { ...options, reduceManagers: true, maximumManagers: 2 }), /no máximo 2 gerências.*mantém 3/);
+  assert.throws(() => simulateTerritories(fixture(), { ...options, managerKeys: [1, 2], reduceManagers: true, maximumManagers: 1 }), /no máximo 1 gerência/);
+  const result = simulateTerritories(fixture(), { ...options, managerKeys: [1, 2], reduceManagers: true, maximumManagers: 1, storeTolerancePercent: 40 });
+  assert.equal(result.activeManagerKeys.length, 1);
+});
+
+test('Excel records optional participant bounds and requested integer limits', async () => {
+  const input = fixture(), result = simulateTerritories(input, { ...options, reduceManagers: true, minimumManagers: 1, maximumManagers: 2 });
+  const workbook = await buildTerritorySimulationWorkbook(input, result), summary = workbook.getWorksheet('Resumo')!;
+  const minimum = summary.getRows(2, summary.rowCount - 1)!.find(row => row.getCell(1).value === 'Mínimo de gerências solicitado (participantes)')!;
+  const maximum = summary.getRows(2, summary.rowCount - 1)!.find(row => row.getCell(1).value === 'Máximo de gerências solicitado (participantes)')!;
+  assert.equal(minimum.getCell(3).value, 1); assert.equal(maximum.getCell(3).value, 2);
+  assert.equal(maximum.getCell(3).numFmt, '#,##0');
+  const automatic = await buildTerritorySimulationWorkbook(input, simulateTerritories(input, { ...options, reduceManagers: true }));
+  const rows = automatic.getWorksheet('Resumo')!.getRows(2, summary.rowCount - 1)!;
+  assert.equal(rows.find(row => row.getCell(1).value === 'Mínimo de gerências solicitado (participantes)')!.getCell(3).value, 'Automático');
+  assert.equal(rows.find(row => row.getCell(1).value === 'Máximo de gerências solicitado (participantes)')!.getCell(3).value, 'Não informado');
+});
+
 test('consolidation honors protected managers, a minimum team and at least one manager in each Gestão', () => {
   const input = fixture();
   const result = simulateTerritories(input, { ...options, reduceManagers: true, minimumManagers: 1, protectedManagerKeys: [1, 2] });
@@ -124,7 +162,7 @@ test('isolated coordinate review is conservative, independent of municipality an
 test('proposed map removes absorbed seats, preserves every business point and compares the reviewed current radius fairly', () => {
   const input = fixture(), base = geography(input), result = simulateTerritories(input, { ...options, reduceManagers: true });
   const proposed = territorySimulationPreview(base, input, result), current = territorySimulationCurrent(base, input, result);
-  assert.equal(proposed.items.length, 2); assert.equal(proposed.summary.managerCount, 2); assert.equal(current.items.length, 3);
+  assert.equal(proposed.items.length, result.activeManagerKeys.length); assert.equal(proposed.summary.managerCount, result.activeManagerKeys.length); assert.equal(current.items.length, 3);
   assert.equal(proposed.storePoints.features.length, base.storePoints.features.length);
   assert.ok(!territorySimulationLinks(input, result, base).features.some(feature => result.removedManagerKeys.includes(Number(feature.properties?.chave_supervisao))));
   const comparison: TerritorySimulationComparison = { mode: 'compare', current, proposed, currentLinks: territorySimulationLinks(input, result, base, false), proposedLinks: territorySimulationLinks(input, result, base), changes: { type: 'FeatureCollection', features: [] }, showLinks: false };
@@ -153,7 +191,8 @@ test('Excel records absorbed managers, both hierarchy assignments and an auditab
 });
 
 test('invalid consolidation controls fail explicitly', () => {
-  for (const extra of [{ minimumManagers: 0 }, { minimumManagers: 4 }, { minimumManagers: 1.5 }, { storeTolerancePercent: NaN }, { protectedManagerKeys: [99] }]) {
+  for (const extra of [{ minimumManagers: 0 }, { minimumManagers: 4 }, { minimumManagers: 1.5 }, { maximumManagers: 0 }, { maximumManagers: 4 },
+    { maximumManagers: 1.5 }, { maximumManagers: NaN }, { minimumManagers: 3, maximumManagers: 2 }, { storeTolerancePercent: NaN }, { protectedManagerKeys: [99] }]) {
     assert.throws(() => simulateTerritories(fixture(), { ...options, reduceManagers: true, ...extra }), /Revise/);
   }
 });

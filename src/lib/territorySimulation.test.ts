@@ -7,13 +7,76 @@ import { simulationComparisonPoints, simulationPresentationFeatures } from './te
 import { territoryOverlayPoints } from './territoryOverlayPoints.ts';
 import type { TerritorySimulationComparison } from './territoryApi';
 import type { TerritoryData } from './territoryApi';
-import { agencyComparison, managerAgencies, goodStoreMetrics, storeDistance } from './territorySimulationManagement.ts';
+import { agencyComparison, managerAgencies, goodStoreMetrics, storeDistance, simulationMapManagerSummary } from './territorySimulationManagement.ts';
 import { simulationComparisonRows, simulationComparisonGeometry } from './territorySimulationComparison.ts';
+import { filterSimulationManagers, simulationManagerListRows } from './territorySimulationManagerList.ts';
 
 const options: SimulationOptions = { managerKeys: [1, 2], metrics: ['stores', 'credit', 'business', 'accounting'], priority: 100, preserve: 0, radiusKm: null, relocate: false };
+test('compact manager list filters by seat status and region, sorts indicators, and keeps snapshot values intact', () => {
+  const input = fixture(), result = simulateTerritories(input, { ...options, managerKeys: [1, 2, 3] });
+  input.managers[0].name = 'Água Centro';
+  result.seatAgencies[2] = '4'; result.removedManagerKeys = [3];
+  result.after.forEach(row => { row.stores = row.key === 1 ? 20 : row.key === 2 ? 40 : 0; });
+  const original = structuredClone({ input, result }), rows = simulationManagerListRows(input, result);
+  assert.deepEqual(rows.map(row => row.status), ['maintained', 'changed', 'absorbed']);
+  assert.equal(rows[0].before, result.before[0]); assert.equal(rows[0].after, result.after[0]);
+  assert.deepEqual(filterSimulationManagers(rows, 'agua', 'all', 'name').map(row => row.manager.key), [1]);
+  assert.deepEqual(filterSimulationManagers(rows, 'Região 2', 'changed', 'name').map(row => row.manager.key), [2]);
+  assert.deepEqual(filterSimulationManagers(rows, '', 'absorbed', 'name').map(row => row.manager.key), [3]);
+  assert.deepEqual(filterSimulationManagers(rows, '', 'all', 'stores').map(row => row.manager.key), [2, 1, 3]);
+  assert.deepEqual({ input, result }, original);
+});
+
+test('Sedes exports maintained/changed/absorbed status and measured driving km without inventing missing routes', async () => {
+  const input = fixture(), result = simulateTerritories(input, { ...options, relocate: true });
+  const changed = Number(Object.keys(result.seatAgencies)[0]);
+  assert.ok(changed > 0);
+  const routes: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { chave_supervisao: changed, distanceKm: 185.99275 },
+    geometry: { type: 'LineString', coordinates: [[-48, -23], [-47, -22]] } }] };
+  const workbook = await buildTerritorySimulationWorkbook(input, result, routes), page = workbook.getWorksheet('Sedes')!;
+  const headers = new Map<string, number>(); page.getRow(1).eachCell((cell, index) => headers.set(String(cell.value), index));
+  const row = page.getRow(result.after.findIndex(manager => manager.key === changed) + 2);
+  assert.equal(row.getCell(headers.get('Situação da sede')!).value, 'Trocada');
+  assert.equal(row.getCell(headers.get('Distância da troca de sede (km · carro)')!).value, 185.99275);
+  assert.equal(row.getCell(headers.get('Distância da troca de sede (km · carro)')!).numFmt, '#,##0.0');
+  const withoutRoutes = await buildTerritorySimulationWorkbook(input, result), missing = withoutRoutes.getWorksheet('Sedes')!.getRow(row.number);
+  assert.equal(missing.getCell(headers.get('Distância da troca de sede (km · carro)')!).value, null);
+  assert.equal(missing.getCell(headers.get('Situação da rota')!).value, 'Indisponível');
+  const kept = await buildTerritorySimulationWorkbook(input, simulateTerritories(input, options));
+  assert.equal(kept.getWorksheet('Sedes')!.getCell(2, headers.get('Situação da sede')!).value, 'Mantida');
+  const absorbed = await buildTerritorySimulationWorkbook(input, { ...result, removedManagerKeys: [changed] }, routes);
+  assert.equal(absorbed.getWorksheet('Sedes')!.getCell(row.number, headers.get('Situação da sede')!).value, 'Absorvida');
+  assert.equal(absorbed.getWorksheet('Sedes')!.getCell(row.number, headers.get('Distância da troca de sede (km · carro)')!).value, null);
+});
+
+test('map focus summary reuses the manager before/after values, moves and seat identities', () => {
+  const input = fixture();
+  input.managers[0].seatAgencyId = '1'; input.managers[0].seatAgencyName = 'Agência atual';
+  const result = simulateTerritories(input, options);
+  result.seatAgencies[1] = '2';
+  const summary = simulationMapManagerSummary(input, result, 1)!;
+  assert.equal(summary.before, result.before.find(row => row.key === 1));
+  assert.equal(summary.after, result.after.find(row => row.key === 1));
+  const portfolio = managerAgencies(input.agencies.filter(agency => result.assignments[agency.id] != null).map(agency => agencyComparison(agency, input, result)), 1);
+  assert.equal(summary.received, portfolio.filter(row => row.movement === 'received').length);
+  assert.equal(summary.ceded, portfolio.filter(row => row.movement === 'ceded').length);
+  assert.equal(summary.currentSeat, '1 - Agência atual');
+  assert.equal(summary.proposedSeat, '2 - Agência 2');
+  assert.equal(simulationMapManagerSummary(input, result, 999), null);
+  assert.equal(simulationMapManagerSummary(input, { ...result, removedManagerKeys: [1] }, 1)?.proposedSeat, 'Gerência absorvida');
+});
+
+test('comparison keeps all selected proposed regions available for map selection while focusing one', () => {
+  const fc = (keys: number[]): GeoJSON.FeatureCollection => ({ type: 'FeatureCollection', features: keys.map(key => ({ type: 'Feature',
+    properties: { chave_supervisao: key }, geometry: { type: 'Polygon', coordinates: [] } })) });
+  const proposed = { areas: fc([1, 2, 3]) } as TerritoryData;
+  const comparison = { mode: 'compare', proposed, currentLinks: fc([]), proposedLinks: fc([]), changes: fc([]) } as unknown as TerritorySimulationComparison;
+  assert.deepEqual(simulationPresentationFeatures(comparison, [1, 2], 1).areas.features.map(feature => feature.properties?.chave_supervisao), [1, 2]);
+});
+
 function fixture(): SimulationData {
   return { period: 202610, productionPeriods: [202609, 202610], available: true, productionAvailable: true, municipalities: { type: 'FeatureCollection', features: [] },
-    managers: [1, 2, 3].map(key => ({ key, name: `Gerente ${key}`, person: `Pessoa ${key}`, coordinator: `Coordenador ${key}`, areaManager: `Gestor ${key}`, seat: [-48, -23] })),
+    managers: [1, 2, 3].map(key => ({ key, name: `Gerente ${key}`, person: `Pessoa ${key}`, coordinator: `Coordenador ${key}`, areaManager: `Gestor ${key}`, coordinatorRegion: `Comercial III ${key}`, areaRegion: `Região ${key}`, seat: [-48, -23] })),
     agencies: [10, 5, 3, 2, 4].map((count, index) => ({ id: String(index + 1), name: `Agência ${index + 1}`, owner: index < 3 ? 1 : index === 3 ? 2 : 3,
       locked: false, position: [-48 + (index + 1) / 1000, -23], stores: Array.from({ length: count }, (_, n) => ({ id: `${index + 1}-${n}`, name: `Loja ${index}-${n}`, agencyId: String(index + 1), municipalityCode: '3550308',
         position: [-48 + (index + 1) / 1000, -23], credit: 100 + n, business: 10 + n, accounting: 200 + n, months: 2 })) })),
@@ -109,8 +172,8 @@ test('Excel compares current and simulated quantities side by side, matched by m
     const manager = input.managers.find(manager => manager.key === after.key)!;
     assert.equal(row.getCell(headers.get('Ger. Comercial')!).value, manager.name);
     assert.equal(row.getCell(headers.get('Gerente comercial')!).value, manager.person);
-    assert.equal(row.getCell(headers.get('Ger. Comercial III')!).value, manager.coordinator);
-    assert.equal(row.getCell(headers.get('Ger. Gestão')!).value, manager.areaManager);
+    assert.equal(row.getCell(headers.get('Ger. Comercial III')!).value, manager.coordinatorRegion);
+    assert.equal(row.getCell(headers.get('Ger. Gestão')!).value, manager.areaRegion);
     for (const [currentHeader, simulatedHeader, read] of comparisons) {
       assert.equal(row.getCell(headers.get(currentHeader)!).value, read(before));
       assert.equal(row.getCell(headers.get(simulatedHeader)!).value, read(after));
@@ -138,8 +201,8 @@ test('Excel compares current and simulated quantities side by side, matched by m
         ['Ger. Comercial simulado', 'Ger. Comercial III simulado', 'Ger. Gestão simulado'],
       ]) {
         const manager = input.managers.find(manager => manager.name === row.getCell(columns.get(supervision)!).value)!;
-        assert.equal(row.getCell(columns.get(coordinator)!).value, manager.coordinator);
-        assert.equal(row.getCell(columns.get(areaManager)!).value, manager.areaManager);
+        assert.equal(row.getCell(columns.get(coordinator)!).value, manager.coordinatorRegion);
+        assert.equal(row.getCell(columns.get(areaManager)!).value, manager.areaRegion);
       }
     });
   }

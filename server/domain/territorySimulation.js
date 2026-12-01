@@ -47,6 +47,8 @@ export function prepareTerritorySimulation(snapshot, production, ownership, peri
     const key = Number(row.chaveSupervisao);
     if (!managers.has(key)) managers.set(key, { key, name: row.nomeSupervisao, person: row.nomeGerenteComercial || '',
       coordinator: String(row.nomeCoordenador || '').trim(), areaManager: String(row.nomeGerenteArea || '').trim(),
+      coordinatorRegion: String(row.nomeCoordenacao || '').trim(), areaRegion: String(row.nomeGerenciaArea || '').trim(),
+      coordinatorKey: Number(row.chaveCoordenacao) || undefined,
       areaManagerKey: Number(row.chaveGerenciaArea) || undefined,
       seatAgencyId: row.codAgSede == null ? null : String(row.codAgSede), seatAgencyName: String(row.nomeAgSede || '').trim(),
       seats: new Map() });

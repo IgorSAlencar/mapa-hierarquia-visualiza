@@ -7,7 +7,7 @@ import './TerritorySimulationHelp.css';
 interface Props {
   settings: {
     periods?: number[]; metrics: SimulationMetric[]; priority: number; preserve: number; radius: string;
-    relocate: boolean; reduceManagers: boolean; minimumManagers: number; tolerance: string; ignoreOutliers: boolean;
+    relocate: boolean; reduceManagers: boolean; minimumManagers: number | null; maximumManagers: number | null; tolerance: string; ignoreOutliers: boolean;
   };
 }
 const period = (value: number) => `${String(value % 100).padStart(2, '0')}/${Math.floor(value / 100)}`;
@@ -23,7 +23,7 @@ export default function TerritorySimulationHelp({ settings }: Props) {
         <section className="tsh-current" aria-label="Ajustes atuais da simulação"><h3>Seus ajustes atuais</h3>
           <p>{settings.metrics.length ? settings.metrics.map(metric => simulationMetricLabels[metric]).join(' · ') : 'Nenhum critério selecionado'}</p>
           <dl><div><dt>Equilíbrio</dt><dd>{settings.priority}%</dd></div><div><dt>Preservar carteira</dt><dd>{settings.preserve}%</dd></div><div><dt>Raio máximo</dt><dd>{settings.radius.trim() ? `${settings.radius} km` : 'Maior distância atual'}</dd></div></dl>
-          <p>Sede: {settings.relocate ? 'pode mudar' : 'mantida'} · Redução de gerências: {settings.reduceManagers ? `permitida, mínimo ${settings.minimumManagers}, tolerância ${settings.tolerance || 'não informada'}%` : 'desligada'} · Coordenadas suspeitas: {settings.ignoreOutliers ? 'fora das distâncias' : 'incluídas nas distâncias'}.</p>
+          <p>Sede: {settings.relocate ? 'pode mudar' : 'mantida'} · Redução de gerências: {settings.reduceManagers ? `permitida, mínimo ${settings.minimumManagers ?? 'automático'}, máximo ${settings.maximumManagers ?? 'não informado'}, tolerância ${settings.tolerance || 'não informada'}%` : 'desligada'} · Coordenadas suspeitas: {settings.ignoreOutliers ? 'fora das distâncias' : 'incluídas nas distâncias'}.</p>
         </section>
 
         <details open><summary>Quais lojas e meses entram no cálculo?</summary><div>
@@ -65,7 +65,8 @@ export default function TerritorySimulationHelp({ settings }: Props) {
           <p>Uma gerência protegida não é absorvida, mas ainda pode receber ou ceder agências durante o equilíbrio das carteiras.</p>
           <p>A referência é <strong>total de lojas da Ger. Gestão no escopo ÷ gerências que permanecerem</strong>. As gerências não participantes continuam contadas, com suas carteiras fixas.</p>
           <p>O limite por gerente é essa média acrescida da tolerância, arredondado para cima. Exemplo: 1.000 lojas ÷ 5 gerências = 200; com 20% de tolerância, o teto é 240 lojas. A média é recalculada após cada redução.</p>
-          <p>Como as agências são indivisíveis, a divisão pode não ficar exata. O mínimo solicitado é uma referência para a busca: ela pode manter mais gerências se não encontrar uma redução viável dentro dos limites.</p>
+          <p><strong>Mínimo e máximo são opcionais</strong> e contam apenas os participantes selecionados. Sem preencher, a busca tenta reduzir até onde for viável. O mínimo é um piso: pode manter mais gerências se não encontrar outra redução.</p>
+          <p>Com máximo informado, a busca para ao atingir esse teto, preservando a maior equipe dentro dele. O mínimo não pode ser maior que o máximo. Se não encontrar uma proposta dentro do teto respeitando os outros critérios, a simulação informa que o limite não foi atingido, em vez de apresentar uma quantidade maior como válida.</p>
         </div></details>
 
         <details><summary>Como interpretar o índice e o resultado?</summary><div>

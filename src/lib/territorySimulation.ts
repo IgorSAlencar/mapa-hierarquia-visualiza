@@ -17,6 +17,8 @@ export interface SimulationAgency { id: string; name: string; owner: number; own
 export interface SimulationManager {
   key: number; name: string; person: string; seat: Position | null;
   coordinator?: string; areaManager?: string; seatAgencyId?: string | null; seatAgencyName?: string;
+  coordinatorRegion?: string; areaRegion?: string;
+  coordinatorKey?: number;
   areaManagerKey?: number;
 }
 export interface SimulationData {
@@ -26,7 +28,7 @@ export interface SimulationData {
 }
 export interface SimulationOptions {
   managerKeys: number[]; metrics: SimulationMetric[]; priority: number; preserve: number; radiusKm: number | null; relocate: boolean;
-  reduceManagers?: boolean; minimumManagers?: number; protectedManagerKeys?: number[]; storeTolerancePercent?: number;
+  reduceManagers?: boolean; minimumManagers?: number; maximumManagers?: number; protectedManagerKeys?: number[]; storeTolerancePercent?: number;
   ignoreCoordinateOutliers?: boolean;
 }
 export interface ManagerSimulationStats {
@@ -240,15 +242,22 @@ function simulateTerritoriesBase(data: SimulationData, options: SimulationOption
 
 export function simulateTerritories(data: SimulationData, options: SimulationOptions): SimulationResult {
   const keys = [...new Set(options.managerKeys)];
-  if (options.reduceManagers && (!Number.isInteger(options.minimumManagers ?? Math.max(1, keys.length - 1))
-    || (options.minimumManagers ?? 1) < 1 || (options.minimumManagers ?? 1) > keys.length
+  const minimum = options.minimumManagers ?? 1;
+  const maximum = options.maximumManagers ?? keys.length;
+  const maximumLabel = `${maximum} ${maximum === 1 ? 'gerência' : 'gerências'}`;
+  if (options.reduceManagers && (!Number.isInteger(minimum) || minimum < 1 || minimum > keys.length
+    || !Number.isInteger(maximum) || maximum < 1 || maximum > keys.length || minimum > maximum
     || !Number.isFinite(options.storeTolerancePercent ?? 20) || (options.storeTolerancePercent ?? 20) < 0 || (options.storeTolerancePercent ?? 20) > 100
-    || (options.protectedManagerKeys ?? []).some(key => !keys.includes(key)))) throw new Error('Revise o mínimo de gerências, a tolerância e as gerências protegidas.');
+    || (options.protectedManagerKeys ?? []).some(key => !keys.includes(key)))) throw new Error('Revise os limites de gerências: o mínimo deve ser menor ou igual ao máximo, ambos entre 1 e o total selecionado. Verifique também a tolerância e as gerências protegidas.');
+  if (options.reduceManagers && options.maximumManagers != null && new Set(options.protectedManagerKeys ?? []).size > maximum) {
+    throw new Error(`O máximo de ${maximumLabel} é menor que a quantidade de gerências protegidas. Aumente o máximo ou ajuste as proteções.`);
+  }
   // Keep a full-team alternative when consolidation is infeasible; never discard a portfolio.
   let current = simulateTerritoriesBase(data, options);
   if (options.reduceManagers) {
-    const minimum = options.minimumManagers ?? Math.max(1, keys.length - 1);
-    while (current.activeManagerKeys.length > minimum) {
+    // Stop at an explicit ceiling; without one, reduce as far as feasible above the optional floor.
+    const target = options.maximumManagers == null ? minimum : maximum;
+    while (current.activeManagerKeys.length > target) {
       const plans = consolidationPlans(data, options, current);
       let next: SimulationResult | null = null;
       for (const plan of plans.slice(0, 8)) {
@@ -266,7 +275,10 @@ export function simulateTerritories(data: SimulationData, options: SimulationOpt
     }
     current.options = { ...options, managerKeys: current.options.managerKeys };
     current.capacity = [...simulationCapacity(data, options, current.activeManagerKeys)].map(([key, limits]) => ({ key, ...limits }));
-    if (current.activeManagerKeys.length > minimum) current.warnings.push('A busca não encontrou outra redução respeitando raio, média de lojas por Ger. Gestão, tolerância, agências inteiras e gerências protegidas.');
+    if (options.maximumManagers != null && current.activeManagerKeys.length > maximum) {
+      throw new Error(`A busca não encontrou uma proposta com no máximo ${maximumLabel}. A alternativa encontrada mantém ${current.activeManagerKeys.length}. Revise o máximo, o raio, a tolerância ou as gerências protegidas; as agências permanecem inteiras e dentro da mesma Ger. Gestão.`);
+    }
+    if (current.activeManagerKeys.length > target) current.warnings.push('A busca não encontrou outra redução respeitando raio, média de lojas por Ger. Gestão, tolerância, agências inteiras e gerências protegidas.');
     if (current.removedManagerKeys.length) current.warnings.push('Gerências absorvidas somente na proposta. O índice de equilíbrio não mede capacidade de atendimento nem comprova necessidade de atenção.');
   }
   if (current.coordinateOutliers.length) current.warnings.push(`${current.coordinateOutliers.length} ${current.coordinateOutliers.length === 1 ? 'loja com coordenada suspeita' : 'lojas com coordenadas suspeitas'}: ${options.ignoreCoordinateOutliers ? 'fora dos cálculos de distância' : 'somente sinalização, sem exclusão das distâncias'}. Totais, produção, vínculos e posições no mapa foram preservados. Revise o cadastro antes de decisões operacionais.`);

@@ -2,8 +2,9 @@ import type { ManagerSimulationStats, SimulationData, SimulationResult } from '.
 import { simulationMetricLabels, straightLineKm } from './territorySimulation.ts';
 import { simulationDistanceAudit } from './territorySimulationCoordinates.ts';
 import { ACCOUNTING_BREAK_EVEN_TARGET, BUSINESS_BREAK_EVEN_TARGET } from '../../shared/storeBreakEven.js';
+import { loadTerritorySeatRoutes, simulationSeatRouteCandidates } from './territorySeatRoutes.ts';
 
-export async function buildTerritorySimulationWorkbook(input: SimulationData, result: SimulationResult) {
+export async function buildTerritorySimulationWorkbook(input: SimulationData, result: SimulationResult, seatRoutes?: GeoJSON.FeatureCollection) {
   const module = await import('exceljs');
   const ExcelJS = module.default ?? module;
   const workbook = new ExcelJS.Workbook();
@@ -12,7 +13,7 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
   const identityHeaders = ['Ger. Gestão', 'Ger. Comercial III', 'Ger. Comercial', 'Gerente comercial'];
   const identity = (key: number) => {
     const manager = input.managers.find(row => row.key === key);
-    return [manager?.areaManager || null, manager?.coordinator || null, name(key), manager?.person || null];
+    return [manager?.areaRegion || null, manager?.coordinatorRegion || null, name(key), manager?.person || null];
   };
   const pairedIdentityHeaders = [
     'Ger. Gestão atual', 'Ger. Comercial III atual', 'Ger. Comercial atual', 'Gerente comercial atual',
@@ -41,6 +42,8 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
     ['Prioridade de equilíbrio (%)', result.options.priority, null], ['Preservação da carteira (%)', result.options.preserve, null],
     ['Raio máximo (km)', result.radiusKm, null], ['Natureza', 'Estudo de redistribuição. A carteira real não foi alterada.', null],
     ['Permitir redução de gerências', 'Não', result.options.reduceManagers ? 'Sim' : 'Não'],
+    ['Mínimo de gerências solicitado (participantes)', null, result.options.reduceManagers ? result.options.minimumManagers ?? 'Automático' : null],
+    ['Máximo de gerências solicitado (participantes)', null, result.options.reduceManagers ? result.options.maximumManagers ?? 'Não informado' : null],
     ['Gerências absorvidas', 0, result.removedManagerKeys.length],
     ['Tolerância sobre a média por Ger. Gestão (%)', null, result.options.reduceManagers ? result.options.storeTolerancePercent ?? 20 : null],
     ['Coordenadas suspeitas', result.coordinateOutliers.length, result.coordinateOutliers.length],
@@ -51,7 +54,8 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
     ...Object.entries(result.thresholds).map(([metric, threshold]) => [`P75 · ${simulationMetricLabels[metric as keyof typeof simulationMetricLabels]}`, Number.isFinite(threshold) ? threshold : null, null] as (string | number | null)[]),
     ...result.warnings.map(warning => ['Observação', warning, null] as (string | number | null)[]),
   ]);
-  const quantityIndicators = new Set(['Gerentes participantes', 'Agências participantes', 'Lojas ativas participantes', 'Agências movidas', 'Sedes alteradas']);
+  const quantityIndicators = new Set(['Gerentes participantes', 'Agências participantes', 'Lojas ativas participantes', 'Agências movidas', 'Sedes alteradas',
+    'Mínimo de gerências solicitado (participantes)', 'Máximo de gerências solicitado (participantes)']);
   workbook.getWorksheet('Resumo')!.getColumn(1).width = 34;
   workbook.getWorksheet('Resumo')!.eachRow(row => {
     if (quantityIndicators.has(String(row.getCell(1).value))) { row.getCell(2).numFmt = '#,##0'; row.getCell(3).numFmt = '#,##0'; }
@@ -99,10 +103,30 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
   const agencies = input.agencies.filter(a => result.assignments[a.id] != null);
   sheet('Movimentações', ['Agência', 'Nome', ...pairedIdentityHeaders, 'Lojas ativas'], agencies.filter(a => result.assignments[a.id] !== a.owner)
     .map(a => [a.id, a.name, ...identity(a.owner), ...identity(result.assignments[a.id]), a.stores.length]));
-  sheet('Sedes', [...identityHeaders, 'Agência sugerida', 'Longitude atual', 'Latitude atual', 'Longitude simulada', 'Latitude simulada'], result.after.map(row => {
-    const current = input.managers.find(m => m.key === row.key)?.seat;
-    return [...identity(row.key), result.removedManagerKeys.includes(row.key) ? 'Gerência absorvida na proposta' : result.seatAgencies[row.key] ?? 'Sede atual mantida', current?.[0] ?? null, current?.[1] ?? null, ...(result.seats[row.key] ?? [null, null])];
+  const drivingDistances = new Map((seatRoutes?.features ?? []).filter(feature => typeof feature.properties?.distanceKm === 'number'
+    && Number.isFinite(feature.properties.distanceKm) && feature.properties.distanceKm >= 0)
+    .map(feature => [Number(feature.properties!.chave_supervisao), Number(feature.properties!.distanceKm)]));
+  sheet('Sedes', [...identityHeaders, 'Situação da sede', 'Agência atual', 'Nome agência atual', 'Agência sugerida', 'Nome agência sugerida',
+    'Distância da troca de sede (km · carro)', 'Situação da rota', 'Longitude atual', 'Latitude atual', 'Longitude simulada', 'Latitude simulada'], result.after.map(row => {
+    const manager = input.managers.find(m => m.key === row.key)!;
+    const current = manager.seat, absorbed = result.removedManagerKeys.includes(row.key), changed = result.seatAgencies[row.key] != null && !absorbed;
+    const suggested = input.agencies.find(agency => agency.id === result.seatAgencies[row.key]);
+    const distance = changed ? drivingDistances.get(row.key) ?? null : null;
+    return [...identity(row.key), absorbed ? 'Absorvida' : changed ? 'Trocada' : 'Mantida', manager.seatAgencyId ?? null, manager.seatAgencyName || null,
+      absorbed ? null : result.seatAgencies[row.key] ?? manager.seatAgencyId ?? null, absorbed ? null : suggested?.name || manager.seatAgencyName || null,
+      distance, !changed ? 'Não se aplica' : distance == null ? 'Indisponível' : 'Calculada · carro (Mapbox)',
+      current?.[0] ?? null, current?.[1] ?? null, ...(result.seats[row.key] ?? [null, null])];
   }));
+  const seatsSheet = workbook.getWorksheet('Sedes')!;
+  seatsSheet.getRow(1).height = 42;
+  seatsSheet.getRow(1).eachCell(cell => { cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; });
+  seatsSheet.eachRow((row, index) => {
+    if (index === 1) return;
+    const status = row.getCell(5);
+    status.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: status.value === 'Trocada' ? 'FFFEF3C7' : status.value === 'Mantida' ? 'FFD1FAE5' : 'FFE2E8F0' } };
+    status.alignment = { horizontal: 'center', vertical: 'middle' };
+    row.getCell(10).numFmt = '#,##0.0';
+  });
   sheet('Lojas', ['Loja', 'Nome', 'Agência', 'Município', ...pairedIdentityHeaders, 'Crédito médio', 'Negócios médios', 'Contábeis médias', 'Ativo no ponto de equilíbrio (média mensal)', 'Meses com registro', 'Distância atual (km)', 'Distância simulada (km)', 'Qualidade da coordenada', 'Uso nos cálculos de distância'],
     agencies.flatMap(a => a.stores.map(store => {
       const current = input.managers.find(m => m.key === a.owner)?.seat;
@@ -121,8 +145,17 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
   return workbook;
 }
 
-export async function downloadTerritorySimulation(input: SimulationData, result: SimulationResult) {
-  const workbook = await buildTerritorySimulationWorkbook(input, result);
+export async function downloadTerritorySimulation(input: SimulationData, result: SimulationResult, onRoutesProgress?: (completed: number, total: number) => void) {
+  const candidates = simulationSeatRouteCandidates(input, result);
+  let seatRoutes: GeoJSON.FeatureCollection | undefined;
+  if (candidates.length) {
+    onRoutesProgress?.(0, candidates.length);
+    const { fetchDrivingRoute } = await import('./mapboxDirections');
+    const loaded = await loadTerritorySeatRoutes(candidates, (key, coordinates) => fetchDrivingRoute(key, coordinates, { retryFailed: true }),
+      { onProgress: progress => onRoutesProgress?.(progress.completed, candidates.length) });
+    seatRoutes = loaded.data;
+  }
+  const workbook = await buildTerritorySimulationWorkbook(input, result, seatRoutes);
   const buffer = await workbook.xlsx.writeBuffer();
   const url = URL.createObjectURL(new Blob([new Uint8Array(buffer)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   const link = document.createElement('a'); link.href = url; link.download = `simulacao-territorio-${input.period}.xlsx`;

@@ -42,6 +42,7 @@ export interface TerritorySimulationComparison {
   proposedLinks: GeoJSON.FeatureCollection;
   changes: GeoJSON.FeatureCollection;
   showLinks: boolean;
+  seatRoutes?: GeoJSON.FeatureCollection;
 }
 export interface TerritoryMapState { data: TerritoryData | null; selectedKeys: number[]; showAllPoints?: boolean; presentation?: 'performance' | 'simulation'; filterKey?: string; simulationLinks?: GeoJSON.FeatureCollection; simulationComparison?: TerritorySimulationComparison }
 export interface TerritoryFocus { key: number; tick: number }

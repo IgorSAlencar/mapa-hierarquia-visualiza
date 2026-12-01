@@ -33,3 +33,27 @@ export function managerAgencies(rows: AgencyComparison[], key: number): (AgencyC
     movement: row.agency.owner !== key ? 'received' : row.nextOwner !== key ? 'ceded' : 'maintained',
   }));
 }
+
+/** A lightweight view of the same frozen values used by the manager drill-down. */
+export function simulationMapManagerSummary(input: SimulationData, result: SimulationResult, key: number | null | undefined) {
+  const manager = input.managers.find(row => row.key === key);
+  const before = result.before.find(row => row.key === key), after = result.after.find(row => row.key === key);
+  if (!manager || !before || !after) return null;
+  let received = 0, ceded = 0;
+  for (const agency of input.agencies) {
+    const next = result.assignments[agency.id];
+    if (next == null || next === agency.owner) continue;
+    if (next === key) received++;
+    if (agency.owner === key) ceded++;
+  }
+  const seat = (id: string | null | undefined, name?: string) => id ? [id, name].filter(Boolean).join(' - ') : 'Agência não informada';
+  const suggested = input.agencies.find(row => row.id === result.seatAgencies[manager.key]);
+  const absorbed = result.removedManagerKeys.includes(manager.key);
+  return { manager, before, after, received, ceded, absorbed, productionAvailable: input.productionAvailable,
+    periods: input.productionPeriods, currentSeat: seat(manager.seatAgencyId, manager.seatAgencyName),
+    proposedSeat: absorbed ? 'Gerência absorvida' : suggested ? seat(suggested.id, suggested.name) : seat(manager.seatAgencyId, manager.seatAgencyName),
+    seatChanged: Boolean(suggested), thresholds: result.thresholds,
+    ignoredCoordinates: input.agencies.filter(agency => agency.owner === key).flatMap(agency => agency.stores)
+      .filter(store => result.excludedDistanceStoreIds.includes(store.id)).length };
+}
+export type SimulationMapManagerSummary = NonNullable<ReturnType<typeof simulationMapManagerSummary>>;

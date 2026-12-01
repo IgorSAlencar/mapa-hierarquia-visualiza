@@ -32,7 +32,9 @@ export function simulationPresentationFeatures(comparison: TerritorySimulationCo
   const changes = comparison.changes.features.filter(feature => comparison.mode === 'current' ? visible.has(Number(feature.properties?.currentKey))
     : comparison.mode === 'proposed' ? visible.has(Number(feature.properties?.proposedKey))
       : visible.has(Number(feature.properties?.currentKey)) || visible.has(Number(feature.properties?.proposedKey)));
-  const areas = comparison.mode === 'compare' ? comparison.proposed.areas.features.filter(included) : [];
+  // Keep other selected regions clickable while one manager is in focus.
+  const selected = new Set(keys);
+  const areas = comparison.mode === 'compare' ? comparison.proposed.areas.features.filter(feature => selected.has(Number(feature.properties?.chave_supervisao))) : [];
   return { links: { type: 'FeatureCollection' as const, features }, changes: { type: 'FeatureCollection' as const, features: changes },
     areas: { type: 'FeatureCollection' as const, features: areas } };
 }

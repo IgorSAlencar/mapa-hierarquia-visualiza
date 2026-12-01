@@ -1365,6 +1365,8 @@ const MANAGER_CIRCLE_LAYER_IDS = [
 const MARKER_LAYER_STACK_BOTTOM_TO_TOP = [
   'territory-simulation-links-current',
   'territory-simulation-links',
+  'territory-seat-routes-casing',
+  'territory-seat-routes-line',
   'territory-simulation-current-halo',
   'territory-simulation-proposed-halo',
   'region-overlay-lojas-cir',
@@ -1380,6 +1382,7 @@ const MARKER_LAYER_STACK_BOTTOM_TO_TOP = [
   'structure-people-circles',
   'territory-simulation-seats',
   'territory-simulation-seat-badge',
+  'territory-seat-routes-label',
   ...PLANNER_PRIORITY_BADGE_LAYER_IDS,
   'region-overlay-lojas-blocked-badge',
   'region-overlay-lojas-closed-badge',

@@ -27,6 +27,10 @@ import TerritorySimulationDialog from './TerritorySimulationDialog';
 import TerritorySimulationPreviewControls from './TerritorySimulationPreviewControls';
 import { territorySimulationChanges, territorySimulationCurrent, territorySimulationLinks } from '@/lib/territorySimulationMap';
 import type { TerritorySimulationView } from '@/lib/territoryApi';
+import { useTerritorySeatRoutes } from '@/hooks/useTerritorySeatRoutes';
+import type { SimulationData, SimulationResult } from '@/lib/territorySimulation';
+import { simulationMapManagerSummary } from '@/lib/territorySimulationManagement';
+import TerritorySimulationManagerList from './TerritorySimulationManagerList';
 
 interface Props {
   onBack: () => void;
@@ -42,6 +46,7 @@ interface Props {
 const format = (value: number) => value.toLocaleString('pt-BR');
 const formatKm = (value: number | null | undefined) => value == null ? '—' : `${value.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km`;
 type Sort = 'storeCount' | 'municipalityCount' | 'agencyCount' | 'nome' | 'averageKm' | 'maximumKm' | 'minimumKm';
+const EMPTY_SEAT_ROUTES: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 
 export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus, onSelect, onExpandedChange, shared, mapError }: Props) {
   const { user } = useAuth();
@@ -52,16 +57,18 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
   const [sort, setSort] = useState<Sort>('storeCount');
   const [selected, setSelected] = useState<number[]>([]);
   const [showAllPoints, setShowAllPoints] = useState(false);
-  const [simulationOpen, setSimulationOpen] = useState(false);
-  const [simulationPreview, setSimulationPreview] = useState<{ source: TerritoryData; current: TerritoryData; data: TerritoryData; links: GeoJSON.FeatureCollection; currentLinks: GeoJSON.FeatureCollection; changes: GeoJSON.FeatureCollection; previousSelected: number[]; previousPoints: boolean } | null>(null);
+  const [simulationSession, setSimulationSession] = useState<{ scopeKey: string; base: TerritoryData } | null>(null);
+  const [simulationPreview, setSimulationPreview] = useState<{ scopeKey: string; input: SimulationData; result: SimulationResult; current: TerritoryData; data: TerritoryData; links: GeoJSON.FeatureCollection; currentLinks: GeoJSON.FeatureCollection; changes: GeoJSON.FeatureCollection; previousSelected: number[]; previousPoints: boolean } | null>(null);
   const [simulationView, setSimulationView] = useState<TerritorySimulationView>('proposed');
   const [simulationShowLinks, setSimulationShowLinks] = useState(false);
+  const [simulationShowSeatRoutes, setSimulationShowSeatRoutes] = useState(false);
   const [calendar, setCalendar] = useState(territoryCalendarKey);
   const forceRefresh = useRef(false);
   const selectionScope = useRef('');
   const optionsRef = useRef<TerritoryData['options']>({ gerencias: [], coordenacoes: [] });
+  const scopeKey = JSON.stringify([user?.funcional, user?.role, user?.isAdmin, user?.scope, calendar, ga, coord]);
   const query = useQuery({
-    queryKey: ['territories', user?.funcional, user?.role, user?.isAdmin, calendar, ga, coord],
+    queryKey: ['territories', user?.funcional, user?.role, user?.isAdmin, user?.scope, calendar, ga, coord],
     queryFn: ({ signal }) => {
       const refresh = forceRefresh.current;
       forceRefresh.current = false;
@@ -71,11 +78,18 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
     refetchOnMount: 'always', retry: false,
   });
   const sourceData = query.isError ? undefined : query.data;
-  const previewActive = simulationPreview?.source === sourceData && simulationPreview !== null;
+  // A preview belongs to its scope and frozen baseline, not a background query's object identity.
+  const previewActive = simulationPreview !== null && simulationPreview.scopeKey === scopeKey;
   const data = previewActive ? simulationView === 'proposed' ? simulationPreview.data : simulationPreview.current : sourceData;
+  const focusedSummary = useMemo(() => previewActive && simulationPreview && focus && selected.includes(focus.key)
+    ? simulationMapManagerSummary(simulationPreview.input, simulationPreview.result, focus.key) : null,
+    [previewActive, simulationPreview, focus, selected]);
+  const seatRoutes = useTerritorySeatRoutes(simulationPreview?.currentLinks, simulationPreview?.links, selected, focus?.key,
+    previewActive && (simulationShowSeatRoutes || focusedSummary?.seatChanged === true));
+  const visibleSeatRoutes = simulationShowSeatRoutes ? seatRoutes.data : EMPTY_SEAT_ROUTES;
+  const focusedSeatDistance = seatRoutes.data.features.find(feature => feature.properties?.chave_supervisao === focusedSummary?.manager.key)?.properties?.distanceKm;
   if (data) optionsRef.current = data.options;
   const options = data?.options ?? optionsRef.current;
-  const scopeKey = JSON.stringify([calendar, ga, coord]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setCalendar(territoryCalendarKey()), 30_000);
@@ -83,8 +97,8 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
   }, []);
   useEffect(() => { onExpandedChange(!minimized); }, [minimized, onExpandedChange]);
   useEffect(() => {
-    if (shared) setMinimized(false);
-  }, [shared]);
+    if (shared && !previewActive) setMinimized(false);
+  }, [shared, previewActive]);
   useEffect(() => {
     if (!data) { onMapChange(null); return; }
     if (selectionScope.current !== scopeKey) {
@@ -95,8 +109,9 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
     onMapChange({ data, selectedKeys: selected, showAllPoints, filterKey: scopeKey + (previewActive ? ':simulation' : ''),
       ...(previewActive ? { presentation: 'simulation', simulationLinks: simulationView === 'current' ? simulationPreview.currentLinks : simulationPreview.links,
         simulationComparison: { mode: simulationView, current: simulationPreview.current, proposed: simulationPreview.data,
-          currentLinks: simulationPreview.currentLinks, proposedLinks: simulationPreview.links, changes: simulationPreview.changes, showLinks: simulationShowLinks } } : {}) });
-  }, [data, scopeKey, selected, showAllPoints, previewActive, simulationPreview, simulationView, simulationShowLinks, onMapChange]);
+          currentLinks: simulationPreview.currentLinks, proposedLinks: simulationPreview.links, changes: simulationPreview.changes,
+          showLinks: simulationShowLinks, seatRoutes: visibleSeatRoutes } } : {}) });
+  }, [data, scopeKey, selected, showAllPoints, previewActive, simulationPreview, simulationView, simulationShowLinks, visibleSeatRoutes, onMapChange]);
   useEffect(() => () => onMapChange(null), [onMapChange]);
 
   const rows = useMemo(() => {
@@ -124,18 +139,31 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
     setSelected((current) => current.includes(key) ? current : [...current, key]);
     onSelect(key);
   };
-  const refresh = () => { setSimulationPreview(null); forceRefresh.current = true; void query.refetch(); };
+  const refresh = () => { forceRefresh.current = true; void query.refetch(); };
   const endPreview = () => {
     if (!simulationPreview) return;
     setSelected(simulationPreview.previousSelected); setShowAllPoints(simulationPreview.previousPoints); setSimulationPreview(null); setMinimized(false);
   };
   const previewControls = (inline = false) => previewActive && <TerritorySimulationPreviewControls inline={inline} mode={simulationView} showLinks={simulationShowLinks}
-    onMode={setSimulationView} onLinks={setSimulationShowLinks} onEnd={endPreview} onExpand={inline ? undefined : () => setMinimized(false)} />;
+    showSeatRoutes={simulationShowSeatRoutes} seatRoutesLoading={seatRoutes.loading} seatRouteCount={seatRoutes.total} seatRouteFailures={seatRoutes.failed}
+    onSeatRoutes={setSimulationShowSeatRoutes} onRetrySeatRoutes={seatRoutes.retry}
+    focusedSummary={focusedSummary} onClearFocus={() => { if (focus) onSelect(focus.key); }}
+    focusedSeatDistanceKm={typeof focusedSeatDistance === 'number' && Number.isFinite(focusedSeatDistance) ? focusedSeatDistance : null}
+    onMode={setSimulationView} onLinks={setSimulationShowLinks} onEnd={endPreview} onExpand={inline ? undefined : () => setMinimized(current => !current)} />;
   const periodLabel = data ? new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
     .format(new Date(Date.UTC(Math.floor(data.period / 100), data.period % 100 - 1, 1))) : 'mês anterior';
 
-  if (minimized) return <>{previewControls()}<button type="button" onClick={() => setMinimized(false)} aria-label="Reabrir Território de Atuação"
-    className="pointer-events-auto absolute left-0 top-1/2 z-30 flex w-14 -translate-y-1/2 flex-col items-center gap-2 rounded-r-2xl border border-l-0 border-slate-200 bg-white px-2 py-3 text-slate-700 shadow-xl shadow-slate-900/10 transition-colors hover:bg-red-50">
+  const previewManagerList = previewActive && <TerritorySimulationManagerList hidden={minimized} input={simulationPreview.input} result={simulationPreview.result}
+    error={query.error?.message ?? mapError} onRetry={refresh}
+    selected={selected} focusedKey={focus?.key} onSelectedChange={setSelected} onMinimize={() => setMinimized(true)} onSelect={key => {
+      if (simulationPreview.result.removedManagerKeys.includes(key)) setSimulationView('compare');
+      selectTerritory(key);
+    }} />;
+
+  if (previewActive && !minimized) return <>{previewControls()}{previewManagerList}</>;
+
+  if (minimized) return <>{previewControls()}{previewManagerList}<button type="button" onClick={() => setMinimized(false)} aria-label="Reabrir Território de Atuação"
+    className={cn('pointer-events-auto absolute left-0 top-1/2 z-30 flex w-14 -translate-y-1/2 flex-col items-center gap-2 rounded-r-2xl border border-l-0 border-slate-200 bg-white px-2 py-3 text-slate-700 shadow-xl shadow-slate-900/10 transition-colors hover:bg-red-50', previewActive && 'max-md:hidden')}>
     <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#CC092F] text-white"><Layers3 className="h-4 w-4" /></span>
     <span className="rotate-180 text-[10px] font-bold uppercase tracking-[0.12em] [writing-mode:vertical-rl]">Território</span>
     <ChevronRight className="h-4 w-4 text-[#CC092F]" />
@@ -170,11 +198,11 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
       {user?.role !== 'coordenador' && <section aria-label="Filtros do território" className="border-b border-slate-200 bg-white px-4 py-3">
         <div className="grid grid-cols-2 gap-3">
         <label className="min-w-0 text-[10px] font-medium text-slate-600">Gestão
-          <MultiSelectField aria-label="Gerente de Gestão" selectionLabel="regiões" className="mt-1" value={ga} onValueChange={(value) => { setSimulationPreview(null); setGa(value); setCoord([]); }}
+          <MultiSelectField aria-label="Gerente de Gestão" selectionLabel="regiões" className="mt-1" value={ga} onValueChange={(value) => { setSimulationPreview(null); setSimulationSession(null); setGa(value); setCoord([]); }}
             options={options.gerencias.map((item) => ({ value: item.chave, label: item.descricao }))} />
         </label>
         <label className="min-w-0 text-[10px] font-medium text-slate-600">Comercial III
-          <MultiSelectField aria-label="Gerente Comercial III" selectionLabel="coordenações" className="mt-1" value={coord} onValueChange={value => { setSimulationPreview(null); setCoord(value); }}
+          <MultiSelectField aria-label="Gerente Comercial III" selectionLabel="coordenações" className="mt-1" value={coord} onValueChange={value => { setSimulationPreview(null); setSimulationSession(null); setCoord(value); }}
             options={options.coordenacoes.filter((item) => ga.length === 0 || ga.includes(String(item.chaveGerenciaArea))).map((item) => ({ value: item.chave, label: item.descricao }))} />
         </label>
       </div>
@@ -230,7 +258,7 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
               </div>
               <Switch id="territory-all-points" aria-describedby="territory-all-points-description" checked={showAllPoints} onCheckedChange={setShowAllPoints} className="h-[18px] w-8 data-[state=checked]:bg-[#CC092F] [&>span]:h-3.5 [&>span]:w-3.5 [&>span[data-state=checked]]:translate-x-3.5" />
             </div>
-            <button type="button" aria-label="Simular redistribuição" aria-describedby="territory-redistribution-description" onClick={() => setSimulationOpen(true)}
+            <button type="button" aria-label="Simular redistribuição" aria-describedby="territory-redistribution-description" onClick={() => { if (sourceData) setSimulationSession({ scopeKey, base: sourceData }); }}
               className="group flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-red-50/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#CC092F]">
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-red-50 text-[#CC092F]"><Shuffle aria-hidden="true" className="h-3.5 w-3.5" /></span>
               <span className="min-w-0 flex-1">
@@ -275,11 +303,12 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
       </>}
     </div>
     <footer className="shrink-0 border-t border-slate-200 bg-white px-4 py-3"><div className="mb-2 flex gap-4 text-[10px] text-slate-600"><span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-teal-600" />Lojas ativas</span><span className="flex items-center gap-1.5"><img src="/agencia.png" alt="" className="h-4 w-4 object-contain" />Agências</span></div><div className="flex items-start gap-2.5"><span className="mt-0.5 h-4 w-6 shrink-0 rounded border border-slate-300" style={{ backgroundImage: 'repeating-linear-gradient(135deg, transparent, transparent 3px, #64748b 3px, #64748b 4px)' }} /><p className="text-[9px] leading-relaxed text-slate-500"><strong className="font-semibold text-slate-700">Áreas hachuradas</strong> indicam municípios compartilhados. Clique no mapa para ver os responsáveis.</p></div></footer>
-    {simulationOpen && sourceData && <TerritorySimulationDialog base={sourceData} ga={ga} coord={coord} initialSelected={selected}
-      onClose={() => setSimulationOpen(false)} onPreview={(preview, input, result, managerKey) => {
-        setSimulationPreview({ source: sourceData, current: territorySimulationCurrent(input.territory ?? sourceData, input, result), data: preview, links: territorySimulationLinks(input, result, sourceData),
-          currentLinks: territorySimulationLinks(input, result, sourceData, false), changes: territorySimulationChanges(input, result), previousSelected: selected, previousPoints: showAllPoints });
-        setSimulationView(managerKey != null && result.removedManagerKeys.includes(managerKey) ? 'compare' : 'proposed'); setSimulationShowLinks(false);
+    {simulationSession?.scopeKey === scopeKey && <TerritorySimulationDialog key={scopeKey} scopeKey={scopeKey} base={simulationSession.base} ga={ga} coord={coord} initialSelected={selected}
+      onClose={() => setSimulationSession(null)} onPreview={(preview, input, result, managerKey) => {
+        const base = simulationSession.base;
+        setSimulationPreview({ scopeKey, input, result, current: territorySimulationCurrent(input.territory ?? base, input, result), data: preview, links: territorySimulationLinks(input, result, base),
+          currentLinks: territorySimulationLinks(input, result, base, false), changes: territorySimulationChanges(input, result), previousSelected: selected, previousPoints: showAllPoints });
+        setSimulationView(managerKey != null && result.removedManagerKeys.includes(managerKey) ? 'compare' : 'proposed'); setSimulationShowLinks(false); setSimulationShowSeatRoutes(false);
         setSelected(managerKey == null ? result.options.managerKeys : [managerKey]); setShowAllPoints(true); setMinimized(true);
       }} />}
   </aside>;
