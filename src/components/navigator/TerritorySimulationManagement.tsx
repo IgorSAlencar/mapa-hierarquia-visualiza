@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import type { useTerritorySimulationManagementState } from '@/hooks/useTerritorySimulationManagementState';
+import { useEffect, useMemo, useRef } from 'react';
 import { ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, Building2, ChevronRight, Compass, MapPin, Search, Store, Users } from 'lucide-react';
 import { SelectField } from '@/components/ui/select-field';
 import type { TerritoryData } from '@/lib/territoryApi';
@@ -7,8 +8,10 @@ import { agencyComparison, goodStoreMetrics, managerAgencies, storeDistance, typ
 import './TerritorySimulationManagement.css';
 
 interface Props {
-  input: SimulationData; result: SimulationResult; base: TerritoryData; focusedKey: number | null;
+  state: ReturnType<typeof useTerritorySimulationManagementState>; input: SimulationData; result: SimulationResult; base: TerritoryData; focusedKey: number | null;
   onFocus: (key: number | null) => void; onMap: (key: number) => void;
+  onReturnToStates?: () => void;
+  onReturnToExecutive?: () => void;
 }
 const format = (value: number, decimals = 0) => value.toLocaleString('pt-BR', { maximumFractionDigits: decimals });
 const valueText = (value: number | null, kind = '') => value == null ? '—' : kind === 'currency' || kind === 'currencyFull'
@@ -38,11 +41,8 @@ export function ComparisonValue({ before, after, kind = '', label, tabular = fal
   </div>;
 }
 
-export default function TerritorySimulationManagement({ input, result, base, focusedKey, onFocus, onMap }: Props) {
-  const [search, setSearch] = useState(''), [filter, setFilter] = useState('all'), [sort, setSort] = useState('distance');
-  const [agencyId, setAgencyId] = useState<string | null>(null), [storeId, setStoreId] = useState<string | null>(null);
-  const [agencySearch, setAgencySearch] = useState(''), [agencyFilter, setAgencyFilter] = useState('all');
-  const [storeSearch, setStoreSearch] = useState(''), [onlyGood, setOnlyGood] = useState(false), [page, setPage] = useState(1);
+export default function TerritorySimulationManagement({ state, input, result, base, focusedKey, onFocus, onMap, onReturnToStates, onReturnToExecutive }: Props) {
+  const { search, setSearch, filter, setFilter, sort, setSort, agencyId, setAgencyId, storeId, setStoreId, agencySearch, setAgencySearch, agencyFilter, setAgencyFilter, storeSearch, setStoreSearch, onlyGood, setOnlyGood, page, setPage } = state;
   const mainRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const wasFocused = useRef(false);
@@ -109,7 +109,11 @@ export default function TerritorySimulationManagement({ input, result, base, foc
   const limit = result.capacity.find(row => row.key === focused.manager.key);
   return <div className="territory-management territory-management--focused">
     <aside className="tm-focus-rail" aria-label="Navegação das gerências">
-      <button type="button" className="tm-back" onClick={() => openManager(null)}><ArrowLeft size={15} />Todas as gerências</button>
+      <div className="tm-rail-navigation">
+        {onReturnToStates && <button type="button" className="tm-return-states" onClick={onReturnToStates}><ArrowLeft size={14} aria-hidden="true" /><span>Voltar à distribuição por estado</span></button>}
+        {onReturnToExecutive && <button type="button" className="tm-return-states" onClick={onReturnToExecutive}><ArrowLeft size={14} aria-hidden="true" /><span>Voltar à carteira executiva</span></button>}
+        <button type="button" className="tm-back" onClick={() => openManager(null)}><ArrowLeft size={15} />Todas as gerências</button>
+      </div>
       <span className="tm-eyebrow">GERÊNCIAS PARTICIPANTES</span>
       {managerRows.map(row => <button type="button" key={row.manager.key} aria-pressed={row.manager.key === focusedKey} className="tm-rail-manager" onClick={() => openManager(row.manager.key)}><i style={{ background: color(row.manager.key) }} /><span><strong>{row.manager.name}</strong><small>{row.after.agencies} agências · {row.after.stores} lojas na proposta</small></span><ChevronRight size={13} /></button>)}
       <p>Explore a proposta em três níveis:<br /><b>Gerência → Agência → Loja</b></p>

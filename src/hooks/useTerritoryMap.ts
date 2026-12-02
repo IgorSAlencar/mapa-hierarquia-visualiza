@@ -3,8 +3,9 @@ import type { RefObject } from 'react';
 import mapboxgl from 'mapbox-gl';
 import type { SharedTerritory, TerritoryFocus, TerritoryMapState } from '@/lib/territoryApi';
 import { territoryKeyAtClick } from '@/lib/territorySelection';
-import { simulationPresentationFeatures } from '@/lib/territorySimulationPresentation';
+import { simulationComparisonPoints, simulationPresentationFeatures } from '@/lib/territorySimulationPresentation';
 import { comparisonColors } from '@/lib/territorySimulationComparison';
+import { commercialSeatLabel } from '@/lib/commercialSeatLabel';
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 const SEAT_ROUTE_LAYERS = ['territory-seat-routes-casing', 'territory-seat-routes-line', 'territory-seat-routes-label'];
@@ -38,8 +39,11 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
   callbacks.current = { focus, onSelect, onShared, onError };
   const visible = useMemo(() => {
     const selected = new Set(state?.selectedKeys ?? []);
+    const storeIds = state?.pointFilter ? new Set(state.pointFilter.stores) : null, agencyIds = state?.pointFilter ? new Set(state.pointFilter.agencies) : null;
     const simulation = state?.simulationComparison ? simulationPresentationFeatures(state.simulationComparison, state.selectedKeys, focus?.key) : null;
-    if (simulation) simulation.changes.features = state?.showAllPoints || focus?.key != null ? simulation.changes.features.filter(feature => feature.properties?.kind === 'store' ? markerVisibility?.stores !== false : markerVisibility?.agencies !== false) : [];
+    if (simulation) simulation.changes.features = state?.showAllPoints || focus?.key != null ? simulation.changes.features.filter(feature => feature.properties?.kind === 'store'
+      ? markerVisibility?.stores !== false && (!storeIds || storeIds.has(String(feature.properties.id)))
+      : markerVisibility?.agencies !== false && (!agencyIds || agencyIds.has(String(feature.properties?.id)))) : [];
     return {
       simulation,
       areas: { type: 'FeatureCollection', features: state?.data?.areas.features.filter((feature) => selected.has(Number(feature.properties?.chave_supervisao))) ?? [] } as GeoJSON.FeatureCollection,
@@ -96,8 +100,12 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
         paint: { 'text-color': '#5b21b6', 'text-halo-color': '#ffffff', 'text-halo-width': 2.5 } });
       if (!map.getLayer('territory-simulation-seats')) map.addLayer({ id: 'territory-simulation-seats', type: 'circle', source: 'territory-simulation', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-color': ['get', 'color'], 'circle-radius': 7, 'circle-stroke-width': 2, 'circle-stroke-color': '#ffffff' } });
       for (const view of ['current', 'proposed', 'both'] as const) if (!map.hasImage(`simulation-seat-${view}`)) map.addImage(`simulation-seat-${view}`, seatPin(comparisonColors[view]), { pixelRatio: 2 });
+      for (const feature of visible.simulation?.links.features ?? []) {
+        const icon = feature.properties?.seatIcon, color = feature.properties?.color;
+        if (feature.geometry.type === 'Point' && typeof icon === 'string' && typeof color === 'string' && !map.hasImage(icon)) map.addImage(icon, seatPin(color), { pixelRatio: 2 });
+      }
       if (!map.getLayer('territory-simulation-seat-badge')) map.addLayer({ id: 'territory-simulation-seat-badge', type: 'symbol', source: 'territory-simulation', filter: ['==', ['geometry-type'], 'Point'],
-        layout: { 'icon-image': ['match', ['get', 'view'], 'current', 'simulation-seat-current', 'both', 'simulation-seat-both', 'simulation-seat-proposed'], 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true } });
+        layout: { 'icon-image': ['coalesce', ['get', 'seatIcon'], ['match', ['get', 'view'], 'current', 'simulation-seat-current', 'both', 'simulation-seat-both', 'simulation-seat-proposed']], 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true } });
       if (!map.getLayer('territory-simulation-proposed-outline')) map.addLayer({ id: 'territory-simulation-proposed-outline', type: 'line', source: 'territory-simulation-proposed-areas', paint: { 'line-color': comparisonColors.proposed, 'line-width': 2.2, 'line-opacity': .85 } }, before);
       if (!map.getLayer('territory-simulation-proposed-fill')) map.addLayer({ id: 'territory-simulation-proposed-fill', type: 'fill', source: 'territory-simulation-proposed-areas',
         paint: { 'fill-color': comparisonColors.proposed, 'fill-opacity': .02 } }, 'territory-simulation-proposed-outline');
@@ -129,7 +137,8 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       map.setPaintProperty('territory-line', 'line-color', comparing ? comparisonColors.current : ['get', 'compare_color']);
       map.setPaintProperty('territory-line', 'line-dasharray', comparing ? [2, 2] : null);
       map.setPaintProperty('territory-focus-line', 'line-color', comparing ? comparisonColors.current : ['get', 'compare_color']);
-      map.setPaintProperty('territory-simulation-seats', 'circle-color', comparison ? ['match', ['get', 'view'], 'current', comparisonColors.current, 'proposed', comparisonColors.proposed, comparisonColors.both] : ['get', 'color']);
+      map.setPaintProperty('territory-simulation-seats', 'circle-color', comparing ? ['match', ['get', 'view'], 'current', comparisonColors.current, 'proposed', comparisonColors.proposed, comparisonColors.both] : ['get', 'color']);
+      map.setLayoutProperty('territory-simulation-seat-badge', 'icon-image', ['coalesce', ['get', 'seatIcon'], ['match', ['get', 'view'], 'current', 'simulation-seat-current', 'both', 'simulation-seat-both', 'simulation-seat-proposed']]);
       map.setPaintProperty('territory-simulation-links', 'line-color', comparison ? comparisonColors.proposed : ['get', 'color']);
       for (const id of LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', id === 'territory-performance-label' && state.presentation !== 'performance' ? 'none' : 'visible');
       map.setLayoutProperty('territory-simulation-seats', 'visibility', state.presentation === 'simulation' && !comparison ? 'visible' : 'none');
@@ -140,6 +149,9 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       map.setLayoutProperty('territory-simulation-proposed-outline', 'visibility', comparing ? 'visible' : 'none');
       map.setLayoutProperty('territory-simulation-proposed-fill', 'visibility', comparing ? 'visible' : 'none');
       map.setLayoutProperty('territory-simulation-proposed-focus', 'visibility', comparing ? 'visible' : 'none');
+      if (comparison?.showAreas === false) for (const id of ['territory-fill', 'territory-shared-fill', 'territory-line', 'territory-focus-line', 'territory-simulation-proposed-outline', 'territory-simulation-proposed-fill', 'territory-simulation-proposed-focus']) {
+        if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
+      }
       for (const id of SEAT_ROUTE_LAYERS) map.setLayoutProperty(id, 'visibility', comparison?.seatRoutes?.features.length ? 'visible' : 'none');
       callbacks.current.onError?.(null);
     } catch (error) {
@@ -164,8 +176,8 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       content.style.cssText = 'font:11px/1.6 Arial,sans-serif;padding:3px;color:#334155';
       const title = document.createElement('div');
       title.textContent = properties.view === 'both' ? 'Sede atual e proposta' : properties.view === 'current' ? 'Sede atual' : 'Sede proposta';
-      title.style.color = properties.view === 'current' ? comparisonColors.current : properties.view === 'both' ? comparisonColors.both : comparisonColors.proposed;
-      const name = document.createElement('strong'); name.textContent = String(properties.name ?? 'Gerência');
+      title.style.color = properties.seatIcon ? String(properties.color) : properties.view === 'current' ? comparisonColors.current : properties.view === 'both' ? comparisonColors.both : comparisonColors.proposed;
+      const name = document.createElement('strong'); name.textContent = commercialSeatLabel(String(properties.name ?? 'Gerência'), properties.seatUf);
       const person = document.createElement('div'); person.textContent = String(properties.person ?? '');
       content.append(title, name, person);
       popup?.remove(); popup = new mapboxgl.Popup({ offset: 12, maxWidth: '260px' }).setLngLat(feature.geometry.coordinates as [number, number]).setDOMContent(content).addTo(map);
@@ -240,7 +252,7 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       right: performance ? legend && besideLegend ? Math.ceil(rect.right - legend.left) + 16 : 84 : 64,
     };
     const layout = `${width}:${height}:${padding.top}:${padding.bottom}:${padding.left}:${padding.right}`;
-    const fitScope = `${version}:${state.simulationComparison?.current.generatedAt ?? state.data?.generatedAt}:${state.filterKey ?? 'all'}:`;
+    const fitScope = `${version}:${state.simulationComparison?.current.generatedAt ?? state.data?.generatedAt}:${state.filterKey ?? 'all'}:${state.cameraKey ?? ''}:`;
     const fitKey = `${fitScope}${focus?.tick ?? 0}:${layout}`;
     if (fitKey === lastFit.current?.key) return;
     // Clearing selection removes the highlight and markers without moving the map.
@@ -256,6 +268,17 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       if (typeof value[0] === 'number' && typeof value[1] === 'number') bounds.extend([value[0], value[1]]);
       else value.forEach(extend);
     };
+    if (state.pointFilter) {
+      const stores = new Set(state.pointFilter.stores), agencies = new Set(state.pointFilter.agencies);
+      const collections = state.simulationComparison
+        ? [simulationComparisonPoints(state.simulationComparison, state.selectedKeys, 'store'), simulationComparisonPoints(state.simulationComparison, state.selectedKeys, 'agency')]
+        : [state.data?.storePoints, state.data?.agencyPoints];
+      collections.forEach((collection, index) => {
+        if (index === 0 ? markerVisibility?.stores === false : markerVisibility?.agencies === false) return;
+        for (const feature of collection?.features ?? []) if ((index === 0 ? stores : agencies).has(String(feature.properties?.id))
+          && state.selectedKeys.includes(Number(feature.properties?.chave_supervisao)) && feature.geometry.type === 'Point') extend(feature.geometry.coordinates);
+      });
+    } else {
     features.forEach((feature) => { if ('coordinates' in feature.geometry) extend(feature.geometry.coordinates); });
     if (state.simulationComparison) {
       for (const data of [state.simulationComparison.current, state.simulationComparison.proposed]) data.areas.features.forEach(feature => {
@@ -271,12 +294,13 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
     if (focus) [...visible.stores.features, ...visible.agencies.features].forEach((feature) => {
       if (feature.geometry.type === 'Point') extend(feature.geometry.coordinates);
     });
+    }
     if (bounds.isEmpty()) return;
     lastFit.current = { key: fitKey, scope: fitScope, layout };
     if (performance && Object.values(map.getPadding()).some((value) => value !== 0)) {
       map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
     }
-    map.fitBounds(bounds, { padding, ...(performance ? { retainPadding: false } : {}), maxZoom: 10, duration });
+    map.fitBounds(bounds, { padding, ...(performance ? { retainPadding: false } : {}), maxZoom: state.pointFilter ? 12 : 10, duration });
     };
     const fitOnIdle = () => fit();
     if (map.getLayer('territory-focus-line')) fit();
@@ -288,5 +312,5 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       if (legend) observer.observe(legend);
     }
     return () => { observer?.disconnect(); map.off('idle', fitOnIdle); };
-  }, [mapRef, version, state, focus, visible, expanded]);
+  }, [mapRef, version, state, focus, visible, expanded, markerVisibility?.stores, markerVisibility?.agencies]);
 }

@@ -1,4 +1,5 @@
 import { union } from 'polyclip-ts';
+import { simulationStateDistribution } from './territorySimulationStates.ts';
 import type { TerritoryData } from './territoryApi';
 import { straightLineKm, type SimulationData, type SimulationResult } from './territorySimulation.ts';
 
@@ -63,6 +64,7 @@ export function territorySimulationPreview(base: TerritoryData, input: Simulatio
 
 export function territorySimulationLinks(input: SimulationData, result: SimulationResult, base: TerritoryData, simulated = true): GeoJSON.FeatureCollection {
   const features: GeoJSON.Feature[] = [];
+  const seatStates = new Map(simulationStateDistribution(input, result).members.map(row => [row.key, row]));
   for (const manager of input.managers) {
     const seat = simulated ? result.seats[manager.key] : manager.seat;
     if (!result.options.managerKeys.includes(manager.key)) continue;
@@ -70,7 +72,9 @@ export function territorySimulationLinks(input: SimulationData, result: Simulati
     const color = base.items.find(item => item.chaveSupervisao === manager.key)?.color ?? '#CC092F';
     const view = simulated ? 'proposed' : 'current';
     const relocated = Boolean(manager.seat && result.seats[manager.key] && (manager.seat[0] !== result.seats[manager.key][0] || manager.seat[1] !== result.seats[manager.key][1]));
-    features.push({ type: 'Feature', properties: { color, chave_supervisao: manager.key, name: manager.name, person: manager.person, view, relocated, removed: result.removedManagerKeys.includes(manager.key) }, geometry: { type: 'Point', coordinates: seat } });
+    const seatState = seatStates.get(manager.key);
+    const seatUf = simulated ? seatState?.proposedUf : seatState?.currentUf;
+    features.push({ type: 'Feature', properties: { color, chave_supervisao: manager.key, name: manager.name, seatUf, person: manager.person, view, relocated, removed: result.removedManagerKeys.includes(manager.key) }, geometry: { type: 'Point', coordinates: seat } });
     for (const agency of input.agencies.filter(agency => result.assignments[agency.id] != null && (simulated ? result.assignments[agency.id] : agency.owner) === manager.key && agency.position)) {
       features.push({ type: 'Feature', properties: { color, chave_supervisao: manager.key, moved: agency.owner !== result.assignments[agency.id], view },
         geometry: { type: 'LineString', coordinates: [seat, agency.position!] } });

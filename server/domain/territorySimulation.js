@@ -51,6 +51,7 @@ export function prepareTerritorySimulation(snapshot, production, ownership, peri
       coordinatorKey: Number(row.chaveCoordenacao) || undefined,
       areaManagerKey: Number(row.chaveGerenciaArea) || undefined,
       seatAgencyId: row.codAgSede == null ? null : String(row.codAgSede), seatAgencyName: String(row.nomeAgSede || '').trim(),
+      seatUf: String(row.seatUf || '').trim().toUpperCase() || null,
       seats: new Map() });
     const seat = position(row.seatLng, row.seatLat);
     if (seat) managers.get(key).seats.set(seat.join(':'), seat);
@@ -58,7 +59,7 @@ export function prepareTerritorySimulation(snapshot, production, ownership, peri
     if (!agencies.has(id)) {
       const point = agencyPoints.get(id);
       agencies.set(id, { id, name: point?.nome || `Agência ${id}`, owner: key, owners: [], locked: owners.get(id) !== 1,
-        position: position(point?.lng, point?.lat), stores: [] });
+        position: position(point?.lng, point?.lat), uf: String(point?.uf || '').trim().toUpperCase() || null, stores: [] });
     }
     if (!agencies.get(id).owners.includes(key)) agencies.get(id).owners.push(key);
   }

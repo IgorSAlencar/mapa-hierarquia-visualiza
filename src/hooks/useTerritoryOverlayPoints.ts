@@ -5,6 +5,7 @@ import { fetchAgencyPoints, fetchStorePoints } from '@/lib/mapDataApi';
 import { territoryOverlayPoints } from '@/lib/territoryOverlayPoints';
 import { simulationComparisonPoints } from '@/lib/territorySimulationPresentation';
 import { territoryMarkerScope } from '@/lib/territorySelection';
+import { filterExecutivePoints } from '@/lib/territoryExecutiveMap';
 import type { TerritoryFocus, TerritoryMapState } from '@/lib/territoryApi';
 
 export function useTerritoryOverlayPoints(state: TerritoryMapState | null, focus: TerritoryFocus | null) {
@@ -28,11 +29,11 @@ export function useTerritoryOverlayPoints(state: TerritoryMapState | null, focus
     retry: false,
   });
   const comparison = state?.simulationComparison;
-  const stores = useMemo(() => territoryOverlayPoints(comparison?.mode === 'compare' ? simulationComparisonPoints(comparison, visibleManagerKeys, 'store') : state?.data?.storePoints,
+  const stores = useMemo(() => territoryOverlayPoints(filterExecutivePoints(comparison?.mode === 'compare' ? simulationComparisonPoints(comparison, visibleManagerKeys, 'store') : state?.data?.storePoints, state?.pointFilter?.stores),
     visibleManagerKeys, 'loja', state?.presentation === 'simulation' ? undefined : query.data?.stores),
-    [comparison, state?.data?.storePoints, state?.presentation, visibleManagerKeys, query.data?.stores]);
-  const agencies = useMemo(() => territoryOverlayPoints(comparison?.mode === 'compare' ? simulationComparisonPoints(comparison, visibleManagerKeys, 'agency') : state?.data?.agencyPoints,
+    [comparison, state?.data?.storePoints, state?.presentation, visibleManagerKeys, query.data?.stores, state?.pointFilter?.stores]);
+  const agencies = useMemo(() => territoryOverlayPoints(filterExecutivePoints(comparison?.mode === 'compare' ? simulationComparisonPoints(comparison, visibleManagerKeys, 'agency') : state?.data?.agencyPoints, state?.pointFilter?.agencies),
     visibleManagerKeys, 'agencia', state?.presentation === 'simulation' ? undefined : query.data?.agencies),
-    [comparison, state?.data?.agencyPoints, state?.presentation, visibleManagerKeys, query.data?.agencies]);
+    [comparison, state?.data?.agencyPoints, state?.presentation, visibleManagerKeys, query.data?.agencies, state?.pointFilter?.agencies]);
   return { managerKey, pointsVisible, stores, agencies, error: query.error };
 }

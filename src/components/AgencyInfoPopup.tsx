@@ -1,4 +1,5 @@
 import type { CommercialSeatLevel } from '@/lib/mapDataApi';
+import { commercialSeatLabel } from '@/lib/commercialSeatLabel';
 
 export interface AgencyPopupInfo {
   nome: string;
@@ -7,6 +8,7 @@ export interface AgencyPopupInfo {
   codAg: string;
   enderecoFormatado: string;
   commercialLevel: CommercialSeatLevel | null;
+  seatUf?: string | null;
   chaveEntidade: number | null;
   personName: string;
   warName: string;
@@ -68,6 +70,7 @@ export function readAgencyPopupInfoFromProperties(
     codAg,
     enderecoFormatado: String(record.endereco_formatado ?? '').trim(),
     commercialLevel: readCommercialLevel(record.commercial_level),
+    seatUf: String(record.seat_uf ?? '').trim(),
     chaveEntidade: readPositiveInteger(record.chave_entidade),
     personName: String(record.pessoa_nome ?? '').trim(),
     warName: String(record.nome_guerra ?? '').trim(),
@@ -82,7 +85,9 @@ export function buildAgencyPopupHtml(
   const { nome, sub, kind, codAg, enderecoFormatado, personName, warName } = info;
   const isAgency = kind === 'agencia';
   const isCommercialSeat = kind === 'supervisor';
-  const agencyName = nome.trim() || 'Agência';
+  const rawName = nome.trim() || 'Agência';
+  const agencyName = isCommercialSeat && (!info.commercialLevel || info.commercialLevel === 'supervisor')
+    ? commercialSeatLabel(rawName, info.seatUf) : rawName;
   const title = isAgency && codAg ? `${codAg} - ${agencyName}` : agencyName;
   const subtitle = sub.trim() || 'Agência';
 

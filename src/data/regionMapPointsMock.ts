@@ -149,6 +149,7 @@ export function regionPointsToFeatureCollection(
                 : COMMERCIAL_TEAM_LEVEL_LABEL.supervisor
               : 'Loja',
         commercial_level: p.commercialLevel ?? '',
+        seat_uf: p.kind === 'supervisor' ? p.uf ?? '' : '',
         chave_gerencia_area:
           Number.isFinite(Number(p.chaveGerenciaArea)) ? Math.trunc(Number(p.chaveGerenciaArea)) : null,
         chave_entidade: Number.isFinite(Number(p.chaveEntidade)) ? Math.trunc(Number(p.chaveEntidade)) : null,

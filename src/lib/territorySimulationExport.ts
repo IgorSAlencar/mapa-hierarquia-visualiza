@@ -3,6 +3,8 @@ import { simulationMetricLabels, straightLineKm } from './territorySimulation.ts
 import { simulationDistanceAudit } from './territorySimulationCoordinates.ts';
 import { ACCOUNTING_BREAK_EVEN_TARGET, BUSINESS_BREAK_EVEN_TARGET } from '../../shared/storeBreakEven.js';
 import { loadTerritorySeatRoutes, simulationSeatRouteCandidates } from './territorySeatRoutes.ts';
+import { simulationStateDistribution } from './territorySimulationStates.ts';
+import { appendExecutiveWorksheets, proposedExecutiveIdentity } from './territoryExecutiveExport.ts';
 
 export async function buildTerritorySimulationWorkbook(input: SimulationData, result: SimulationResult, seatRoutes?: GeoJSON.FeatureCollection) {
   const module = await import('exceljs');
@@ -28,10 +30,14 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
     page.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(1, page.rowCount), column: headers.length } };
     page.eachRow((row, index) => { if (index > 1) row.eachCell(cell => { if (typeof cell.value === 'number') { cell.numFmt = '#,##0.00'; cell.alignment = { horizontal: 'center', vertical: 'middle' }; } }); });
   };
+  const stateDistribution = simulationStateDistribution(input, result);
   sheet('Resumo', ['Indicador', 'Atual', 'Simulado'], [
     ['Índice de equilíbrio', result.balanceBefore, result.balanceAfter],
     ['Escopo do índice', 'Comparação entre carteiras dos gerentes', 'Comparação entre carteiras dos gerentes; sem índice individual por loja'],
     ['Gerentes participantes', result.before.length, result.activeManagerKeys.length],
+    ['Estados com sede', stateDistribution.beforeCount, stateDistribution.afterCount],
+    ['Gerentes com mudança de estado da sede', 0, stateDistribution.moved],
+    ['Sedes sem UF identificada', stateDistribution.unknownBefore, stateDistribution.unknownAfter],
     ['Agências participantes', result.before.reduce((sum, row) => sum + row.agencies, 0), result.after.reduce((sum, row) => sum + row.agencies, 0)],
     ['Lojas ativas participantes', result.before.reduce((sum, row) => sum + row.stores, 0), result.after.reduce((sum, row) => sum + row.stores, 0)],
     ['Distância média (km)', result.averageBefore, result.averageAfter],
@@ -40,12 +46,19 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
     ['Lojas consideradas', 'Somente Tradicional e Ilha ativas', 'Somente Tradicional e Ilha ativas'],
     ['Critérios', result.options.metrics.map(metric => simulationMetricLabels[metric]).join(', '), null],
     ['Prioridade de equilíbrio (%)', result.options.priority, null], ['Preservação da carteira (%)', result.options.preserve, null],
-    ['Raio máximo (km)', result.radiusKm, null], ['Natureza', 'Estudo de redistribuição. A carteira real não foi alterada.', null],
+    ['Raio máximo (km)', result.radiusAdvisory ? 'Orientativo, sem limite obrigatório' : result.radiusKm, null], ['Natureza', 'Estudo de redistribuição. A carteira real não foi alterada.', null],
+    ...(result.options.productiveProximity ? [
+      ['Distância média ponderada pela produção (km)', result.productiveAverageBefore ?? null, result.productiveAverageAfter ?? null],
+      ['Peso da proximidade', 'Produtos normalizados com igual participação; 95% produção positiva e 5% peso uniforme. Sem produção positiva: pesos iguais', null],
+    ] as (string | number | null)[][] : []),
+    ['Transferências entre Gestões', null, (!result.options.reduceManagers || result.options.allowCrossGestao) ? 'Permitidas' : 'Dentro da mesma Gestão'],
+    ['Redução da equipe solicitada (%)', null, result.options.reductionPercent ?? null],
+    ['Redução efetiva da equipe (%)', 0, 100 * result.removedManagerKeys.length / Math.max(1, result.before.length)],
     ['Permitir redução de gerências', 'Não', result.options.reduceManagers ? 'Sim' : 'Não'],
-    ['Mínimo de gerências solicitado (participantes)', null, result.options.reduceManagers ? result.options.minimumManagers ?? 'Automático' : null],
+    ['Mínimo de gerências solicitado (participantes)', null, result.options.reduceManagers && !result.options.flexibleConsolidation ? result.options.minimumManagers ?? 'Automático' : null],
     ['Máximo de gerências solicitado (participantes)', null, result.options.reduceManagers ? result.options.maximumManagers ?? 'Não informado' : null],
     ['Gerências absorvidas', 0, result.removedManagerKeys.length],
-    ['Tolerância sobre a média por Ger. Gestão (%)', null, result.options.reduceManagers ? result.options.storeTolerancePercent ?? 20 : null],
+    ['Tolerância sobre a média por Ger. Gestão (%)', null, result.options.reduceManagers && !result.options.flexibleConsolidation ? result.options.storeTolerancePercent ?? 20 : null],
     ['Coordenadas suspeitas', result.coordinateOutliers.length, result.coordinateOutliers.length],
     ['Lojas fora das distâncias', result.excludedDistanceStoreIds.length, result.excludedDistanceStoreIds.length],
     ['Ativos no ponto de equilíbrio (média mensal)', result.before.every(row => row.breakEven != null) ? result.before.reduce((sum, row) => sum + row.breakEven!, 0) : null,
@@ -54,7 +67,7 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
     ...Object.entries(result.thresholds).map(([metric, threshold]) => [`P75 · ${simulationMetricLabels[metric as keyof typeof simulationMetricLabels]}`, Number.isFinite(threshold) ? threshold : null, null] as (string | number | null)[]),
     ...result.warnings.map(warning => ['Observação', warning, null] as (string | number | null)[]),
   ]);
-  const quantityIndicators = new Set(['Gerentes participantes', 'Agências participantes', 'Lojas ativas participantes', 'Agências movidas', 'Sedes alteradas',
+  const quantityIndicators = new Set(['Gerentes participantes', 'Estados com sede', 'Gerentes com mudança de estado da sede', 'Sedes sem UF identificada', 'Agências participantes', 'Lojas ativas participantes', 'Agências movidas', 'Sedes alteradas',
     'Mínimo de gerências solicitado (participantes)', 'Máximo de gerências solicitado (participantes)']);
   workbook.getWorksheet('Resumo')!.getColumn(1).width = 34;
   workbook.getWorksheet('Resumo')!.eachRow(row => {
@@ -78,13 +91,13 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
   });
   const beforeByKey = new Map(result.before.map(row => [row.key, row]));
   const audit = simulationDistanceAudit(input, result), auditByKey = new Map(audit.map(row => [row.key, row]));
-  const statusHeaders = result.options.reduceManagers ? ['Situação na proposta', 'Média de lojas da Ger. Gestão', 'Limite de lojas com tolerância'] : [];
+  const statusHeaders = result.options.reduceManagers ? ['Situação na proposta', ...(!result.options.flexibleConsolidation ? ['Média de lojas da Ger. Gestão', 'Limite de lojas com tolerância'] : [])] : [];
   const auditHeaders = result.coordinateOutliers.length ? ['Km médio atual com todos os pontos', 'Km máximo atual com todos os pontos', 'Km mínimo atual com todos os pontos', 'Km mínimo atual considerado', 'Km médio simulado com todos os pontos', 'Km máximo simulado com todos os pontos', 'Km mínimo simulado com todos os pontos', 'Km mínimo simulado considerado'] : [];
   sheet('Gerentes', [...identityHeaders, ...comparisons.flatMap(comparison => comparison.headers), ...statusHeaders, ...auditHeaders],
     result.after.map(after => {
       const limits = result.capacity.find(row => row.key === after.key), distances = auditByKey.get(after.key)!;
       return [...identity(after.key), ...comparisons.flatMap(comparison => [comparison.value(beforeByKey.get(after.key)!), comparison.value(after)]),
-        ...(result.options.reduceManagers ? [result.removedManagerKeys.includes(after.key) ? 'Absorvida' : 'Mantida', limits?.targetStores ?? null, limits?.maximumStores ?? null] : []),
+        ...(result.options.reduceManagers ? [result.removedManagerKeys.includes(after.key) ? 'Absorvida' : 'Mantida', ...(!result.options.flexibleConsolidation ? [limits?.targetStores ?? null, limits?.maximumStores ?? null] : [])] : []),
         ...(result.coordinateOutliers.length ? [distances.currentRaw.averageKm, distances.currentRaw.maximumKm, distances.currentRaw.minimumKm, distances.currentUsed.minimumKm,
           distances.proposedRaw.averageKm, distances.proposedRaw.maximumKm, distances.proposedRaw.minimumKm, distances.proposedUsed.minimumKm] : [])];
     }));
@@ -102,7 +115,7 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
   });
   const agencies = input.agencies.filter(a => result.assignments[a.id] != null);
   sheet('Movimentações', ['Agência', 'Nome', ...pairedIdentityHeaders, 'Lojas ativas'], agencies.filter(a => result.assignments[a.id] !== a.owner)
-    .map(a => [a.id, a.name, ...identity(a.owner), ...identity(result.assignments[a.id]), a.stores.length]));
+    .map(a => [a.id, a.name, ...identity(a.owner), ...proposedExecutiveIdentity(input, result, result.assignments[a.id]), a.stores.length]));
   const drivingDistances = new Map((seatRoutes?.features ?? []).filter(feature => typeof feature.properties?.distanceKm === 'number'
     && Number.isFinite(feature.properties.distanceKm) && feature.properties.distanceKm >= 0)
     .map(feature => [Number(feature.properties!.chave_supervisao), Number(feature.properties!.distanceKm)]));
@@ -131,7 +144,7 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
     agencies.flatMap(a => a.stores.map(store => {
       const current = input.managers.find(m => m.key === a.owner)?.seat;
       const next = result.seats[result.assignments[a.id]];
-      return [store.id, store.name, a.id, store.municipalityCode, ...identity(a.owner), ...identity(result.assignments[a.id]), store.credit, store.business,
+      return [store.id, store.name, a.id, store.municipalityCode, ...identity(a.owner), ...proposedExecutiveIdentity(input, result, result.assignments[a.id]), store.credit, store.business,
         store.accounting, store.breakEven ?? null, store.months, store.position && current ? straightLineKm(current, store.position) : null, store.position ? straightLineKm(next, store.position) : null,
         !store.position ? 'Sem coordenadas' : result.coordinateOutliers.some(row => row.storeId === store.id) ? 'Suspeita para revisão' : 'Sem sinal de isolamento',
         !store.position || result.excludedDistanceStoreIds.includes(store.id) ? 'Fora das distâncias; lojas e produção mantidas' : 'Incluída'];
@@ -142,6 +155,18 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
       return [row.storeId, row.storeName, row.agencyId, ...identity(row.managerKey), row.distanceFromClusterKm, row.nearestAgencyKm, row.thresholdKm,
         store?.position?.[0] ?? null, store?.position?.[1] ?? null, result.excludedDistanceStoreIds.includes(row.storeId) ? 'Fora das distâncias; revisar coordenada' : 'Somente sinalizada; incluída nas distâncias'];
     }));
+  if (result.executiveProposal) {
+    for (const title of ['Gerentes', 'Sedes']) {
+      const page = workbook.getWorksheet(title)!;
+      const first = page.columnCount + 1;
+      page.getCell(1, first).value = 'Nível da organização executiva'; page.getCell(1, first + 1).value = 'Carteira executiva proposta';
+      result.after.forEach((row, index) => { page.getCell(index + 2, first).value = result.executiveProposal!.options.level === 'area' ? 'Ger. Gestão' : 'Ger. Comercial III';
+        page.getCell(index + 2, first + 1).value = result.removedManagerKeys.includes(row.key) ? 'Gerência absorvida' : result.executiveProposal!.groups.find(group => group.id === result.executiveProposal!.assignments[row.key])?.name ?? null; });
+      for (const column of [first, first + 1]) { page.getColumn(column).width = 35; const header = page.getCell(1, column); header.style = { ...page.getCell(1, 1).style, alignment: { horizontal: 'center', vertical: 'middle', wrapText: true } }; }
+      page.autoFilter = { from: { row: 1, column: 1 }, to: { row: page.rowCount, column: page.columnCount } };
+    }
+  }
+  appendExecutiveWorksheets(workbook, input, result);
   return workbook;
 }
 

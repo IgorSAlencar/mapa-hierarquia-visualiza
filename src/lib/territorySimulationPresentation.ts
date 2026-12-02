@@ -24,11 +24,19 @@ export function simulationPresentationFeatures(comparison: TerritorySimulationCo
   const included = (feature: GeoJSON.Feature) => visible.has(Number(feature.properties?.chave_supervisao));
   const current = comparison.currentLinks.features.filter(included);
   const proposed = comparison.proposedLinks.features.filter(included);
-  const features = comparison.mode === 'current' ? current : comparison.mode === 'proposed' ? proposed : [
+  const rawFeatures = comparison.mode === 'current' ? current : comparison.mode === 'proposed' ? proposed : [
     ...current.filter(feature => feature.geometry.type !== 'Point' || feature.properties?.relocated || feature.properties?.removed),
     ...proposed.map(feature => feature.geometry.type === 'Point' && !feature.properties?.relocated
       ? { ...feature, properties: { ...feature.properties, view: 'both' } } : feature),
   ];
+  const regions = comparison.mode === 'current' ? comparison.current : comparison.proposed;
+  const colors = new Map((regions.items ?? []).map(item => [item.chaveSupervisao, item.color]));
+  const features = comparison.mode === 'compare' ? rawFeatures : rawFeatures.map(feature => {
+    const color = colors.get(Number(feature.properties?.chave_supervisao)) ?? feature.properties?.color;
+    return { ...feature, properties: { ...feature.properties, color,
+      ...(feature.geometry.type === 'Point' && typeof color === 'string' && /^#[\da-f]{6}$/i.test(color)
+        ? { seatIcon: `simulation-seat-color-${color.slice(1).toLowerCase()}` } : {}) } };
+  });
   const changes = comparison.changes.features.filter(feature => comparison.mode === 'current' ? visible.has(Number(feature.properties?.currentKey))
     : comparison.mode === 'proposed' ? visible.has(Number(feature.properties?.proposedKey))
       : visible.has(Number(feature.properties?.currentKey)) || visible.has(Number(feature.properties?.proposedKey)));

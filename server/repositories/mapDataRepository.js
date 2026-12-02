@@ -701,6 +701,7 @@ export async function fetchCommercialSeatDetail({ commercialLevel, chaveEntidade
     SELECT TOP (1)
       CAST(person.${config.key} AS BIGINT) AS chaveEntidade,
       person.${config.description} AS entidadeNome,
+      seatAgency.seatUf,
       person.NOME_FUNC AS pessoaNome,
       person.GUERRA_FUNC AS nomeGuerra,
       person.EMAIL_FUNC AS email,
@@ -715,6 +716,12 @@ export async function fetchCommercialSeatDetail({ commercialLevel, chaveEntidade
       ISNULL(linked.qtdAgencias, 0) AS qtdAgencias,
       ISNULL(linked.qtdLojas, 0) AS qtdLojas
     FROM TESTE..${config.table} AS person
+    OUTER APPLY (
+      SELECT CASE WHEN COUNT(DISTINCT UPPER(NULLIF(LTRIM(RTRIM(agency.UF)), ''))) = 1
+        THEN MAX(UPPER(NULLIF(LTRIM(RTRIM(agency.UF)), ''))) END AS seatUf
+      FROM TESTE..TB_COORD_AG_IGOR AS agency
+      WHERE TRY_CONVERT(bigint, agency.COD_AG) = TRY_CONVERT(bigint, person.COD_AG)
+    ) AS seatAgency
     ${parentApplySql}
     OUTER APPLY (
       SELECT
@@ -2195,10 +2202,17 @@ export async function fetchCommercialSeatCoordinates({ hierarchy = null, user = 
     )
     SELECT
       seatPoints.*,
+      seatAgency.seatUf,
       COALESCE(supervisor.NOME_FUNC, coordinator.NOME_FUNC, areaManager.NOME_FUNC) AS pessoaNome,
       COALESCE(supervisor.GUERRA_FUNC, coordinator.GUERRA_FUNC, areaManager.GUERRA_FUNC) AS nomeGuerra,
       COALESCE(supervisor.EMAIL_FUNC, coordinator.EMAIL_FUNC, areaManager.EMAIL_FUNC) AS email
     FROM seatPoints
+    OUTER APPLY (
+      SELECT CASE WHEN COUNT(DISTINCT UPPER(NULLIF(LTRIM(RTRIM(agency.UF)), ''))) = 1
+        THEN MAX(UPPER(NULLIF(LTRIM(RTRIM(agency.UF)), ''))) END AS seatUf
+      FROM TESTE..TB_COORD_AG_IGOR AS agency
+      WHERE TRY_CONVERT(bigint, agency.COD_AG) = TRY_CONVERT(bigint, seatPoints.COD_AG)
+    ) AS seatAgency
     LEFT JOIN TESTE..TB_COORD_SUP AS supervisor
       ON seatPoints.commercialLevel = 'supervisor'
       AND supervisor.CHAVE_SUPERVISAO = seatPoints.entidadeChave

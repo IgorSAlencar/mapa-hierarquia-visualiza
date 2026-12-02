@@ -7,7 +7,7 @@ import './TerritorySimulationHelp.css';
 interface Props {
   settings: {
     periods?: number[]; metrics: SimulationMetric[]; priority: number; preserve: number; radius: string;
-    relocate: boolean; reduceManagers: boolean; minimumManagers: number | null; maximumManagers: number | null; tolerance: string; ignoreOutliers: boolean;
+    relocate: boolean; reduceManagers: boolean; maximumManagers: number | null; reductionPercent: number | null; ignoreOutliers: boolean;
   };
 }
 const period = (value: number) => `${String(value % 100).padStart(2, '0')}/${Math.floor(value / 100)}`;
@@ -22,8 +22,8 @@ export default function TerritorySimulationHelp({ settings }: Props) {
       <div className="tsh-content">
         <section className="tsh-current" aria-label="Ajustes atuais da simulação"><h3>Seus ajustes atuais</h3>
           <p>{settings.metrics.length ? settings.metrics.map(metric => simulationMetricLabels[metric]).join(' · ') : 'Nenhum critério selecionado'}</p>
-          <dl><div><dt>Equilíbrio</dt><dd>{settings.priority}%</dd></div><div><dt>Preservar carteira</dt><dd>{settings.preserve}%</dd></div><div><dt>Raio máximo</dt><dd>{settings.radius.trim() ? `${settings.radius} km` : 'Maior distância atual'}</dd></div></dl>
-          <p>Sede: {settings.relocate ? 'pode mudar' : 'mantida'} · Redução de gerências: {settings.reduceManagers ? `permitida, mínimo ${settings.minimumManagers ?? 'automático'}, máximo ${settings.maximumManagers ?? 'não informado'}, tolerância ${settings.tolerance || 'não informada'}%` : 'desligada'} · Coordenadas suspeitas: {settings.ignoreOutliers ? 'fora das distâncias' : 'incluídas nas distâncias'}.</p>
+          <dl><div><dt>Equilíbrio</dt><dd>{settings.priority}%</dd></div><div><dt>Preservar carteira</dt><dd>{settings.preserve}%</dd></div><div><dt>Raio máximo</dt><dd>{settings.radius.trim() ? `${settings.radius} km` : 'Orientativo, sem limite obrigatório'}</dd></div></dl>
+          <p>Sede: {settings.relocate ? 'pode mudar' : 'mantida'} · Redução de gerências: {settings.reduceManagers ? settings.reductionPercent != null ? `${settings.reductionPercent}% da equipe` : `máximo de ${settings.maximumManagers ?? 'não informado'} gerentes` : 'desligada'} · Coordenadas suspeitas: {settings.ignoreOutliers ? 'fora das distâncias' : 'incluídas nas distâncias'}.</p>
         </section>
 
         <details open><summary>Quais lojas e meses entram no cálculo?</summary><div>
@@ -49,8 +49,9 @@ export default function TerritorySimulationHelp({ settings }: Props) {
 
         <details><summary>Como são calculados o raio e a mudança de sede?</summary><div>
           <p>As distâncias são <strong>em linha reta, da sede até cada loja</strong>. Não representam trajetos rodoviários. Média é a soma das distâncias consideradas dividida pelo número dessas lojas; máxima e mínima são os extremos desse mesmo conjunto.</p>
-          <p>Se o campo de raio ficar vazio, o limite é a maior distância atual dos participantes, já com o tratamento de coordenadas escolhido. A proposta precisa respeitar esse limite.</p>
-          <p><strong>Permitir mudar a sede</strong> autoriza sugerir uma agência da carteira resultante como sede, buscando reduzir distâncias sem ultrapassar o raio. Agências com lojas sem coordenadas permanecem com o responsável e a sede atuais.</p>
+          <p>Raio em branco é orientativo: a maior distância pode aumentar. Um raio preenchido é obrigatório para todas as lojas com coordenadas consideradas, independentemente da produtividade.</p>
+          <p><strong>Proximidade produtiva:</strong> para cada produto selecionado, divide a produção positiva da loja pelo total positivo daquele produto. Os produtos contribuem igualmente, sem misturar reais com transações diretamente. A distância recebe 95% desse peso normalizado e 5% de peso uniforme para que lojas de baixa produção continuem consideradas. Lojas ativas participa do equilíbrio de quantidades, mas não dilui o peso produtivo da distância. Se não houver produto com produção positiva, todas as lojas têm peso igual.</p>
+          <p><strong>Permitir mudar a sede</strong> sugere uma agência da carteira resultante para aproximar o gerente das lojas mais produtivas. Os raios médios e máximos tradicionais continuam mostrando todas as distâncias consideradas; a média ponderada pela produção mostra a proximidade priorizada pela busca.</p>
         </div></details>
 
         <details><summary>O que acontece com as coordenadas suspeitas?</summary><div>
@@ -61,18 +62,15 @@ export default function TerritorySimulationHelp({ settings }: Props) {
         </div></details>
 
         <details><summary>Como funciona a redução de gerências?</summary><div>
-          <p>Quando habilitada, a busca pode absorver gerências dentro da <strong>mesma Ger. Gestão</strong>, transferindo integralmente suas agências. Mantém ao menos uma gerência por Gestão e respeita as gerências protegidas, os vínculos compartilhados e o raio.</p>
-          <p>Uma gerência protegida não é absorvida, mas ainda pode receber ou ceder agências durante o equilíbrio das carteiras.</p>
-          <p>A referência é <strong>total de lojas da Ger. Gestão no escopo ÷ gerências que permanecerem</strong>. As gerências não participantes continuam contadas, com suas carteiras fixas.</p>
-          <p>O limite por gerente é essa média acrescida da tolerância, arredondado para cima. Exemplo: 1.000 lojas ÷ 5 gerências = 200; com 20% de tolerância, o teto é 240 lojas. A média é recalculada após cada redução.</p>
-          <p><strong>Mínimo e máximo são opcionais</strong> e contam apenas os participantes selecionados. Sem preencher, a busca tenta reduzir até onde for viável. O mínimo é um piso: pode manter mais gerências se não encontrar outra redução.</p>
-          <p>Com máximo informado, a busca para ao atingir esse teto, preservando a maior equipe dentro dele. O mínimo não pode ser maior que o máximo. Se não encontrar uma proposta dentro do teto respeitando os outros critérios, a simulação informa que o limite não foi atingido, em vez de apresentar uma quantidade maior como válida.</p>
+          <p>Informe o máximo de gerentes ou a redução percentual da equipe. O percentual é convertido em um inteiro, arredondando a equipe restante para baixo e preservando pelo menos 1 gerente. Exemplo: 46 gerentes com redução de 10% gera alvo de 41, redução efetiva de 10,9%. Isso não significa ganho de produtividade.</p>
+          <p>A busca transfere agências inteiras entre Gestões e tenta atingir o tamanho solicitado. Não há mínimo por Gestão nem teto obrigatório de lojas. A quantidade de lojas e os produtos selecionados continuam sendo critérios de equilíbrio. Um raio explicitamente informado e as proteções de vínculos compartilhados continuam valendo.</p>
+          <p>Alguns cenários podem ser inviáveis com o raio informado ou com gerências que possuem vínculos compartilhados. Nesses casos, a aplicação informa o impedimento; não elimina lojas nem apresenta uma equipe maior como se tivesse atingido o alvo.</p>
         </div></details>
 
         <details><summary>Como interpretar o índice e o resultado?</summary><div>
-          <p>O índice varia de 0 a 100. Valores maiores indicam cargas mais parecidas nos critérios escolhidos; não comprovam capacidade de atendimento. Um grupo com um único gerente teria índice 100, por isso os limites de lojas e distância continuam importantes.</p>
+          <p>O índice varia de 0 a 100. Valores maiores indicam cargas mais parecidas nos critérios escolhidos; não comprovam capacidade de atendimento. Um grupo com um único gerente teria índice 100, por isso é necessário analisar também a carga de lojas e as distâncias de cada carteira.</p>
           <p>O cálculo usa a média do índice de Jain das dimensões selecionadas: <code>100 × (soma das cargas)² ÷ (número de gerentes × soma dos quadrados das cargas)</code>. Sem carga, a dimensão não diferencia as carteiras.</p>
-          <p>Com redução habilitada, o equilíbrio é comparado entre pares da mesma Ger. Gestão e combinado com pesos fixos de lojas por Gestão. Assim, Gestões de tamanhos diferentes não precisam ter a mesma média.</p>
+          <p>Com transferências entre Gestões, o índice compara globalmente os gerentes participantes que permanecem na proposta. As dimensões continuam sendo os critérios selecionados, incluindo volume e quantidade de lojas boas de cada produto.</p>
           <p>Compare os valores atuais e simulados por gerente, as agências recebidas e cedidas e as lojas consideradas nas distâncias. O mapa é uma prévia temporária; o Excel registra os parâmetros, as movimentações e os pontos sinalizados para revisão.</p>
         </div></details>
       </div>

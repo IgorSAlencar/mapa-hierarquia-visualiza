@@ -5,9 +5,12 @@ import { mkdir, writeFile, unlink, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'vite';
+import { executiveFlowFixture, executiveFixtureScope, runExecutiveFlow } from './test-territory-executive-flow.mjs';
 
 const { chromium } = await import(process.argv[2] ? pathToFileURL(path.resolve(process.argv[2])).href : 'playwright');
 const directory = path.resolve('.territory-ui.local');
+const layoutWidths = ['summary-only', 'states-only', 'productive-reduction-only', 'manager-limits-only', 'calculation-progress-only', 'executive-portfolios-only'].includes(process.argv[4]) ? [1440] : [1440, 800, 390, 320];
+const executiveFixture = process.argv[4] === 'executive-portfolios-only' ? executiveFlowFixture() : null;
 await mkdir(directory, { recursive: true });
 await mkdir('tmp', { recursive: true });
 const html = path.join(directory, 'index.html');
@@ -61,6 +64,16 @@ function filterGeography(url) {
     summary: { ...geography.summary, managerCount: items.length, municipalityCount: items.length, storeCount: stores.size, agencyCount: items.length },
     areas: filter(geography.areas), storePoints: filter(geography.storePoints), agencyPoints: filter(geography.agencyPoints),
   };
+}
+function calculationFixture() {
+  const managers = Array.from({ length: 46 }, (_, index) => ({ ...simulation.managers[0], key: index + 1, name: `Gerência ${index + 1}`,
+    areaManagerKey: index % 6, seat: [-54 + index % 12, -25 + index % 4] }));
+  const agencies = managers.flatMap(manager => [0, 1, 2].map(index => {
+    const id = `${manager.key}-${index}`, position = [manager.seat[0] + index * .1, manager.seat[1] + index * .03];
+    return { ...simulation.agencies[0], id, owner: manager.key, position, stores: Array.from({ length: 20 }, (_, store) => ({ ...simulation.agencies[0].stores[0],
+      id: `${id}-${store}`, agencyId: id, position: [position[0] + store * .001, position[1]], credit: (manager.key % 7 + 1) * 1000, business: manager.key % 11 * 10 })) };
+  }));
+  return { ...simulation, managers, agencies };
 }
 let vite; let browser;
 try {
@@ -123,6 +136,23 @@ try {
   await vite.listen();
   browser = await chromium.launch({ headless: true, ...(process.argv[3] ? { executablePath: process.argv[3] } : {}), args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  if (process.argv[4] === 'calculation-progress-only') await page.addInitScript(() => {
+    const OriginalWorker = window.Worker;
+    window.testSimulationWorkers = [];
+    window.Worker = class extends OriginalWorker {
+      constructor(url, options) {
+        super(url, options);
+        if (!String(url).includes('territorySimulation.worker')) return;
+        this.testSession = { progress: [], completed: false, terminated: false };
+        window.testSimulationWorkers.push(this.testSession);
+        this.addEventListener('message', event => {
+          if (event.data.progress) this.testSession.progress.push(event.data.progress);
+          if (event.data.result) this.testSession.completed = true;
+        });
+      }
+      terminate() { if (this.testSession) this.testSession.terminated = true; super.terminate(); }
+    };
+  });
   page.setDefaultTimeout(process.argv[4]?.startsWith('live-') ? 60000 : 20000);
   const errors = []; const detailRequests = []; let failSimulation = false; let largeAgency = false; let noisyCoordinates = false;
   let simulationGate = Promise.resolve();
@@ -152,12 +182,15 @@ try {
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { role: 'gerente_area', funcional: '123', nome: 'Teste', email: null, isAdmin: false, scope: null } } });
+    if (executiveFixture && url.pathname.endsWith('/territorios-atuacao/simulacao')) { simulationRequests++; return route.fulfill({ json: executiveFixture.input }); }
+    if (executiveFixture && url.pathname.includes('territorios-atuacao')) return route.fulfill({ json: executiveFixtureScope(executiveFixture, url) });
     if (url.pathname.endsWith('/territorios-atuacao/simulacao')) { simulationRequests++; await simulationGate; return route.fulfill({ status: failSimulation ? 503 : 200,
-      json: failSimulation ? { message: 'Base da simulação indisponível' } : largeAgency ? { ...simulation,
+      json: failSimulation ? { message: 'Base da simulação indisponível' } : process.argv[4] === 'calculation-progress-only' ? calculationFixture() : largeAgency ? { ...simulation,
         agencies: simulation.agencies.map(agency => agency.id === '102' ? { ...agency,
           stores: Array.from({ length: 26 }, (_, i) => ({ ...agency.stores[0], id: `13-${i + 1}`, name: `Loja ampliada ${i + 1}` })) } : agency),
       } : noisyCoordinates ? { ...simulation, agencies: simulation.agencies.map(agency => agency.id === '101' ? { ...agency,
         stores: Array.from({ length: 41 }, (_, i) => ({ ...agency.stores[0], id: `review-${i}`, name: `Loja para revisão ${i}`, position: i === 40 ? [-62, -4] : [-48.7 + i / 10000, -23.7] })) } : agency) }
+        : process.argv[4] === 'states-only' ? { ...simulation, managers: simulation.managers.map(manager => ({ ...manager, seatAgencyId: String(900 + manager.key), seatAgencyName: `Sede atual ${manager.key}`, seatUf: manager.key === 1 ? 'BA' : 'PE' })), agencies: simulation.agencies.map(agency => ({ ...agency, uf: agency.id === '101' ? 'CE' : 'PE' })) }
         : ['manager-list-only', 'regional-seat-overview-only'].includes(process.argv[4]) ? { ...simulation, managers: simulation.managers.map(manager => manager.key === 2 ? { ...manager, seat: [-47.8, -23.8] } : manager) } : simulation }); }
     if (url.pathname.includes('territorios-atuacao')) return route.fulfill({ status: failTerritories ? 503 : 200,
       json: failTerritories ? { message: 'Atualização temporariamente indisponível' } : { ...filterGeography(url), generatedAt: `2026-11-30T12:00:${String(territoryRevision).padStart(2, '0')}Z` } });
@@ -169,11 +202,22 @@ try {
   const toggle = panel.getByRole('switch', { name: 'Exibir todos os pontos', exact: true });
   // A cold Vite dependency optimization can outlast the interaction timeout.
   await toggle.waitFor({ timeout: 60_000 });
-  const waitCounts = (stores, agencies) => page.waitForFunction(({ stores, agencies }) => {
+  if (executiveFixture) { await runExecutiveFlow({ page, panel, errors, fixture: executiveFixture, simulationRequests: () => simulationRequests }); return; }
+  const agencyToggle = page.getByRole('button', { name: 'Mostrar agências no mapa', exact: true });
+  const waitCounts = async (stores, agencies) => {
+    await page.waitForFunction(stores => (window.testMap?.getSource('region-overlay-lojas')?.serialize().data.features.length ?? -1) === stores, stores);
+    // Flows that inspect agencies explicitly opt in after changing the focused/bulk scope.
+    if (agencies > 0 && await agencyToggle.getAttribute('aria-pressed') === 'false') {
+      // Changing a filter keeps agencies off; do not dismiss its open menu to opt in.
+      if (await page.getByRole('menuitemcheckbox').count()) agencies = 0;
+      else await agencyToggle.click();
+    }
+    return page.waitForFunction(({ stores, agencies }) => {
     const m = window.testMap;
     const count = (id) => m?.getSource(id)?.serialize().data.features.length ?? -1;
     return count('region-overlay-lojas') === stores && count('region-overlay-agencias') === agencies;
-  }, { stores, agencies });
+    }, { stores, agencies });
+  };
   await waitCounts(0, 0);
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
   const radius = panel.getByRole('region', { name: 'Raio de atuação de BARREIRAS-CENTRO', exact: true });
@@ -181,7 +225,9 @@ try {
   assert.match(await radius.innerText(), /2 de 3 lojas ativas no cálculo/);
   const missing = panel.getByRole('region', { name: 'Raio de atuação de SEM COORDENADAS', exact: true });
   assert.equal(await missing.locator('dd').allTextContents().then(values => values.join('')), '———');
-  await toggle.click(); await waitCounts(3, 2);
+  await toggle.click(); await waitCounts(3, 0);
+  assert.equal(await agencyToggle.getAttribute('aria-pressed'), 'false');
+  await agencyToggle.click(); await waitCounts(3, 2);
   assert.equal(await toggle.getAttribute('aria-checked'), 'true');
   assert.equal(detailRequests.filter(url => url.searchParams.has('chaveSupervisao')).length, 0, 'bulk mode needs no per-manager detail requests');
   await panel.getByRole('button', { name: 'Selecionar BARREIRAS-CENTRO no mapa', exact: true }).click();
@@ -255,7 +301,7 @@ try {
   await page.getByRole('menuitemcheckbox', { name: 'Todos', exact: true }).click();
   await page.keyboard.press('Escape');
   assert.equal(await management.innerText(), 'Todos');
-  for (const width of [1440, 800, 390, 320]) {
+  for (const width of layoutWidths) {
     await page.setViewportSize({ width, height: 1000 });
     await toggle.scrollIntoViewIfNeeded();
     assert.equal(await panel.evaluate(el => [...el.querySelectorAll('article, section, dl')].every(node => node.scrollWidth <= node.clientWidth + 1)), true, `no content overflow at ${width}px`);
@@ -303,14 +349,188 @@ try {
     assert.notEqual(spin.first, spin.last, `loading spinner advances with ${reducedMotion}`);
   }
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  for (const width of [1440, 800, 390, 320]) {
+  for (const width of layoutWidths) {
     await page.setViewportSize({ width, height: 900 });
     assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, `loading fits ${width}px`);
     await page.screenshot({ path: `tmp/territory-simulation-loading-${width}.png`, animations: 'disabled' });
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
   finishLoading();
-  await dialog.getByText('2 selecionados', { exact: true }).waitFor();
+  await dialog.getByText(process.argv[4] === 'calculation-progress-only' ? '3 selecionados' : '2 selecionados', { exact: true }).waitFor();
+  if (process.argv[4] === 'calculation-progress-only') {
+    await dialog.getByRole('button', { name: 'Todos', exact: true }).click();
+    await dialog.getByRole('switch', { name: 'Permitir redução de gerências', exact: true }).click();
+    await dialog.getByRole('switch', { name: 'Permitir mudar a sede', exact: true }).click();
+    await dialog.getByRole('spinbutton', { name: 'Máximo de gerentes na proposta', exact: true }).fill('6');
+    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    const status = dialog.getByRole('status', { name: 'Progresso do cálculo da simulação', exact: true });
+    await status.waitFor();
+    await status.getByText('46 gerentes atuais · alvo de 6', { exact: true }).waitFor();
+    await dialog.getByRole('button', { name: 'Cancelar cálculo', exact: true }).click();
+    assert.equal(await status.count(), 0);
+    assert.equal(await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.testSimulationWorkers.map(session => [session.completed, session.terminated])), [[false, true]]);
+    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    await page.waitForFunction(() => window.testSimulationWorkers[1]?.progress.some(event => event.phase === 'reducing' && event.currentManagers < 46));
+    await page.waitForFunction(() => /Tempo decorrido: [1-9]\d*s/.test(document.querySelector('[aria-label="Progresso do cálculo da simulação"]')?.textContent ?? ''));
+    await page.screenshot({ path: 'tmp/territory-calculation-progress-desktop.png', animations: 'disabled' });
+    await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).waitFor({ timeout: 60_000 });
+    assert.match(await dialog.locator('.territory-simulation__summary').innerText(), /46 → 6/);
+    assert.equal(await status.count(), 0);
+    const session = await page.evaluate(() => window.testSimulationWorkers[1]);
+    assert.equal(session.completed, true); assert.equal(session.terminated, true);
+    const counts = session.progress.filter(event => event.phase === 'reducing').map(event => event.currentManagers);
+    assert.equal(counts[0], 46); assert.equal(counts.at(-1), 6);
+    assert.equal(session.progress.at(-1).phase, 'preview');
+    assert.ok(counts.every((value, index) => !index || value <= counts[index - 1]));
+    assert.deepEqual(errors, []);
+    console.log('PASS: desktop real-worker reduction 46→6, intermediate progress, responsive timer, cancellation, restart and final preview/result protocol.');
+    return;
+  }
+  if (process.argv[4] === 'states-only') {
+    for (const name of ['Prioridade de equilíbrio', 'Preservar carteira atual']) {
+      await dialog.getByRole('slider', { name, exact: true }).focus(); await page.keyboard.press('End');
+    }
+    await dialog.getByRole('switch', { name: 'Permitir mudar a sede', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    const summary = dialog.getByRole('region', { name: 'Comparação das principais métricas', exact: true });
+    await summary.waitFor();
+    assert.deepEqual(await summary.getByRole('rowheader', { name: 'Estados com sede', exact: true }).locator('..').getByRole('cell').allTextContents(), ['2', '2', 'Sem variação']);
+    assert.deepEqual(await summary.getByRole('rowheader', { name: 'Gerentes com mudança de estado da sede', exact: true }).locator('..').getByRole('cell').allTextContents(), ['0', '1', '+1']);
+    await summary.getByRole('button', { name: 'Estados com sede', exact: true }).click();
+    const explorer = dialog.getByRole('region', { name: 'Distribuição por estado da sede', exact: true });
+    const states = explorer.getByRole('region', { name: 'Gerentes por estado antes e depois', exact: true });
+    assert.match(await explorer.innerText(), /1 gerente mudaria de estado/);
+    await explorer.getByRole('button', { name: 'Bahia · BA', exact: true }).waitFor();
+    assert.deepEqual(await states.getByRole('rowheader', { name: 'Bahia · BA', exact: true }).locator('..').getByRole('cell').allTextContents(), ['1 → 0', '1 → 0', '2 → 0']);
+    assert.deepEqual(await states.getByRole('rowheader', { name: 'Ceará · CE', exact: true }).locator('..').getByRole('cell').allTextContents(), ['0 → 1', '0 → 1', '0 → 2']);
+    await explorer.screenshot({ path: 'tmp/territory-states-distribution-desktop.png', animations: 'disabled' });
+    await explorer.getByRole('button', { name: 'Bahia · BA', exact: true }).click();
+    const member = explorer.getByRole('button', { name: 'Detalhar gerência BARREIRAS-CENTRO por estado', exact: true });
+    assert.match(await member.innerText(), /BA\s+CE/); assert.match(await member.innerText(), /Muda de estado/);
+    await member.click();
+    const focused = page.getByRole('dialog', { name: 'Gerência BARREIRAS-CENTRO', exact: true });
+    const rail = focused.getByRole('complementary', { name: 'Navegação das gerências', exact: true });
+    const returnStates = rail.getByRole('button', { name: 'Voltar à distribuição por estado', exact: true });
+    const returnBox = await returnStates.boundingBox(), railBox = await rail.boundingBox();
+    assert.ok(returnBox.x >= railBox.x && returnBox.x + returnBox.width <= railBox.x + railBox.width + 1, 'state return belongs inside the sidebar, not a separate column');
+    assert.ok(returnBox.y < (await rail.getByRole('button', { name: 'Todas as gerências', exact: true }).boundingBox()).y, 'state return is at the top of navigation');
+    await page.screenshot({ path: 'tmp/territory-state-return-button-desktop.png', animations: 'disabled' });
+    await focused.getByRole('button', { name: 'Detalhar agência 101', exact: true }).click();
+    await focused.getByRole('button', { name: 'Detalhar loja 11', exact: true }).click();
+    await focused.getByRole('heading', { name: 'Classificação de produção', exact: true }).waitFor();
+    await focused.getByRole('button', { name: 'Voltar à distribuição por estado', exact: true }).click();
+    await member.waitFor();
+    await explorer.getByRole('navigation', { name: 'Navegação dos estados da sede' }).getByRole('button', { name: 'Estados das sedes', exact: true }).click();
+    await explorer.getByRole('button', { name: 'Pernambuco · PE', exact: true }).click();
+    assert.match(await explorer.innerText(), /Troca de sede no mesmo estado/);
+    await explorer.getByRole('checkbox', { name: 'Somente mudanças de estado', exact: true }).check();
+    assert.equal(await explorer.locator('.territory-state-members>button').count(), 0);
+    await explorer.getByRole('button', { name: 'Ver mudanças', exact: true }).click();
+    assert.equal(await explorer.locator('.territory-state-members>button').count(), 1);
+    await explorer.screenshot({ path: 'tmp/territory-states-moves-desktop.png', animations: 'disabled' });
+    await explorer.getByRole('navigation', { name: 'Navegação dos estados da sede' }).getByRole('button', { name: 'Resumo', exact: true }).click();
+    const downloaded = page.waitForEvent('download'); await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).click();
+    await (await downloaded).saveAs('tmp/territory-states-summary.xlsx');
+    const Excel = await import('exceljs'), workbook = new (Excel.default ?? Excel).Workbook(); await workbook.xlsx.readFile('tmp/territory-states-summary.xlsx');
+    const rows = workbook.getWorksheet('Resumo').getRows(2, workbook.getWorksheet('Resumo').rowCount - 1);
+    assert.equal(rows.find(row => row.getCell(1).value === 'Estados com sede').getCell(3).value, 2);
+    assert.equal(rows.find(row => row.getCell(1).value === 'Gerentes com mudança de estado da sede').getCell(3).value, 1);
+    assert.equal(simulationRequests, 1, 'investigative navigation never recalculates or refetches the simulation');
+    assert.deepEqual(errors, []);
+    console.log('PASS: desktop state counts, cross-state and same-state distinction, state→manager→agency→store drilldown and return, state-flow reconciliation, filters and Excel parity.');
+    return;
+  }
+  if (process.argv[4] === 'summary-only') {
+    for (const name of ['Prioridade de equilíbrio', 'Preservar carteira atual']) {
+      await dialog.getByRole('slider', { name, exact: true }).focus(); await page.keyboard.press('Home');
+    }
+    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    const summaryTable = dialog.getByRole('region', { name: 'Comparação das principais métricas', exact: true });
+    await summaryTable.waitFor();
+    assert.deepEqual(await summaryTable.getByRole('columnheader').allTextContents(), ['Indicador', 'Atual', 'Proposta', 'Variação']);
+    assert.equal(await summaryTable.locator('tbody td').first().evaluate(element => getComputedStyle(element).textAlign), 'right');
+    const downloaded = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).click();
+    await (await downloaded).saveAs('tmp/territory-summary-desktop.xlsx');
+    const Excel = await import('exceljs'), workbook = new (Excel.default ?? Excel).Workbook();
+    await workbook.xlsx.readFile('tmp/territory-summary-desktop.xlsx');
+    const pageSummary = workbook.getWorksheet('Resumo');
+    const labels = ['Índice de equilíbrio', 'Gerentes participantes', 'Agências participantes', 'Lojas ativas participantes', 'Distância média (km)', 'Distância máxima (km)', 'Agências movidas', 'Sedes alteradas'];
+    for (const label of labels) {
+      const excel = pageSummary.getRows(2, pageSummary.rowCount - 1).find(row => row.getCell(1).value === label);
+      const visible = summaryTable.getByRole('rowheader', { name: label, exact: true }).locator('..');
+      const cells = await visible.getByRole('cell').allTextContents();
+      assert.deepEqual(cells.slice(0, 2), [2, 3].map(column => excel.getCell(column).value.toLocaleString('pt-BR', { maximumFractionDigits: 1 })), label);
+    }
+    assert.match(await summaryTable.getByRole('row').filter({ hasText: 'Agências movidas' }).innerText(), /\+2/);
+    assert.equal(await summaryTable.getByRole('row').filter({ hasText: 'Distância média (km)' }).locator('td').last().getAttribute('data-trend'), 'better');
+    await summaryTable.getByRole('rowheader', { name: 'Crédito médio mensal', exact: true }).waitFor();
+    await dialog.getByRole('button', { name: 'Gerentes', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Resumo', exact: true }).click();
+    assert.equal(await summaryTable.isVisible(), true);
+    await dialog.getByRole('region', { name: 'Resumo comparativo da simulação', exact: true }).screenshot({ path: 'tmp/territory-summary-table-desktop.png', animations: 'disabled' });
+    assert.deepEqual(errors, []);
+    console.log('PASS: desktop summary table, exact Excel current/proposed parity, numeric deltas/trends, production, tab navigation and export.');
+    return;
+  }
+  if (process.argv[4] === 'preview-return-only') {
+    for (const name of ['Prioridade de equilíbrio', 'Preservar carteira atual']) {
+      await dialog.getByRole('slider', { name, exact: true }).focus(); await page.keyboard.press('Home');
+    }
+    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).waitFor();
+    const summary = await dialog.locator('.territory-simulation__summary').innerText();
+    await dialog.getByRole('button', { name: 'Movimentações', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Visualizar no mapa', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    const controls = page.getByRole('region', { name: 'Visualização da redistribuição', exact: true });
+    await waitCounts(3, 2);
+    await controls.getByRole('button', { name: 'Ocultar áreas de atuação', exact: true }).click();
+    for (const name of ['Atual', 'Proposta', 'Comparar']) {
+      await controls.getByRole('button', { name, exact: true }).click();
+      await page.waitForFunction(() => ['territory-fill','territory-shared-fill','territory-line','territory-focus-line','territory-simulation-proposed-outline','territory-simulation-proposed-fill','territory-simulation-proposed-focus'].every(id => window.testMap.getLayoutProperty(id, 'visibility') === 'none'));
+      await waitCounts(3, 2);
+      assert.ok(await page.evaluate(() => window.testMap.getSource('territory-simulation').serialize().data.features.some(f => f.geometry.type === 'Point')), 'seat markers remain present');
+    }
+    await controls.getByRole('button', { name: 'Mostrar áreas de atuação', exact: true }).click();
+    await page.waitForFunction(() => window.testMap.getLayoutProperty('territory-fill','visibility') === 'visible' && window.testMap.getLayoutProperty('territory-simulation-proposed-outline','visibility') === 'visible');
+    await controls.getByRole('button', { name: 'Voltar à simulação', exact: true }).click();
+    await dialog.waitFor();
+    assert.equal(await dialog.locator('.territory-simulation__summary').innerText(), summary);
+    assert.equal(await dialog.locator('.territory-simulation__move').count(), 2, 'the previous movements tab is restored');
+    assert.equal(await dialog.getByRole('slider', { name: 'Prioridade de equilíbrio', exact: true }).inputValue(), '0');
+    await dialog.getByRole('button', { name: 'Gerentes', exact: true }).click();
+    await dialog.getByRole('textbox', { name: 'Buscar gerência na simulação', exact: true }).fill('barreiras');
+    await dialog.getByRole('button', { name: 'Focar gerência BARREIRAS-CENTRO', exact: true }).click();
+    const focused = page.getByRole('dialog', { name: 'Gerência BARREIRAS-CENTRO', exact: true });
+    await focused.getByRole('button', { name: 'Detalhar agência 102', exact: true }).click();
+    await focused.getByRole('button', { name: 'Detalhar loja 13', exact: true }).click();
+    await focused.getByRole('button', { name: 'Ver gerência no mapa', exact: true }).click();
+    await focused.waitFor({ state: 'hidden' });
+    for (const width of [1440,800,390,320]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await controls.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+      await page.screenshot({ path: `tmp/territory-preview-return-${width}.png`, animations: 'disabled' });
+    }
+    await controls.getByRole('button', { name: 'Voltar à simulação', exact: true }).click();
+    await focused.getByRole('heading', { name: 'Classificação de produção', exact: true }).waitFor();
+    assert.equal(simulationRequests, 1, 'returning does not refetch or recalculate the simulation');
+    await focused.getByRole('navigation', { name: 'Navegação da gerência' }).getByRole('button', { name: 'Gerências', exact: true }).click();
+    assert.equal(await dialog.getByRole('textbox', { name: 'Buscar gerência na simulação', exact: true }).inputValue(), 'barreiras');
+    await dialog.getByRole('button', { name: 'Mapa', exact: true }).click();
+    const comparison = dialog.locator('.territory-comparison-map');
+    await comparison.getByRole('button', { name: 'Proposta simulada', exact: true }).click();
+    await comparison.getByRole('textbox', { name: 'Buscar agência no mapa comparativo', exact: true }).fill('102');
+    await comparison.getByRole('checkbox', { name: 'Lojas da agência no mapa', exact: true }).check();
+    await dialog.getByRole('button', { name: 'Visualizar no mapa', exact: true }).click();
+    await controls.getByRole('button', { name: 'Voltar à simulação', exact: true }).click();
+    assert.equal(await comparison.getByRole('textbox', { name: 'Buscar agência no mapa comparativo', exact: true }).inputValue(), '102');
+    assert.equal(await comparison.getByRole('checkbox', { name: 'Lojas da agência no mapa', exact: true }).isChecked(), true);
+    assert.deepEqual(errors, []);
+    console.log('PASS: back to unchanged result/criteria/tab/manager/agency/store/search without refetch; circular area toggle hides all current/proposed/comparison polygons while keeping markers; responsive layout.');
+    return;
+  }
   if (process.argv[4] === 'regional-seat-overview-only') {
     failSeatDirections = false;
     for (const name of ['Prioridade de equilíbrio', 'Preservar carteira atual']) {
@@ -505,66 +725,75 @@ try {
     await focusCard.waitFor({ state: 'hidden' });
     await controls.getByRole('button', { name: 'Atual', exact: true }).click();
     assert.equal(await focusCard.count(), 0, 'the initial focus is applied once and can be cleared normally');
+    await controls.getByRole('button', { name: 'Voltar à simulação', exact: true }).click();
+    await analysis.waitFor();
+    assert.equal(await analysis.locator('.tri-seat-list>button').count(), 2, 'return restores the regional detail used to open the map');
     assert.deepEqual(errors, []);
     console.log('PASS: regional hierarchy/search/drilldown, numeric driving-km sorting, clickable seat rows opening a focused real-map comparison, all three modes, clear focus, route cache, preserved input/Excel, partial route retry and 1440/800/390/320px layouts.');
     return;
   }
-  if (process.argv[4] === 'manager-limits-only') {
-    await dialog.getByRole('switch', { name: 'Permitir redução de gerências', exact: false }).click();
-    const minimum = dialog.getByRole('spinbutton', { name: 'Mínimo de gerências na proposta', exact: true });
-    const maximum = dialog.getByRole('spinbutton', { name: 'Máximo de gerências na proposta', exact: true });
-    assert.equal(await minimum.inputValue(), ''); assert.equal(await maximum.inputValue(), '');
-    assert.equal(await minimum.evaluate(element => element.required), false); assert.equal(await maximum.evaluate(element => element.required), false);
+  if (['productive-reduction-only', 'manager-limits-only'].includes(process.argv[4])) {
+    await dialog.getByRole('switch', { name: 'Permitir redução de gerências', exact: true }).click();
+    const maximum = dialog.getByRole('spinbutton', { name: 'Máximo de gerentes na proposta', exact: true });
+    assert.equal(await maximum.inputValue(), '');
+    assert.equal(await dialog.getByRole('spinbutton', { name: /Mínimo|Tolerância/ }).count(), 0);
+    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    await dialog.getByRole('alert').filter({ hasText: 'Informe o máximo de gerentes' }).waitFor();
     await maximum.fill('1');
-    await dialog.getByRole('spinbutton', { name: 'Tolerância acima da média (%)', exact: true }).fill('100');
-    await dialog.getByRole('textbox', { name: 'Raio máximo (km)', exact: true }).fill('400');
+    assert.equal(await dialog.getByRole('textbox', { name: 'Raio máximo (km)', exact: true }).inputValue(), '');
     await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
     await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).waitFor();
     assert.match(await dialog.locator('.territory-simulation__summary').innerText(), /2 → 1/);
-    assert.match(await dialog.innerText(), /mínimo automático · máximo 1/);
+    assert.match(await dialog.innerText(), /sem limite obrigatório/);
+    assert.equal(await dialog.getByRole('row').filter({ hasText: 'Distância média ponderada pela produção (km)' }).count(), 1);
     const downloaded = page.waitForEvent('download');
     await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).click();
-    const download = await downloaded; await download.saveAs('tmp/territory-manager-limits.xlsx');
+    await (await downloaded).saveAs('tmp/territory-productive-reduction.xlsx');
     const Excel = await import('exceljs'), workbook = new (Excel.default ?? Excel).Workbook();
-    await workbook.xlsx.readFile('tmp/territory-manager-limits.xlsx');
+    await workbook.xlsx.readFile('tmp/territory-productive-reduction.xlsx');
     const rows = workbook.getWorksheet('Resumo').getRows(2, workbook.getWorksheet('Resumo').rowCount - 1);
     assert.equal(rows.find(row => row.getCell(1).value === 'Máximo de gerências solicitado (participantes)').getCell(3).value, 1);
-    assert.equal(rows.find(row => row.getCell(1).value === 'Mínimo de gerências solicitado (participantes)').getCell(3).value, 'Automático');
-    await minimum.fill('2');
-    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
-    await dialog.getByRole('alert').filter({ hasText: 'mínimo deve ser menor ou igual ao máximo' }).waitFor();
-    assert.equal(await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).count(), 0);
-    await minimum.fill('');
-    const consolidation = dialog.locator('.territory-simulation__consolidation');
-    await consolidation.getByText('Gerências que precisam permanecer', { exact: true }).click();
-    for (const checkbox of await consolidation.getByRole('checkbox').all()) await checkbox.check();
-    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
-    await dialog.getByRole('alert').filter({ hasText: 'quantidade de gerências protegidas' }).waitFor();
-    for (const checkbox of await consolidation.getByRole('checkbox').all()) await checkbox.uncheck();
-    await dialog.getByRole('spinbutton', { name: 'Tolerância acima da média (%)', exact: true }).fill('0');
-    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
-    await dialog.getByRole('alert').filter({ hasText: 'no máximo 1 gerência' }).waitFor();
-    assert.equal(await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).count(), 0);
-    await maximum.fill('');
+    assert.match(rows.find(row => row.getCell(1).value === 'Raio máximo (km)').getCell(2).value, /Orientativo/);
+    assert.equal(rows.find(row => row.getCell(1).value === 'Transferências entre Gestões').getCell(3).value, 'Permitidas');
+    await dialog.getByRole('combobox', { name: 'Definir equipe por', exact: true }).click();
+    await page.getByRole('option', { name: 'Redução da equipe (%)', exact: true }).click();
+    const percent = dialog.getByRole('spinbutton', { name: 'Redução da equipe (%)', exact: true });
+    await percent.fill('50');
+    assert.equal(await maximum.count(), 0);
+    assert.match(await dialog.locator('.territory-simulation__consolidation').innerText(), /Alvo: 1 gerente · redução efetiva de 50%/);
+    await page.screenshot({ path: 'tmp/territory-productive-options-1440.png', animations: 'disabled' });
     await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
     await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).waitFor();
-    assert.match(await dialog.innerText(), /mínimo automático · máximo não informado/);
-    await minimum.fill('1'); await maximum.fill('2');
-    await dialog.getByRole('spinbutton', { name: 'Tolerância acima da média (%)', exact: true }).fill('100');
-    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).waitFor();
-    assert.match(await dialog.locator('.territory-simulation__summary').innerText(), /2 → 2/);
+    assert.match(await dialog.locator('.territory-simulation__summary').innerText(), /2 → 1/);
+    await dialog.getByRole('button', { name: 'Visualizar no mapa', exact: true }).click();
+    const controls = page.getByRole('region', { name: 'Visualização da redistribuição', exact: true });
+    await controls.getByRole('button', { name: 'Voltar à simulação', exact: true }).click();
+    await dialog.waitFor(); assert.equal(await percent.inputValue(), '50');
+    assert.match(await dialog.locator('.territory-simulation__summary').innerText(), /2 → 1/);
     await dialog.getByRole('button', { name: 'Como a redistribuição é calculada', exact: true }).click();
     const help = page.getByRole('dialog', { name: 'Como funciona a redistribuição', exact: true });
-    assert.match(await help.innerText(), /mínimo 1, máximo 2/);
+    assert.match(await help.innerText(), /50% da equipe/);
+    await help.getByText('Como funciona a redução de gerências?', { exact: true }).click();
+    assert.match(await help.innerText(), /46 gerentes com redução de 10% gera alvo de 41/);
     await help.getByRole('button', { name: 'Voltar ao simulador', exact: true }).click();
-    for (const width of [1440, 800, 390, 320]) {
-      await page.setViewportSize({ width, height: 900 }); await maximum.scrollIntoViewIfNeeded();
-      assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
-      await page.screenshot({ path: `tmp/territory-manager-limits-${width}.png`, animations: 'disabled' });
-    }
+    await percent.fill('100');
+    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    await dialog.getByRole('alert').filter({ hasText: 'menos de 100%' }).waitFor();
+    await percent.fill('50');
+    await dialog.getByRole('textbox', { name: 'Raio máximo (km)', exact: true }).fill('1');
+    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    await dialog.getByRole('alert').filter({ hasText: 'raio' }).waitFor();
+    assert.equal(await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).count(), 0);
+    await dialog.getByRole('textbox', { name: 'Raio máximo (km)', exact: true }).fill('');
+    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).waitFor();
+    assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
+    await page.screenshot({ path: 'tmp/territory-productive-result-1440.png', animations: 'disabled' });
+    // Clearing all participants must not throw while the percentage preview is visible.
+    await dialog.getByRole('button', { name: 'Limpar', exact: true }).click();
+    assert.equal(await dialog.getByRole('button', { name: 'Simular', exact: true }).isDisabled(), true);
     assert.deepEqual(errors, []);
-    console.log('PASS: optional minimum/maximum, maximum-only reduction, interval validation, protected/capacity failures, automatic fallback, Excel bounds, help and responsive layout.');
+    console.log('PASS: desktop maximum/percentage reduction to one manager, blank radius advisory, productive summary and Excel, strict explicit radius, preserved map return, help and empty selection.');
     return;
   }
   if (process.argv[4] === 'manager-list-only') {
@@ -1190,10 +1419,7 @@ try {
   await page.keyboard.press('Escape');
   await panel.getByRole('button', { name: 'Simular redistribuição', exact: true }).click();
   await dialog.getByRole('switch', { name: 'Permitir redução de gerências', exact: false }).click();
-  await dialog.getByRole('spinbutton', { name: 'Mínimo de gerências na proposta', exact: true }).fill('1');
-  // The unselected third manager remains counted in the Gestão; this fixture needs extra tolerance.
-  assert.equal(await dialog.getByRole('spinbutton', { name: 'Tolerância acima da média (%)', exact: true }).inputValue(), '20');
-  await dialog.getByRole('spinbutton', { name: 'Tolerância acima da média (%)', exact: true }).fill('100');
+  await dialog.getByRole('spinbutton', { name: 'Máximo de gerentes na proposta', exact: true }).fill('1');
   await dialog.getByRole('textbox', { name: 'Raio máximo (km)', exact: true }).fill('400');
   await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
   await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).waitFor();

@@ -21,7 +21,7 @@ function Comparison({ before, after, kind = 'count' }: { before: number | null; 
     </small></span>;
 }
 
-export default function TerritoryRegionalImpactDialog({ input, result, onClose, onMap }: { input: SimulationData; result: SimulationResult; onClose: () => void; onMap: (managerKey: number) => void }) {
+export default function TerritoryRegionalImpactDialog({ open = true, input, result, onClose, onMap, onExecutive }: { open?: boolean; input: SimulationData; result: SimulationResult; onClose: () => void; onMap: (managerKey: number) => void; onExecutive?: () => void }) {
   const report = useMemo(() => buildRegionalImpact(input, result), [input, result]);
   const indicators = useMemo(() => impactIndicators(report), [report]);
   const candidates = useMemo(() => simulationSeatRouteCandidates(input, result), [input, result]);
@@ -67,10 +67,11 @@ export default function TerritoryRegionalImpactDialog({ input, result, onClose, 
       {!routeLoading && roads.calculated < roads.total && <button type="button" onClick={() => { setError(null); setRouteLoading(true); setAttempt(value => value + 1); }}>Tentar rotas novamente</button>}</div>;
   };
   const openNode = (id: string) => setFocusedId(id);
-  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent className="territory-regional-impact">
+  return <Dialog open={open} onOpenChange={open => { if (!open) onClose(); }}><DialogContent className="territory-regional-impact">
     <header className="tri-header"><span className="tri-header-icon"><BarChart3 size={23} /></span><div><DialogTitle>Análise de impacto regional</DialogTitle><DialogDescription>A mesma proposta, consolidada por região. Competência {period(report.period)}.</DialogDescription></div>
       <button type="button" className="tri-export" disabled={exporting || routeLoading} onClick={() => void exportReport()}>{exporting ? <span className="tri-spinner"><Loader2 size={15} /></span> : <Download size={15} />}{exporting ? 'Exportando…' : 'Exportar relatório'}</button></header>
     <div className="tri-content" ref={content}>
+      {result.executiveProposal && <div className="tri-scope"><Info size={16} /><p>Esta análise usa as regiões da estrutura atual como referência. A organização executiva da proposta contém <strong>{result.executiveProposal.groups.length} carteiras de {result.executiveProposal.options.level === 'area' ? 'Ger. Gestão' : 'Ger. Comercial III'}</strong>. O outro nível não foi redesenhado.{onExecutive && <button type="button" className="ml-2 font-semibold text-red-800 underline" onClick={onExecutive}>Ver carteiras propostas</button>}</p></div>}
       {error && <p role="alert" className="tri-warning">{error}</p>}
       <div className="tri-scope"><Info size={16} aria-hidden="true" /><p><strong>{report.overall.before.managers} de {report.overall.universeCount} gerências do escopo carregado participam.</strong> Os indicadores consideram as agências participantes; as demais carteiras ficam fora desta comparação.{report.excludedSharedAgencies > 0 && ` ${report.excludedSharedAgencies} agência(s) com vínculo compartilhado ficaram fora da redistribuição.`}</p></div>
       {(report.overall.hierarchyIncomplete || report.missingManagerRows > 0) && <p className="tri-warning">A base contém informações de hierarquia ou resultados incompletos. Grupos sem identificação aparecem como não informados.</p>}

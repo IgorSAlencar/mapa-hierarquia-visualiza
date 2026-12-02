@@ -10,6 +10,225 @@ import type { TerritoryData } from './territoryApi';
 import { agencyComparison, managerAgencies, goodStoreMetrics, storeDistance, simulationMapManagerSummary } from './territorySimulationManagement.ts';
 import { simulationComparisonRows, simulationComparisonGeometry } from './territorySimulationComparison.ts';
 import { filterSimulationManagers, simulationManagerListRows } from './territorySimulationManagerList.ts';
+import { simulationSummaryRows } from './territorySimulationSummary.ts';
+import { simulationStateDistribution, validSeatUf } from './territorySimulationStates.ts';
+import { productiveStoreWeights, reductionTarget } from './territorySimulationPriority.ts';
+import { SimulationDistances } from './territorySimulationDistances.ts';
+import { commercialSeatLabel } from './commercialSeatLabel.ts';
+
+test('seat markers identify the current or proposed headquarters UF and preserve source supervision names', () => {
+  const input = fixture();
+  input.managers[0].seatUf = 'SP'; input.managers[0].seatAgencyId = '1';
+  input.agencies[0].uf = 'SP'; input.agencies[1].uf = 'PR';
+  const result = simulateTerritories(input, { ...options, relocate: false });
+  result.seatAgencies[1] = '2'; result.seats[1] = input.agencies[1].position!;
+  const base = { items: [] } as unknown as TerritoryData;
+  const marker = (simulated: boolean) => territorySimulationLinks(input, result, base, simulated).features
+    .find(feature => feature.geometry.type === 'Point' && feature.properties?.chave_supervisao === 1)!.properties!;
+  const current = marker(false), proposed = marker(true);
+  assert.equal(commercialSeatLabel(current.name, current.seatUf), 'Gerente 1/SP');
+  assert.equal(commercialSeatLabel(proposed.name, proposed.seatUf), 'Gerente 1/PR');
+  assert.equal(proposed.name, input.managers[0].name);
+  assert.equal(commercialSeatLabel('SUPERVISAO 092/SP', 'SP'), 'SUPERVISAO 092/SP');
+  assert.equal(commercialSeatLabel('SUPERVISAO 092/SP', 'PR'), 'SUPERVISAO 092/PR');
+  input.agencies[1].uf = null;
+  assert.equal(marker(true).seatUf, null, 'an unknown proposed UF never falls back to the previous headquarters');
+  assert.equal(commercialSeatLabel('Gerente 1', marker(true).seatUf), 'Gerente 1');
+});
+
+const flexibleOptions: SimulationOptions = { managerKeys: [1, 2, 3], metrics: ['stores', 'credit'], priority: 60, preserve: 25, radiusKm: null, relocate: true,
+  reduceManagers: true, maximumManagers: 1, flexibleConsolidation: true, allowCrossGestao: true, productiveProximity: true };
+
+test('distance memoization matches direct weighted geometry, retains zero distances and bounds per-run memory', () => {
+  const input = fixture(); input.agencies[0].stores[0].position = null;
+  const excluded = [input.agencies[0].stores[1].id];
+  const rowBytes = input.agencies.length * 2 * Float64Array.BYTES_PER_ELEMENT;
+  const cache = new SimulationDistances(input, flexibleOptions, excluded, rowBytes * 2);
+  const agency = input.agencies[0], seat: [number, number] = [-48, -23];
+  const points = agency.stores.filter(store => store.position && !excluded.includes(store.id));
+  const weights = productiveStoreWeights(input.agencies.flatMap(agency => agency.stores), flexibleOptions);
+  const expectedSum = points.reduce((sum, store) => sum + straightLineKm(seat, store.position!) * weights.get(store.id)!, 0);
+  assert.equal(cache.at(agency, seat).sum, expectedSum);
+  const evaluations = cache.distanceEvaluations;
+  assert.deepEqual(cache.at(agency, [...seat]), cache.at(agency, seat));
+  assert.equal(cache.distanceEvaluations, evaluations, 'equivalent coordinates reuse the distance computation');
+  cache.at(agency, [-47, -23]); cache.at(agency, [-46, -23]);
+  assert.ok(cache.allocatedBytes <= rowBytes * 2);
+  assert.equal(cache.at(agency, seat).sum, expectedSum, 'eviction changes runtime cost, never distance values');
+  assert.equal(cache.at(input.agencies[1], input.agencies[1].position!).max, 0);
+  const all = new SimulationDistances(input, flexibleOptions, []);
+  assert.ok(all.at(agency, seat).sum > cache.at(agency, seat).sum, 'another run cannot inherit exclusions');
+});
+
+test('progress reports completed manager reductions without altering the proposal or resolving an infeasible radius', () => {
+  const input = fixture(), events: import('./territorySimulation').SimulationProgress[] = [];
+  const result = simulateTerritories(input, flexibleOptions, event => events.push(event));
+  assert.deepEqual(result, simulateTerritories(input, flexibleOptions));
+  assert.equal(events[0].phase, 'optimizing');
+  assert.deepEqual(events.filter(event => event.phase === 'reducing').map(event => event.currentManagers), [3, 2, 1]);
+  assert.ok(events.every(event => event.targetManagers === 1 && event.initialManagers === 3));
+  assert.throws(() => simulateTerritories(productiveFixture(), { ...flexibleOptions, managerKeys: [1, 2], radiusKm: 1 }, event => events.push(event)), /raio/);
+});
+
+test('46 participants can reach both the 10-percent target and a much smaller team across Gestões without losing portfolios', () => {
+  const input = fixture(), template = input.agencies[0];
+  input.managers = Array.from({ length: 46 }, (_, i) => ({ ...input.managers[0], key: i + 1, name: `Gerência ${i + 1}`, areaManagerKey: i % 6,
+    seat: [-54 + i % 12, -25 + i % 4] as [number, number] }));
+  input.agencies = input.managers.flatMap(manager => [0, 1].map(i => {
+    const id = `${manager.key}-${i}`, position: [number, number] = [manager.seat![0] + i * .1, manager.seat![1]];
+    return { ...template, id, owner: manager.key, position, stores: template.stores.slice(0, 3).map((store, j) => ({ ...store, id: `${id}-${j}`, agencyId: id, position, credit: (manager.key % 7 + 1) * 1000 })) };
+  }));
+  const settings = { ...flexibleOptions, managerKeys: input.managers.map(manager => manager.key), maximumManagers: undefined, reductionPercent: 10 };
+  const percent = simulateTerritories(input, settings);
+  assert.equal(percent.activeManagerKeys.length, 41);
+  const few = simulateTerritories(input, { ...settings, reductionPercent: undefined, maximumManagers: 3 });
+  assert.equal(few.activeManagerKeys.length, 3); assert.equal(Object.keys(few.assignments).length, 92);
+  assert.equal(few.after.reduce((sum, row) => sum + row.stores, 0), 276);
+  assert.equal(few.after.reduce((sum, row) => sum + row.credit, 0), few.before.reduce((sum, row) => sum + row.credit, 0));
+});
+
+test('team reduction targets round remaining managers down and can replay resolved percent options', () => {
+  assert.equal(reductionTarget(46, 10), 41); assert.equal(reductionTarget(46, 0), 46); assert.equal(reductionTarget(46, 99.9), 1);
+  for (const percent of [-1, 100, NaN, Infinity]) assert.throws(() => reductionTarget(46, percent));
+  const input = fixture(), settings = { ...flexibleOptions, maximumManagers: undefined, reductionPercent: 50 }, original = structuredClone(settings);
+  const result = simulateTerritories(input, settings);
+  assert.equal(result.activeManagerKeys.length, 1); assert.equal(result.options.maximumManagers, 1);
+  assert.deepEqual(settings, original); assert.deepEqual(simulateTerritories(input, result.options), result);
+  assert.throws(() => simulateTerritories(input, { ...settings, maximumManagers: 2 }), /diverge/);
+});
+
+test('productive proximity normalizes products equally and preserves a floor without changing signed production', () => {
+  const stores = fixture().agencies[0].stores.slice(0, 3);
+  stores[0].credit = 1_000_000; stores[0].business = 0;
+  stores[1].credit = 0; stores[1].business = 1; stores[2].credit = -200; stores[2].business = 0;
+  const settings = { ...flexibleOptions, metrics: ['stores', 'credit', 'business'] as SimulationOptions['metrics'] };
+  const weights = productiveStoreWeights(stores, settings);
+  assert.equal(weights.get(stores[0].id), weights.get(stores[1].id), 'currency scale cannot dominate a second product');
+  assert.equal(weights.get(stores[2].id), .05); assert.equal(stores[2].credit, -200);
+  assert.deepEqual(weights, productiveStoreWeights(stores, { ...settings, metrics: ['credit', 'business'] }));
+  assert.ok([...productiveStoreWeights(stores, { ...settings, metrics: ['stores'] }).values()].every(value => value === 1));
+  assert.ok([...productiveStoreWeights(stores, { ...settings, metrics: ['accounting'] }).values()].every(value => value > 0));
+  stores.forEach(store => store.accounting = 0);
+  assert.ok([...productiveStoreWeights(stores, { ...settings, metrics: ['accounting'] }).values()].every(value => value === 1));
+});
+
+test('flexible consolidation crosses Gestões, removes capacity/automatic radius blockers and conserves missing-coordinate stores', () => {
+  const input = fixture();
+  input.managers.forEach((manager, i) => manager.seat = [-48 + i * 4, -23]);
+  input.agencies[0].stores[0].position = null;
+  const original = structuredClone(input), result = simulateTerritories(input, flexibleOptions);
+  assert.equal(result.activeManagerKeys.length, 1); assert.equal(result.removedManagerKeys.length, 2);
+  assert.equal(result.radiusAdvisory, true); assert.deepEqual(result.capacity, []);
+  assert.equal(Object.keys(result.assignments).length, input.agencies.length);
+  assert.ok(input.agencies.some(agency => result.assignments[agency.id] !== agency.owner));
+  for (const metric of ['agencies', 'stores', 'credit', 'business', 'accounting'] as const)
+    assert.equal(result.before.reduce((sum, row) => sum + row[metric], 0), result.after.reduce((sum, row) => sum + row[metric], 0));
+  assert.equal(result.after.reduce((sum, row) => sum + row.mappedStores, 0), 23);
+  assert.ok(result.warnings.some(warning => /sem coordenadas: totais e produção preservados/.test(warning)));
+  assert.deepEqual(input, original); assert.deepEqual(simulateTerritories(input, flexibleOptions), result);
+});
+
+function productiveFixture(): SimulationData {
+  const input = fixture(); input.managers = input.managers.slice(0, 2);
+  input.managers[0].seat = [-48, -23]; input.managers[1].seat = [-40, -23];
+  input.agencies = input.agencies.slice(0, 3);
+  input.agencies.forEach((agency, i) => {
+    agency.owner = i ? 2 : 1; agency.position = [i === 0 ? -48 : i === 1 ? -40 : -47, -23];
+    agency.stores = agency.stores.slice(0, i === 0 ? 9 : 1);
+    agency.stores.forEach(store => { store.position = agency.position; store.credit = i === 1 ? 100000 : 1; });
+  });
+  return input;
+}
+
+test('selected productive stores attract the proposed seat while physical maximums remain truthful and explicit radius hard', () => {
+  const input = productiveFixture(), settings = { ...flexibleOptions, managerKeys: [1, 2], priority: 0, preserve: 0 };
+  const result = simulateTerritories(input, settings), uniform = simulateTerritories(input, { ...settings, productiveProximity: false });
+  const key = result.activeManagerKeys[0];
+  assert.deepEqual(result.seats[key], [-40, -23]); assert.equal(result.seatAgencies[key], '2');
+  assert.deepEqual(uniform.seats[uniform.activeManagerKeys[0]], [-48, -23]);
+  assert.ok(result.maximumAfter > result.maximumBefore, 'low production stores may be farther away without a hard radius');
+  assert.ok(result.averageAfter > uniform.averageAfter, 'raw physical mean remains separate from productive proximity');
+  const weights = productiveStoreWeights(input.agencies.flatMap(agency => agency.stores), settings);
+  const weighted = (r: typeof result) => input.agencies.reduce((sum, agency) => sum + agency.stores.reduce((total, store) => total + weights.get(store.id)! * straightLineKm(r.seats[r.assignments[agency.id]], store.position!), 0), 0)
+    / [...weights.values()].reduce((a, b) => a + b, 0);
+  assert.ok(weighted(result) < weighted(uniform)); assert.ok(Math.abs(result.productiveAverageAfter! - weighted(result)) < 1e-7);
+  assert.throws(() => simulateTerritories(input, { ...settings, radiusKm: 100 }), /raio|máximo/);
+  const constrained = simulateTerritories(input, { ...settings, radiusKm: 750 });
+  assert.deepEqual(constrained.seats[constrained.activeManagerKeys[0]], [-47, -23], 'hard radius prevents choosing the highest-production seat when a low-production shop would exceed it');
+  assert.ok(constrained.maximumAfter <= 750);
+  const feasible = simulateTerritories(input, { ...settings, radiusKm: 1000 });
+  assert.equal(feasible.radiusAdvisory, false); assert.ok(feasible.maximumAfter <= 1000);
+  assert.throws(() => simulateTerritories(input, { ...settings, protectedManagerKeys: [1, 2] }), /protegidas/);
+  input.agencies.push({ ...structuredClone(input.agencies[0]), id: 'shared', locked: true, owners: [1, 2], stores: [] });
+  assert.throws(() => simulateTerritories(input, settings), /vínculos compartilhados/);
+});
+
+test('both Excel reports record the new target, advisory radius and productive distance without obsolete capacity limits', async () => {
+  const input = productiveFixture(), result = simulateTerritories(input, { ...flexibleOptions, managerKeys: [1, 2], maximumManagers: undefined, reductionPercent: 50 });
+  const { buildRegionalImpactWorkbook } = await import('./territoryRegionalImpactExport.ts');
+  const workbooks = await Promise.all([buildTerritorySimulationWorkbook(input, result), buildRegionalImpactWorkbook(input, result, { type: 'FeatureCollection', features: [] })]);
+  for (const workbook of workbooks) {
+    const page = workbook.getWorksheet('Resumo')!;
+    const rows = new Map(page.getRows(2, page.rowCount - 1)!.map(row => [String(row.getCell(1).value), [row.getCell(2).value, row.getCell(3).value]]));
+    assert.match(String(rows.get('Raio máximo (km)')![0]), /Orientativo/);
+    assert.equal(rows.get('Redução da equipe solicitada (%)')![1], 50); assert.equal(rows.get('Transferências entre Gestões')![1], 'Permitidas');
+    assert.deepEqual(rows.get('Distância média ponderada pela produção (km)'), [result.productiveAverageBefore, result.productiveAverageAfter]);
+  }
+  assert.ok(simulationSummaryRows(input, result).some(row => row.label === 'Distância média ponderada pela produção (km)' && row.after === result.productiveAverageAfter));
+  const headers = workbooks[0].getWorksheet('Gerentes')!.getRow(1).values as string[];
+  assert.ok(headers.includes('Situação na proposta')); assert.equal(headers.includes('Limite de lojas com tolerância'), false);
+});
+
+test('seat-state investigation reconciles participants, cross-state moves, same-state relocations and absorbed managers', () => {
+  const input = fixture();
+  input.managers[0].seatUf = ' ba '; input.managers[1].seatUf = 'PE'; input.managers[2].seatUf = 'MA';
+  input.agencies[0].uf = 'BA'; input.agencies[1].uf = 'CE'; input.agencies[2].uf = 'BA'; input.agencies[3].uf = 'PE'; input.agencies[4].uf = 'MA';
+  const result = simulateTerritories(input, { ...options, managerKeys: [1, 2, 3] });
+  result.seatAgencies = { 1: '2', 2: '4' }; result.activeManagerKeys = [1, 2]; result.removedManagerKeys = [3];
+  const original = structuredClone({ input, result }), data = simulationStateDistribution(input, result);
+  assert.equal(data.beforeCount, 3); assert.equal(data.afterCount, 2); assert.equal(data.moved, 1); assert.equal(data.sameState, 1);
+  assert.deepEqual(data.members.map(row => row.status), ['moved-state', 'same-state', 'absorbed']);
+  assert.deepEqual(data.states.map(row => [row.uf, row.before, row.after, row.received, row.ceded, row.absorbed]), [
+    ['BA', 1, 0, 0, 1, 0], ['CE', 0, 1, 1, 0, 0], ['MA', 1, 0, 0, 0, 1], ['PE', 1, 1, 0, 0, 0],
+  ]);
+  assert.equal(data.states.reduce((sum, row) => sum + row.before, 0), result.before.length);
+  assert.equal(data.states.reduce((sum, row) => sum + row.after, 0), result.activeManagerKeys.length);
+  assert.deepEqual({ input, result }, original);
+});
+
+test('state counts use seat agencies, never store municipalities; missing/conflicting UF cannot claim a confirmed move', () => {
+  const input = fixture(); input.managers[0].seatAgencyId = '1'; input.agencies[0].uf = 'BA'; input.managers[1].seatUf = 'PE';
+  const result = simulateTerritories(input, options);
+  result.seatAgencies = { 1: '2' }; // Proposed agency has no registered UF.
+  let data = simulationStateDistribution(input, result);
+  assert.equal(data.beforeCount, 2); assert.equal(data.afterCount, 1); assert.equal(data.moved, 0); assert.equal(data.unknownAfter, 1);
+  assert.equal(data.members[0].currentUf, 'BA'); assert.equal(data.members[0].proposedUf, null); assert.equal(data.members[0].status, 'unknown');
+  assert.equal(data.members.some(row => row.key === 3), false, 'unselected managers stay outside the analytical scope');
+  input.managers[0].seatUf = 'CE';
+  data = simulationStateDistribution(input, result);
+  assert.equal(data.members[0].currentUf, null, 'conflicting seat metadata remains unresolved');
+  assert.equal(validSeatUf('zz'), null); assert.equal(validSeatUf('toString'), null); assert.equal(validSeatUf(' df '), 'DF');
+});
+
+test('on-screen summary matches Excel numeric indicators and the original frozen production totals', async () => {
+  const input = fixture(), result = simulateTerritories(input, options), original = structuredClone({ input, result });
+  const rows = simulationSummaryRows(input, result), workbook = await buildTerritorySimulationWorkbook(input, result);
+  const page = workbook.getWorksheet('Resumo')!;
+  const exported = new Map(page.getRows(2, page.rowCount - 1)!.map(row => [String(row.getCell(1).value), [row.getCell(2).value, row.getCell(3).value]]));
+  for (const row of rows) if (exported.has(row.label)) assert.deepEqual([row.before, row.after], exported.get(row.label), row.label);
+  assert.equal(rows.find(row => row.label === 'Crédito médio mensal')!.before, result.before.reduce((sum, row) => sum + row.credit, 0));
+  assert.equal(rows.find(row => row.label === 'Distância média (km)')!.before, result.averageBefore, 'reuse the weighted core distance, not an average of manager averages');
+  assert.deepEqual({ input, result }, original);
+});
+
+test('summary omits unavailable production and preserves missing break-even values', () => {
+  const input = fixture(), result = simulateTerritories(input, options);
+  assert.equal(simulationSummaryRows(input, result).some(row => row.label.startsWith('Ativos no ponto')), false);
+  const withoutProduction = simulationSummaryRows({ ...input, productionAvailable: false }, result);
+  assert.equal(withoutProduction.some(row => row.unit === 'currency' || row.label.includes('médias mensais')), false);
+  result.options.reduceManagers = true; result.activeManagerKeys = [1]; result.removedManagerKeys = [2];
+  assert.deepEqual(simulationSummaryRows(input, result).find(row => row.label === 'Gerências absorvidas'), { label: 'Gerências absorvidas', before: 0, after: 1, unit: 'count' });
+});
 
 const options: SimulationOptions = { managerKeys: [1, 2], metrics: ['stores', 'credit', 'business', 'accounting'], priority: 100, preserve: 0, radiusKm: null, relocate: false };
 test('compact manager list filters by seat status and region, sorts indicators, and keeps snapshot values intact', () => {

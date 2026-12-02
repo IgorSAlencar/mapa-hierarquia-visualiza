@@ -1,4 +1,5 @@
 import type { SimulationData, SimulationResult } from './territorySimulation';
+import { appendExecutiveWorksheets } from './territoryExecutiveExport.ts';
 import { simulationMetricLabels } from './territorySimulation.ts';
 import { buildRegionalImpact, impactIndicators, impactStatusLabels, regionalSeatDistance, type ImpactRegion } from './territoryRegionalImpact.ts';
 
@@ -28,7 +29,7 @@ export async function buildRegionalImpactWorkbook(input: SimulationData, result:
     'O índice regional compara as gerências da região; índices não são somáveis. Gerências individuais não possuem índice comparativo.',
     'Um índice alto com apenas uma gerência não comprova capacidade de atendimento. O estudo não garante o ótimo global.',
     'Uma agência transferida entre regiões aparece na origem e no destino; o total geral conta cada transferência uma vez.',
-    'A verificação de capacidade inclui as lojas dos vínculos fixos, como no simulador; esses vínculos não entram nos volumes redistribuídos.',
+    result.options.flexibleConsolidation ? 'Quantidade de lojas é referência de equilíbrio, sem limite obrigatório de capacidade. Raio em branco é orientativo.' : 'A verificação de capacidade inclui as lojas dos vínculos fixos, como no simulador; esses vínculos não entram nos volumes redistribuídos.',
   ];
   const overallRoads = regionalSeatDistance(report.overall, routes);
   sheet('Resumo', ['Indicador', 'Atual', 'Proposta', 'Variação'], [
@@ -46,11 +47,18 @@ export async function buildRegionalImpactWorkbook(input: SimulationData, result:
     ['Produção: média dos períodos', input.productionPeriods.join(', '), null, null],
     ['Prioridade de equilíbrio (%)', result.options.priority, null, null], ['Preservar carteira (%)', result.options.preserve, null, null],
     ['Permitir mudar a sede', result.options.relocate ? 'Sim' : 'Não', null, null],
+    ...(result.options.productiveProximity ? [
+      ['Distância média ponderada pela produção (km)', result.productiveAverageBefore ?? null, result.productiveAverageAfter ?? null, result.productiveAverageBefore != null && result.productiveAverageAfter != null ? result.productiveAverageAfter - result.productiveAverageBefore : null],
+      ['Peso da proximidade', 'Produtos normalizados com igual participação; 95% produção positiva e 5% peso uniforme. Sem produção positiva: pesos iguais', null, null],
+    ] as (string | number | null)[][] : []),
+    ['Transferências entre Gestões', null, (!result.options.reduceManagers || result.options.allowCrossGestao) ? 'Permitidas' : 'Dentro da mesma Gestão', null],
+    ['Redução da equipe solicitada (%)', null, result.options.reductionPercent ?? null, null],
+    ['Redução efetiva da equipe (%)', 0, 100 * result.removedManagerKeys.length / Math.max(1, result.before.length), null],
     ['Permitir redução de gerências', result.options.reduceManagers ? 'Sim' : 'Não', null, null],
-    ['Tolerância acima da média de lojas (%)', result.options.reduceManagers ? result.options.storeTolerancePercent ?? 20 : null, null, null],
+    ['Tolerância acima da média de lojas (%)', result.options.reduceManagers && !result.options.flexibleConsolidation ? result.options.storeTolerancePercent ?? 20 : null, null, null],
     ['Desconsiderar coordenadas suspeitas nas distâncias', result.options.ignoreCoordinateOutliers ? 'Sim' : 'Não', null, null],
     ['Gerências protegidas da redução', (result.options.protectedManagerKeys ?? []).map(key => input.managers.find(row => row.key === key)?.name ?? String(key)).join(', ') || 'Nenhuma', null, null],
-    ['Raio máximo (km)', result.radiusKm, null, null], ['Mínimo de participantes solicitado', result.options.minimumManagers ?? 'Automático', null, null],
+    ['Raio máximo (km)', result.radiusAdvisory ? 'Orientativo, sem limite obrigatório' : result.radiusKm, null, null], ['Mínimo de participantes solicitado', result.options.flexibleConsolidation ? 'Não aplicado' : result.options.minimumManagers ?? 'Automático', null, null],
     ['Máximo de participantes solicitado', result.options.maximumManagers ?? 'Não informado', null, null],
     ['Agências compartilhadas fora da redistribuição', report.excludedSharedAgencies, null, null],
     ['Coordenadas suspeitas na carteira atual', report.overall.flaggedCoordinates, null, null],
@@ -85,6 +93,8 @@ export async function buildRegionalImpactWorkbook(input: SimulationData, result:
         [result.seatAgencies[key], agency?.name].filter(Boolean).join(' - ') || null,
         typeof km === 'number' && Number.isFinite(km) && km >= 0 ? km : null, typeof km === 'number' && Number.isFinite(km) && km >= 0 ? 'Calculada · Mapbox' : 'Indisponível'];
     }));
+  if (result.executiveProposal) workbook.getWorksheet('Resumo')!.addRow(['Organização da análise regional', 'Regiões da estrutura atual como referência', 'Novas carteiras nas abas executivas', null]);
+  appendExecutiveWorksheets(workbook, input, result);
   return workbook;
 }
 

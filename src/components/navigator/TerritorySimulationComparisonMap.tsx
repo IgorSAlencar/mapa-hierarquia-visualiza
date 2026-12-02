@@ -1,3 +1,4 @@
+import type { useTerritorySimulationComparisonState } from '@/hooks/useTerritorySimulationComparisonState';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import mapboxgl from 'mapbox-gl';
 import { ArrowRight, Building2, LocateFixed, MapPin, Search } from 'lucide-react';
@@ -6,22 +7,19 @@ import { MAPBOX_CONFIG } from '@/lib/mapbox-config';
 import { ensureMapboxRuntime } from '@/lib/mapboxRuntime';
 import type { SimulationData, SimulationResult } from '@/lib/territorySimulation';
 import type { TerritoryData } from '@/lib/territoryApi';
-import { comparisonColors, samePosition, simulationComparisonGeometry, simulationComparisonRows, type ComparisonMapMode } from '@/lib/territorySimulationComparison';
+import { comparisonColors, samePosition, simulationComparisonGeometry, simulationComparisonRows } from '@/lib/territorySimulationComparison';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import './TerritorySimulationComparisonMap.css';
 
-interface Props { input: SimulationData; result: SimulationResult; base: TerritoryData; onManager: (key: number) => void }
+interface Props { state: ReturnType<typeof useTerritorySimulationComparisonState>; input: SimulationData; result: SimulationResult; base: TerritoryData; onManager: (key: number) => void }
 const km = (value: number | null) => value == null ? 'Sem distância' : `${value.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km`;
 const normalized = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-export default function TerritorySimulationComparisonMap({ input, result, base, onManager }: Props) {
+export default function TerritorySimulationComparisonMap({ state, input, result, base, onManager }: Props) {
   const rows = useMemo(() => simulationComparisonRows(input, result), [input, result]);
   const managers = useMemo(() => new Map(input.managers.map(manager => [manager.key, manager])), [input]);
   const colors = useMemo(() => new Map(base.items.map(item => [item.chaveSupervisao, item.color])), [base]);
-  const [mode, setMode] = useState<ComparisonMapMode>('changes');
-  const [managerKey, setManagerKey] = useState('all'), [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null | undefined>(undefined);
-  const [showStores, setShowStores] = useState(false), [page, setPage] = useState(1);
+  const { mode, setMode, managerKey, setManagerKey, search, setSearch, selectedId, setSelectedId, showStores, setShowStores, page, setPage } = state;
   const [ready, setReady] = useState(false), [error, setError] = useState(false), [retry, setRetry] = useState(0);
   const container = useRef<HTMLDivElement>(null), mapRef = useRef<mapboxgl.Map | null>(null);
   const onAgencyClick = useRef<(id: string) => void>(() => {});

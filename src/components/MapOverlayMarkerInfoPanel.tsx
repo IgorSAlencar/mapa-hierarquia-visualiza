@@ -5,6 +5,7 @@ import StoreProductionChart from '@/components/StoreProductionChart';
 import StoreAccountsDetail, { type PortfolioProductionDetail } from '@/components/StoreAccountsDetail';
 import type { StorePopupInfo } from '@/components/StoreInfoPopup';
 import { formatStorePopupDate } from '@/components/StoreInfoPopup';
+import { commercialSeatLabel } from '@/lib/commercialSeatLabel';
 import {
   fetchAgencyDetail,
   fetchCommercialSeatDetail,
@@ -166,7 +167,9 @@ function CommercialSeatInfoCard({
   const fullName = detail?.personName || selection.personName || selection.warName || 'Nome não informado';
   const warName = detail?.warName || selection.warName;
   const email = detail?.email || selection.email;
-  const entityName = detail?.entidadeNome || selection.nome || 'Estrutura não informada';
+  const rawEntityName = detail?.entidadeNome || selection.nome || 'Estrutura não informada';
+  const entityName = selection.commercialLevel === 'supervisor'
+    ? commercialSeatLabel(rawEntityName, detail?.seatUf ?? selection.seatUf) : rawEntityName;
   const hierarchyRows = [
     detail?.superiorDescription
       ? {

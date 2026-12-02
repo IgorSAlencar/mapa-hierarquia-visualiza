@@ -2121,6 +2121,7 @@ function overlayPointsSignature(points: SqlMapPoint[]): string {
         p.warName,
         p.email,
         p.seatColor,
+        p.kind === 'supervisor' ? p.uf : '',
         p.dataEncerramentoBacen,
         p.statusTablet,
         p.dataBloqueio,
@@ -3160,7 +3161,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const padePriorityBadges = useMemo(() => buildPlannerPriorityBadgeFeatureCollection(padePoints.stores,
     padePortfolioState?.productionView && padePortfolioState.portfolio.production
       ? portfolioBadgeClassifications(padePortfolioState.portfolio, padePortfolioState.productionView) : {}), [padePoints.stores, padePortfolioState]);
-  const [territoryMarkerVisibility, setTerritoryMarkerVisibility] = useState({ agencies: true, stores: true });
+  const [territoryMarkerVisibility, setTerritoryMarkerVisibility] = useState({ agencies: false, stores: true });
   const [padeMarkerVisibility, setPadeMarkerVisibility] = useState({ agencies: true, stores: true });
   const padePortfolioActive = padePortfolioState !== null;
   const agenciesOverlayVisible = padePortfolioActive ? padeMarkerVisibility.agencies : territoryPanelActive
@@ -4254,7 +4255,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     setSelectedStoreHighlightPoint(null);
     setSelectedAgencyHighlightPoint(null);
     setSearchFocusedPoint(null);
-    setTerritoryMarkerVisibility({ agencies: true, stores: true });
+    setTerritoryMarkerVisibility({ agencies: false, stores: true });
     agencyHoverPopupRef.current?.remove();
   }, [territoryPanelActive, territoryPoints.managerKey, territoryState?.showAllPoints, territoryState?.selectedKeys]);
 

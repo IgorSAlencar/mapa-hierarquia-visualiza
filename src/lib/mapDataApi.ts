@@ -265,6 +265,7 @@ export interface CommercialSeatDetail {
   commercialLevel: CommercialSeatLevel;
   chaveEntidade: number;
   entidadeNome: string | null;
+  seatUf?: string | null;
   personName: string | null;
   warName: string | null;
   email: string | null;

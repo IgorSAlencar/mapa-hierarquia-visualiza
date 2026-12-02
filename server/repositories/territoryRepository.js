@@ -31,6 +31,7 @@ export async function fetchTerritorySnapshot({ period, user, chaveGerenciaArea, 
       NULLIF(LTRIM(RTRIM(areaManager.NOME_FUNC)), '') AS nomeGerenteArea,
       TRY_CONVERT(bigint, supervisor.COD_AG) AS codAgSede,
       NULLIF(LTRIM(RTRIM(seatAgency.NOME_AG)), '') AS nomeAgSede,
+      UPPER(NULLIF(LTRIM(RTRIM(seatAgency.UF)), '')) AS seatUf,
       TRY_CONVERT(float, supervisor.LON) AS seatLng,
       TRY_CONVERT(float, supervisor.LAT) AS seatLat,
       ent.CHAVE_COORDENACAO AS chaveCoordenacao,
@@ -78,7 +79,7 @@ export async function fetchTerritorySnapshot({ period, user, chaveGerenciaArea, 
     WHERE coord.LONGITUDE IS NOT NULL AND coord.LATITUDE IS NOT NULL;
 
     SELECT DISTINCT ent.chaveSupervisao, ent.codAg,
-      agency.NOME_AG AS nome, CAST(agency.LONGITUDE AS float) AS lng, CAST(agency.LATITUDE AS float) AS lat
+      agency.NOME_AG AS nome, UPPER(NULLIF(LTRIM(RTRIM(agency.UF)), '')) AS uf, CAST(agency.LONGITUDE AS float) AS lng, CAST(agency.LATITUDE AS float) AS lat
     FROM #TerritoryFiltered ent
     INNER JOIN TESTE..TB_COORD_AG_IGOR agency ON TRY_CONVERT(bigint, agency.COD_AG) = ent.codAg
     WHERE agency.LONGITUDE IS NOT NULL AND agency.LATITUDE IS NOT NULL;
