@@ -9,7 +9,7 @@ import { executiveFlowFixture, executiveFixtureScope, runExecutiveFlow } from '.
 
 const { chromium } = await import(process.argv[2] ? pathToFileURL(path.resolve(process.argv[2])).href : 'playwright');
 const directory = path.resolve('.territory-ui.local');
-const layoutWidths = ['summary-only', 'states-only', 'productive-reduction-only', 'manager-limits-only', 'calculation-progress-only', 'executive-portfolios-only'].includes(process.argv[4]) ? [1440] : [1440, 800, 390, 320];
+const layoutWidths = ['summary-only', 'states-only', 'productive-reduction-only', 'manager-limits-only', 'calculation-progress-only', 'executive-portfolios-only', 'seat-move-limit-only'].includes(process.argv[4]) ? [1440] : [1440, 800, 390, 320];
 const executiveFixture = process.argv[4] === 'executive-portfolios-only' ? executiveFlowFixture() : null;
 await mkdir(directory, { recursive: true });
 await mkdir('tmp', { recursive: true });
@@ -202,6 +202,40 @@ try {
   const toggle = panel.getByRole('switch', { name: 'Exibir todos os pontos', exact: true });
   // A cold Vite dependency optimization can outlast the interaction timeout.
   await toggle.waitFor({ timeout: 60_000 });
+  if (process.argv[4] === 'seat-move-limit-only') {
+    await panel.getByRole('button', { name: 'Simular redistribuição', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Simular redistribuição de carteira', exact: true });
+    await dialog.getByText('2 selecionados', { exact: true }).waitFor();
+    const relocate = dialog.getByRole('switch', { name: 'Permitir mudar a sede', exact: true });
+    const limit = dialog.getByRole('textbox', { name: 'Distância máxima da troca (km)', exact: true });
+    assert.equal(await limit.count(), 0);
+    await relocate.click(); assert.equal(await limit.inputValue(), '');
+    await limit.fill('-1'); await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    await dialog.getByRole('alert').filter({ hasText: 'distância máxima de troca de sede' }).waitFor();
+    await limit.fill('0'); await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).waitFor();
+    const downloadEvent = page.waitForEvent('download'); await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).click();
+    await (await downloadEvent).saveAs('tmp/territory-seat-limit.xlsx');
+    const Excel = await import('exceljs'), workbook = new (Excel.default ?? Excel).Workbook(); await workbook.xlsx.readFile('tmp/territory-seat-limit.xlsx');
+    const summary = workbook.getWorksheet('Resumo'), indicators = new Map(summary.getRows(2, summary.rowCount - 1).map(row => [row.getCell(1).value, row.getCell(3).value]));
+    assert.equal(indicators.get('Distância máxima da troca de sede (km · linha reta)'), 0);
+    assert.equal(indicators.get('Sedes alteradas'), 0); assert.equal(seatDirectionsCalls.length, 0);
+    await limit.fill('12,5'); await dialog.getByRole('button', { name: 'Como a redistribuição é calculada', exact: true }).click();
+    const help = page.getByRole('dialog', { name: 'Como funciona a redistribuição', exact: true });
+    await help.getByText('Troca de sede: até 12,5 km em linha reta da sede atual.', { exact: true }).waitFor();
+    await help.getByRole('button', { name: 'Voltar ao simulador', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).waitFor();
+    await page.screenshot({ path: 'tmp/territory-seat-limit-desktop.png', animations: 'disabled' });
+    await relocate.click(); assert.equal(await limit.count(), 0);
+    await relocate.click(); assert.equal(await limit.inputValue(), '12,5'); await limit.fill('');
+    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).waitFor();
+    assert.equal(seatDirectionsCalls.length, 0, 'blank and bounded calculations use no Directions requests');
+    assert.deepEqual(errors, []);
+    console.log('PASS: desktop optional seat move limit, negative validation, zero keeps locations, decimal input/help, Excel parameter, retained input on toggle, blank compatibility and no Directions requests.');
+    return;
+  }
   if (executiveFixture) { await runExecutiveFlow({ page, panel, errors, fixture: executiveFixture, simulationRequests: () => simulationRequests }); return; }
   const agencyToggle = page.getByRole('button', { name: 'Mostrar agências no mapa', exact: true });
   const waitCounts = async (stores, agencies) => {

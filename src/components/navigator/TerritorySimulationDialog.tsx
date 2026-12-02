@@ -45,6 +45,7 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
   const [metrics, setMetrics] = useState<SimulationMetric[]>(['stores', 'credit', 'business']);
   const [priority, setPriority] = useState(60), [preserve, setPreserve] = useState(25);
   const [radius, setRadius] = useState(''), [relocate, setRelocate] = useState(false);
+  const [maximumSeatMove, setMaximumSeatMove] = useState('');
   const [reduceManagers, setReduceManagers] = useState(false);
   const [reductionMode, setReductionMode] = useState('maximum'), [reductionPercent, setReductionPercent] = useState('');
   const [maximumManagers, setMaximumManagers] = useState('');
@@ -90,6 +91,7 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
       const task = new Worker(new URL('../../lib/territorySimulation.worker.ts', import.meta.url), { type: 'module' });
       worker.current = task;
       const options: SimulationOptions = { managerKeys: selected, metrics, priority, preserve, radiusKm: radius.trim() ? Number(radius.replace(',', '.')) : null, relocate,
+        maximumSeatMoveKm: relocate && maximumSeatMove.trim() ? Number(maximumSeatMove.replace(',', '.')) : null,
         reduceManagers, maximumManagers: reduceManagers && reductionMode === 'maximum' && maximumManagers.trim() ? Number(maximumManagers) : undefined,
         reductionPercent: reduceManagers && reductionMode === 'percent' ? Number(reductionPercent.replace(',', '.')) : undefined,
         flexibleConsolidation: true, allowCrossGestao: true, productiveProximity: true, ignoreCoordinateOutliers: ignoreOutliers };
@@ -124,7 +126,7 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
       <header className="territory-simulation__header">
         <span>{focusedManager ? <Building2 size={22} /> : <Shuffle size={22} />}</span><div><DialogTitle>{focusedManager ? `Gerência ${focusedManager.name}` : 'Simular redistribuição de carteira'}</DialogTitle>
           <DialogDescription>{focusedManager ? `${focusedManager.person || 'Gerente comercial'} · Explore a carteira, as agências e as lojas da proposta.` : 'Move agências inteiras com suas lojas ativas para equilibrar produção e raio de atuação. A carteira real permanece igual.'}</DialogDescription></div>
-        <TerritorySimulationHelp settings={{ periods: input?.productionPeriods, metrics, priority, preserve, radius, relocate, reduceManagers,
+        <TerritorySimulationHelp settings={{ periods: input?.productionPeriods, metrics, priority, preserve, radius, relocate, maximumSeatMove, reduceManagers,
           maximumManagers: reductionMode === 'maximum' && maximumManagers.trim() ? Number(maximumManagers) : null,
           reductionPercent: reductionMode === 'percent' && reductionPercent.trim() ? Number(reductionPercent.replace(',', '.')) : null, ignoreOutliers }} />
       </header>
@@ -160,6 +162,7 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
             <label className="territory-simulation__radius">Raio máximo (km)<input aria-label="Raio máximo (km)" inputMode="decimal" placeholder="Sem limite obrigatório" value={radius} onChange={e => { reset(); setRadius(e.target.value); }} /></label>
             <div className="territory-simulation__options" role="group" aria-label="Opções da simulação">
               <SimulationOption id="simulation-relocate" icon={<Building2 size={14} />} title="Permitir mudar a sede" description="Sugere outra agência da carteira" checked={relocate} onChange={value => { reset(); setRelocate(value); }} />
+              {relocate && <div className="territory-simulation__seat-limit"><label className="territory-simulation__radius" htmlFor="simulation-seat-limit">Distância máxima da troca (km)<input id="simulation-seat-limit" aria-describedby="simulation-seat-limit-description" inputMode="decimal" placeholder="Sem limite de troca" value={maximumSeatMove} onChange={event => { reset(); setMaximumSeatMove(event.target.value); }} /></label><small id="simulation-seat-limit-description">Opcional · Em linha reta, da sede atual à proposta. Em branco, mantém a regra atual; 0 mantém a localização.</small></div>}
               <SimulationOption id="simulation-outliers" icon={<MapPin size={14} />} title="Desconsiderar coordenadas suspeitas" description={`${coordinateReview.length} ${coordinateReview.length === 1 ? 'loja sinalizada' : 'lojas sinalizadas'} · revisar no mapa`} checked={ignoreOutliers}
                 onReview={() => { setManagerFocus(null); setCoordinateReviewOpen(true); }} onChange={value => { reset(); setIgnoreOutliers(value); setCoordinateReviewOpen(true); }} />
               <SimulationOption id="simulation-reduce" icon={<Users size={14} />} title="Permitir redução de gerências" description="Defina o tamanho da equipe proposta" checked={reduceManagers} onChange={value => { reset(); setReduceManagers(value); }} />
@@ -169,7 +172,7 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
               {reductionMode === 'maximum' ? <label className="territory-simulation__radius">Máximo de gerentes na proposta<input aria-label="Máximo de gerentes na proposta" type="number" min="1" max={selected.length} step="1" value={maximumManagers} placeholder={`Equipe atual: ${selected.length}`} onChange={event => { reset(); setMaximumManagers(event.target.value); }} /></label>
                 : <label className="territory-simulation__radius">Redução da equipe (%)<input aria-label="Redução da equipe (%)" type="number" min="0" max="99.9" step="0.1" value={reductionPercent} placeholder="Ex.: 10" onChange={event => { reset(); setReductionPercent(event.target.value); }} /></label>}
               <small>{selected.length} gerentes selecionados. {reductionMode === 'percent' && selected.length > 0 && reductionPercent.trim() && Number(reductionPercent) >= 0 && Number(reductionPercent) < 100 ? `Alvo: ${reductionTarget(selected.length, Number(reductionPercent))} ${reductionTarget(selected.length, Number(reductionPercent)) === 1 ? 'gerente' : 'gerentes'} · redução efetiva de ${((1 - reductionTarget(selected.length, Number(reductionPercent)) / Math.max(1, selected.length)) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%. Arredondamento para baixo, com mínimo de 1 gerente.` : 'O limite vale para a equipe participante da simulação.'}</small>
-              <small>Agências podem mudar de Ger. Gestão. Quantidade de lojas e distância são referências de otimização. Apenas um raio preenchido é obrigatório. Redução da equipe não é uma medida de ganho de produtividade.</small>
+              <small>Agências podem mudar de Ger. Gestão. Quantidade de lojas e distância são referências de otimização. O raio e o limite de troca de sede, quando preenchidos, são obrigatórios. Redução da equipe não é uma medida de ganho de produtividade.</small>
             </fieldset>}
             <button className="territory-simulation__run" type="button" disabled={busy || selected.length < 2 || !metrics.length || !input.available} onClick={run}>{busy ? <SimulationSpinner size={17} /> : <Play size={17} />}{busy ? 'Simulando…' : 'Simular'}</button>
             {busy && <button type="button" className="territory-simulation__cancel" onClick={reset}>Cancelar cálculo</button>}

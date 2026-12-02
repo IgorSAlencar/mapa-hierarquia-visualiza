@@ -1,5 +1,6 @@
 import type { SimulationData, SimulationManager, SimulationOptions, SimulationResult, Position } from './territorySimulation';
 import { SimulationDistances } from './territorySimulationDistances.ts';
+import { seatMoveWithinLimit } from './territorySimulationCoordinates.ts';
 
 export const managerGroup = (manager: SimulationManager) => String(manager.areaManagerKey ?? manager.areaManager ?? 'Escopo selecionado');
 
@@ -72,7 +73,7 @@ export function consolidationPlans(data: SimulationData, options: SimulationOpti
         const candidates = [{ position: seats[to], id: seatAgencies[to] }, ...(options.relocate && (!missing || options.flexibleConsolidation)
           ? portfolio.flatMap(other => other.position ? [{ position: other.position, id: other.id }] : []) : [])];
         for (const candidate of candidates) {
-          if (!candidate.position) continue;
+          if (!candidate.position || options.relocate && !seatMoveWithinLimit(managers.get(to)?.seat, candidate.position, options.maximumSeatMoveKm)) continue;
           const existing = baseDistance(to, candidate.position);
           let weightedKm = existing.sum, maximum = existing.max;
           for (const other of incoming) {

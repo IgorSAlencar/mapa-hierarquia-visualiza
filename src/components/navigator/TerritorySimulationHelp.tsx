@@ -7,7 +7,7 @@ import './TerritorySimulationHelp.css';
 interface Props {
   settings: {
     periods?: number[]; metrics: SimulationMetric[]; priority: number; preserve: number; radius: string;
-    relocate: boolean; reduceManagers: boolean; maximumManagers: number | null; reductionPercent: number | null; ignoreOutliers: boolean;
+    relocate: boolean; maximumSeatMove?: string; reduceManagers: boolean; maximumManagers: number | null; reductionPercent: number | null; ignoreOutliers: boolean;
   };
 }
 const period = (value: number) => `${String(value % 100).padStart(2, '0')}/${Math.floor(value / 100)}`;
@@ -24,6 +24,7 @@ export default function TerritorySimulationHelp({ settings }: Props) {
           <p>{settings.metrics.length ? settings.metrics.map(metric => simulationMetricLabels[metric]).join(' · ') : 'Nenhum critério selecionado'}</p>
           <dl><div><dt>Equilíbrio</dt><dd>{settings.priority}%</dd></div><div><dt>Preservar carteira</dt><dd>{settings.preserve}%</dd></div><div><dt>Raio máximo</dt><dd>{settings.radius.trim() ? `${settings.radius} km` : 'Orientativo, sem limite obrigatório'}</dd></div></dl>
           <p>Sede: {settings.relocate ? 'pode mudar' : 'mantida'} · Redução de gerências: {settings.reduceManagers ? settings.reductionPercent != null ? `${settings.reductionPercent}% da equipe` : `máximo de ${settings.maximumManagers ?? 'não informado'} gerentes` : 'desligada'} · Coordenadas suspeitas: {settings.ignoreOutliers ? 'fora das distâncias' : 'incluídas nas distâncias'}.</p>
+          {settings.relocate && <p>Troca de sede: {settings.maximumSeatMove?.trim() ? `até ${settings.maximumSeatMove} km em linha reta da sede atual` : 'sem limite adicional de deslocamento'}.</p>}
         </section>
 
         <details open><summary>Quais lojas e meses entram no cálculo?</summary><div>
@@ -52,6 +53,7 @@ export default function TerritorySimulationHelp({ settings }: Props) {
           <p>Raio em branco é orientativo: a maior distância pode aumentar. Um raio preenchido é obrigatório para todas as lojas com coordenadas consideradas, independentemente da produtividade.</p>
           <p><strong>Proximidade produtiva:</strong> para cada produto selecionado, divide a produção positiva da loja pelo total positivo daquele produto. Os produtos contribuem igualmente, sem misturar reais com transações diretamente. A distância recebe 95% desse peso normalizado e 5% de peso uniforme para que lojas de baixa produção continuem consideradas. Lojas ativas participa do equilíbrio de quantidades, mas não dilui o peso produtivo da distância. Se não houver produto com produção positiva, todas as lojas têm peso igual.</p>
           <p><strong>Permitir mudar a sede</strong> sugere uma agência da carteira resultante para aproximar o gerente das lojas mais produtivas. Os raios médios e máximos tradicionais continuam mostrando todas as distâncias consideradas; a média ponderada pela produção mostra a proximidade priorizada pela busca.</p>
+          <p><strong>Distância máxima da troca:</strong> opcional e em linha reta entre a sede atual cadastrada e a agência sugerida. Em branco, mantém o comportamento anterior; 0 permite apenas a mesma localização. O limite vale também durante a redução da equipe e sempre usa a sede original, sem acumular deslocamentos entre etapas. Ele é separado do raio sede → lojas e das rotas de carro exibidas no mapa. Se impedir o tamanho de equipe solicitado, o sistema informa que não encontrou solução.</p>
         </div></details>
 
         <details><summary>O que acontece com as coordenadas suspeitas?</summary><div>

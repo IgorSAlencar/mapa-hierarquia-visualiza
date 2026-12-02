@@ -46,6 +46,8 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
     ['Lojas consideradas', 'Somente Tradicional e Ilha ativas', 'Somente Tradicional e Ilha ativas'],
     ['Critérios', result.options.metrics.map(metric => simulationMetricLabels[metric]).join(', '), null],
     ['Prioridade de equilíbrio (%)', result.options.priority, null], ['Preservação da carteira (%)', result.options.preserve, null],
+    ['Permitir mudar a sede', 'Sede cadastrada', result.options.relocate ? 'Sim' : 'Não'],
+    ['Distância máxima da troca de sede (km · linha reta)', null, result.options.relocate ? result.options.maximumSeatMoveKm ?? 'Sem limite adicional' : 'Mudança de sede desabilitada'],
     ['Raio máximo (km)', result.radiusAdvisory ? 'Orientativo, sem limite obrigatório' : result.radiusKm, null], ['Natureza', 'Estudo de redistribuição. A carteira real não foi alterada.', null],
     ...(result.options.productiveProximity ? [
       ['Distância média ponderada pela produção (km)', result.productiveAverageBefore ?? null, result.productiveAverageAfter ?? null],

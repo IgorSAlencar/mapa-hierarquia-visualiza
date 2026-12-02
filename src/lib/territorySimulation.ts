@@ -1,4 +1,4 @@
-import { simulationCoordinateOutliers, straightLineKm, type CoordinateOutlier } from './territorySimulationCoordinates.ts';
+import { simulationCoordinateOutliers, straightLineKm, seatMoveWithinLimit, type CoordinateOutlier } from './territorySimulationCoordinates.ts';
 import { consolidationPlans, managerGroup, simulationCapacity } from './territorySimulationConsolidation.ts';
 import { reductionTarget } from './territorySimulationPriority.ts';
 import { SimulationDistances } from './territorySimulationDistances.ts';
@@ -33,6 +33,7 @@ export interface SimulationOptions {
   managerKeys: number[]; metrics: SimulationMetric[]; priority: number; preserve: number; radiusKm: number | null; relocate: boolean;
   reduceManagers?: boolean; minimumManagers?: number; maximumManagers?: number; protectedManagerKeys?: number[]; storeTolerancePercent?: number;
   ignoreCoordinateOutliers?: boolean;
+  maximumSeatMoveKm?: number | null;
   reductionPercent?: number; flexibleConsolidation?: boolean; allowCrossGestao?: boolean; productiveProximity?: boolean;
 }
 export interface ManagerSimulationStats {
@@ -77,6 +78,8 @@ function simulateTerritoriesBase(data: SimulationData, options: SimulationOption
   if (metrics.includes('breakEven') && !simulationBreakEvenAvailable(data)) throw new Error('Os dados mensais do ponto de equilíbrio ainda não estão disponíveis. Atualize os dados da simulação.');
   if (![options.priority, options.preserve].every(value => Number.isFinite(value) && value >= 0 && value <= 100)
     || (options.radiusKm != null && (!Number.isFinite(options.radiusKm) || options.radiusKm <= 0))) throw new Error('Revise os pesos e o raio máximo informado.');
+  if (options.relocate && options.maximumSeatMoveKm != null && (!Number.isFinite(options.maximumSeatMoveKm) || options.maximumSeatMoveKm < 0))
+    throw new Error('Informe uma distância máxima de troca de sede igual ou maior que zero, ou deixe em branco.');
   const keys = [...new Set(options.managerKeys)].sort((a, b) => a - b);
   const managers = keys.map(key => data.managers.find(manager => manager.key === key));
   if (managers.length < 2 || managers.some(manager => !manager?.seat)) throw new Error('Selecione ao menos dois gerentes com sede válida.');
@@ -183,7 +186,7 @@ function simulateTerritoriesBase(data: SimulationData, options: SimulationOption
       if (currentlyInvalid || seatAgencyLost) bestSum = Infinity;
       if (!options.flexibleConsolidation && portfolio.some(({ agency }) => agency.stores.some(store => !store.position))) continue;
       for (const { agency } of portfolio) {
-        if (!agency.position) continue;
+        if (!agency.position || !seatMoveWithinLimit(initialSeats[m], agency.position, options.maximumSeatMoveKm)) continue;
         let sum = 0, maximum = 0;
         for (const other of portfolio) {
           const distance = distanceCache.at(other.agency, agency.position);
@@ -200,6 +203,8 @@ function simulateTerritoriesBase(data: SimulationData, options: SimulationOption
     }
     if (!changed) break;
   }
+  if (options.relocate && keys.some((key, index) => retained.has(key) && !seatMoveWithinLimit(initialSeats[index], seats[index], options.maximumSeatMoveKm)))
+    throw new Error('Não foi encontrada uma sede dentro da distância máxima de troca informada. Aumente o limite ou ajuste os participantes.');
   if (Object.entries(seatAgencies).some(([key, id]) => keys[owner[agencies.findIndex(agency => agency.id === id)]] !== Number(key))) {
     throw new Error('Não foi encontrada uma sede da nova carteira dentro do raio. Ajuste o limite ou desative a mudança de sede.');
   }
@@ -303,7 +308,7 @@ export function simulateTerritories(data: SimulationData, options: SimulationOpt
     current.options = { ...options, managerKeys: current.options.managerKeys };
     current.capacity = options.flexibleConsolidation ? [] : [...simulationCapacity(data, options, current.activeManagerKeys)].map(([key, limits]) => ({ key, ...limits }));
     if (options.maximumManagers != null && current.activeManagerKeys.length > maximum) {
-      throw new Error(`A busca não encontrou uma proposta com no máximo ${maximumLabel}. A alternativa encontrada mantém ${current.activeManagerKeys.length}. ${options.flexibleConsolidation ? 'Revise o raio explícito, as gerências protegidas e os vínculos compartilhados.' : 'Revise o máximo, o raio, a tolerância ou as gerências protegidas; as agências permanecem inteiras e dentro da mesma Ger. Gestão.'}`);
+      throw new Error(`A busca não encontrou uma proposta com no máximo ${maximumLabel}. A alternativa encontrada mantém ${current.activeManagerKeys.length}. ${options.flexibleConsolidation ? 'Revise o raio explícito, o limite de troca de sede, as gerências protegidas e os vínculos compartilhados.' : 'Revise o máximo, o raio, o limite de troca de sede, a tolerância ou as gerências protegidas; as agências permanecem inteiras e dentro da mesma Ger. Gestão.'}`);
     }
     if (current.activeManagerKeys.length > target) current.warnings.push(options.flexibleConsolidation ? 'A busca não encontrou outra redução respeitando o raio explícito, as gerências protegidas e os vínculos compartilhados.' : 'A busca não encontrou outra redução respeitando raio, média de lojas por Ger. Gestão, tolerância, agências inteiras e gerências protegidas.');
     if (current.removedManagerKeys.length) current.warnings.push('Gerências absorvidas somente na proposta. O índice de equilíbrio não mede capacidade de atendimento nem comprova necessidade de atenção.');

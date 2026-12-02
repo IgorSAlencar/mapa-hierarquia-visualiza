@@ -7,6 +7,11 @@ export function straightLineKm(a: Position, b: Position): number {
   return 6371.0088 * 2 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, h))));
 }
 
+/** Always compare with the registered original seat, including across consolidation rounds. */
+export function seatMoveWithinLimit(original: Position | null | undefined, proposed: Position, maximumKm?: number | null): boolean {
+  return maximumKm == null || Boolean(original && straightLineKm(original, proposed) <= maximumKm + 1e-7);
+}
+
 export interface CoordinateOutlier {
   storeId: string; storeName: string; agencyId: string; managerKey: number;
   distanceFromClusterKm: number; nearestAgencyKm: number | null; thresholdKm: number;
