@@ -4,8 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "test:team-management": "node --experimental-strip-types --test server/domain/teamManagement.test.js src/lib/teamManagementModel.test.ts src/lib/teamManagementExcelExport.test.ts",
+    "test:team-management": "node --experimental-strip-types --test server/domain/teamManagement.test.js src/lib/teamManagementModel.test.ts src/lib/teamManagementHierarchy.test.ts src/lib/teamManagementExcelExport.test.ts",
     "test:team-management-sql": "node --experimental-test-module-mocks scripts/test-team-management.mjs",
+    "test:team-organogram-ui": "node scripts/test-team-organogram-ui.mjs",
     "test:pade-territories": "node --experimental-strip-types --test src/lib/padeTerritories.test.ts",
     "test:pade-territories-ui": "node scripts/test-pade-territories-ui.mjs",
     "test:pade-territories-sql": "node --experimental-strip-types scripts/validate-pade-territories.mjs",
@@ -103,6 +104,7 @@
     "exceljs": "^4.4.0",
     "express": "^5.2.1",
     "input-otp": "^1.2.4",
+    "jszip": "^3.10.1",
     "ldapjs": "^3.0.7",
     "lucide-react": "^0.462.0",
     "mapbox-gl": "^3.13.0",

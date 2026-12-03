@@ -54,6 +54,18 @@ test("validates calendar dates, ordering and vacation return", () => {
     "ferias",
   );
 });
+test("vacation duration accepts whole business days only for finite vacation", () => {
+  const value = parseSituation({ status: "ferias", start: "2026-12-24", businessDays: 5 });
+  assert.equal(value.businessDays, 5);
+  assert.equal(value.end, null);
+  for (const businessDays of [0, -1, 1.5, "5", 366, NaN, Infinity]) {
+    assert.throws(() => parseSituation({ status: "ferias", start: "2026-12-24", businessDays }));
+  }
+  for (const status of ["ativo", "licenca", "afastado"]) {
+    assert.throws(() => parseSituation({ status, start: "2026-12-24", businessDays: 5 }));
+  }
+  assert.throws(() => parseSituation({ status: "ferias", start: "2026-12-24", businessDays: 5, indefinite: true }));
+});
 test("finite vacation accepts start/end and leaves business-day return calculation to the repository", () => {
   const value = parseSituation({
     status: "ferias",

@@ -84,9 +84,10 @@ function table(
   rows: Array<Array<string | number | Date>>,
   widths: number[],
 ) {
-  sheet.getRow(5).values = headers;
-  sheet.getRow(5).height = 36;
-  sheet.getRow(5).eachCell((cell) => {
+  sheet.properties.defaultRowHeight = 24;
+  sheet.getRow(1).values = headers;
+  sheet.getRow(1).height = 36;
+  sheet.getRow(1).eachCell((cell) => {
     cell.fill = fill(RED);
     cell.font = {
       name: "Aptos",
@@ -104,12 +105,12 @@ function table(
   sheet.addRows(
     rows.map((row) => row.map((value) => (value === "" ? null : value))),
   );
-  for (let row = 6; row <= sheet.rowCount; row++) {
+  for (let row = 2; row <= sheet.rowCount; row++) {
     sheet.getRow(row).height = Math.min(
       409,
       Math.max(
         34,
-        ...rows[row - 6].map((value, i) =>
+        ...rows[row - 2].map((value, i) =>
           typeof value === "string"
             ? Math.ceil(value.length / Math.max(8, widths[i] * 0.9)) * 15 + 10
             : 34,
@@ -130,8 +131,8 @@ function table(
   sheet.getColumn(2).numFmt = "@";
   sheet.getColumn(2).alignment = { horizontal: "left", vertical: "middle" };
   sheet.autoFilter = {
-    from: { row: 5, column: 1 },
-    to: { row: Math.max(5, sheet.rowCount), column: headers.length },
+    from: { row: 1, column: 1 },
+    to: { row: sheet.rowCount, column: headers.length },
   };
 }
 export interface TeamExcelInput {
@@ -301,7 +302,7 @@ export async function createTeamWorkbook(
   }
   calendar.pageSetup.printArea = `A1:AG${row - 1}`;
   const team = workbook.addWorksheet("Equipe", {
-    views: [{ state: "frozen", xSplit: 2, ySplit: 5, showGridLines: false }],
+    views: [{ state: "frozen", xSplit: 2, ySplit: 1, showGridLines: false }],
   });
   const headers = [
     "Funcionário",
@@ -319,7 +320,6 @@ export async function createTeamWorkbook(
     "Vínculo",
     "Observação",
   ];
-  title(team, "Gestão de equipe", subtitle, headers.length);
   table(
     team,
     headers,
@@ -353,7 +353,7 @@ export async function createTeamWorkbook(
     ],
   );
   const history = workbook.addWorksheet("Registros", {
-    views: [{ state: "frozen", xSplit: 2, ySplit: 5, showGridLines: false }],
+    views: [{ state: "frozen", xSplit: 2, ySplit: 1, showGridLines: false }],
   });
   const names = new Map(members.map((m) => [m.employeeId, m.name]));
   const historyHeaders = [
@@ -372,7 +372,6 @@ export async function createTeamWorkbook(
     "Data do cancelamento (UTC)",
     "Motivo do cancelamento",
   ];
-  title(history, "Registros de situação", subtitle, historyHeaders.length);
   table(
     history,
     historyHeaders,

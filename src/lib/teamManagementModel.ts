@@ -1,6 +1,6 @@
 import type { TeamEvent, TeamMember } from "./teamManagementApi";
 
-export type TeamView = "overview" | "team" | "absences" | "former";
+export type TeamView = "overview" | "organogram" | "absences" | "former";
 export type TeamScope = {
   area?: number;
   coordination?: number;

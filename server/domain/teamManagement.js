@@ -29,6 +29,12 @@ export function parseSituation(body) {
   if (body.indefinite != null && typeof body.indefinite !== "boolean")
     throw new ApiError("Informe uma opção válida para período indeterminado.");
   const indefinite = body.indefinite === true;
+  const businessDays = body.businessDays;
+  if (businessDays != null && (
+    body.status !== "ferias" || indefinite ||
+    !Number.isInteger(businessDays) || businessDays < 1 || businessDays > 365
+  ))
+    throw new ApiError("Informe de 1 a 365 dias úteis para férias com período definido.");
   if (indefinite && (body.status === "ativo" || end || returnDate))
     throw new ApiError(
       "O período indeterminado exige uma ausência sem data de fim ou retorno.",
@@ -43,7 +49,7 @@ export function parseSituation(body) {
     throw new ApiError("O fim deve ser igual ou posterior ao início.");
   if (returnDate && (!end || returnDate <= end))
     throw new ApiError("O retorno deve ser posterior ao fim do período.");
-  if (body.status === "ferias" && !indefinite && !end)
+  if (body.status === "ferias" && !indefinite && !end && businessDays == null)
     throw new ApiError("Informe o início e o fim das férias.");
   if (body.status === "ativo" && (end || returnDate))
     throw new ApiError("A situação ativo não recebe fim ou retorno.");
@@ -52,7 +58,9 @@ export function parseSituation(body) {
   const notes = String(body.notes ?? "").trim();
   if (notes.length > 1000)
     throw new ApiError("A observação deve ter até 1.000 caracteres.");
-  return { status: body.status, start, end, returnDate, notes };
+  return { status: body.status, start, end, returnDate, notes,
+    ...(businessDays != null ? { businessDays } : {}),
+  };
 }
 export function mayManage(user, assignment) {
   return Boolean(

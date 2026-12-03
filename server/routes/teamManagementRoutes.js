@@ -2,8 +2,10 @@ import { Router } from "express";
 import { ApiError, sendApiError } from "../domain/apiError.js";
 import {
   cancelTeamSituation,
+  deleteTeamSituation,
   exportTeam,
   nextTeamBusinessDay,
+  teamVacationPeriod,
   getTeamMember,
   listTeam,
   saveTeamSituation,
@@ -51,6 +53,12 @@ router.get(
   ),
 );
 router.get(
+  "/periodo-ferias",
+  handle(async (req, res) =>
+    res.json(await teamVacationPeriod(req.query.inicio, Number(req.query.diasUteis))),
+  ),
+);
+router.get(
   "/:id",
   handle(async (req, res) =>
     res.json(await getTeamMember(req.user, req.params.id)),
@@ -89,6 +97,19 @@ router.post(
         req.get("If-Match")?.replace(/^"|"$/g, ""),
       ),
     );
+  }),
+);
+router.delete(
+  "/:id/situacoes/:eventId",
+  handle(async (req, res) => {
+    if (!/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(req.params.eventId))
+      throw new ApiError("Registro inválido.");
+    res.json(await deleteTeamSituation(
+      req.user,
+      req.params.id,
+      req.params.eventId,
+      req.get("If-Match")?.replace(/^"|"$/g, ""),
+    ));
   }),
 );
 export default router;

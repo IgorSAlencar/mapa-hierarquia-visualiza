@@ -15,12 +15,14 @@ import {
   History,
   LayoutDashboard,
   Loader2,
+  Network,
   PencilLine,
   RefreshCw,
   Search,
   ShieldCheck,
   UserRound,
   Users,
+  Trash2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -33,10 +35,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  cancelSituation,
+  deleteSituation,
   fetchTeam,
   fetchTeamMember,
   fetchTeamReturnDate,
+  fetchTeamVacationPeriod,
   fetchTeamExport,
   formatTeamDate,
   initials,
@@ -57,6 +60,9 @@ import {
 import "./TeamManagement.css";
 import HistoricalPeriodDatePicker from "@/components/navigator/HistoricalPeriodDatePicker";
 import { Checkbox } from "@/components/ui/checkbox";
+import TeamOrganogram from "@/components/TeamOrganogram";
+import type { TeamHierarchyFocus } from "@/lib/teamManagementHierarchy";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 const STATUS_ICONS = {
   ativo: Activity,
@@ -96,8 +102,9 @@ function MemberDetail({
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
   const [indefinite, setIndefinite] = useState(false);
-  const [cancelling, setCancelling] = useState<string | null>(null);
-  const [reason, setReason] = useState("");
+  const [periodMode, setPeriodMode] = useState<"date" | "businessDays">("date");
+  const [duration, setDuration] = useState("");
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [form, setForm] = useState<SituationInput>({
     status: "ativo",
     start: "",
@@ -105,11 +112,22 @@ function MemberDetail({
     returnDate: "",
     notes: "",
   });
+  const byBusinessDays = form.status === "ferias" && !indefinite && periodMode === "businessDays";
+  const durationNumber = Number(duration);
+  const durationValid = /^\d+$/.test(duration) && durationNumber >= 1 && durationNumber <= 365;
+  const vacationPreview = useQuery({
+    queryKey: ["team-vacation-period", form.start, durationNumber],
+    queryFn: ({ signal }) => fetchTeamVacationPeriod(form.start, durationNumber, signal),
+    enabled: editing && byBusinessDays && Boolean(form.start) && durationValid,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const periodEnd = byBusinessDays ? vacationPreview.data?.end || "" : form.end;
   const returnPreview = useQuery({
     queryKey: ["team-return-date", form.end],
     queryFn: ({ signal }) => fetchTeamReturnDate(form.end, signal),
     enabled:
-      editing && form.status !== "ativo" && !indefinite && Boolean(form.end),
+      editing && form.status !== "ativo" && !indefinite && !byBusinessDays && Boolean(form.end),
     staleTime: 5 * 60_000,
     retry: false,
   });
@@ -118,6 +136,8 @@ function MemberDetail({
     value: SituationInput[K],
   ) => setForm((current) => ({ ...current, [key]: value }));
   const beginEdit = () => {
+    setPeriodMode("date");
+    setDuration("");
     setForm({
       status: member.situation.status,
       start: member.situation.start || detail.date,
@@ -135,7 +155,11 @@ function MemberDetail({
   };
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!form.start || (form.status !== "ativo" && !indefinite && !form.end)) {
+    if (byBusinessDays && (!durationValid || !vacationPreview.isSuccess)) {
+      setFormError("Informe os dias úteis e aguarde o cálculo do período.");
+      return;
+    }
+    if (!form.start || (form.status !== "ativo" && !indefinite && !periodEnd)) {
       setFormError("Informe o início e o fim ou marque Período indeterminado.");
       return;
     }
@@ -144,6 +168,8 @@ function MemberDetail({
     try {
       const next = await saveSituation(member, {
         ...form,
+        end: byBusinessDays ? "" : form.end,
+        ...(byBusinessDays ? { businessDays: durationNumber } : {}),
         returnDate: "",
         indefinite: form.status !== "ativo" && indefinite,
       });
@@ -164,28 +190,50 @@ function MemberDetail({
     }
   };
   const days =
-    form.start && form.end && form.end >= form.start
-      ? Math.round((Date.parse(form.end) - Date.parse(form.start)) / 86400000) +
+    form.start && periodEnd && periodEnd >= form.start
+      ? Math.round((Date.parse(periodEnd) - Date.parse(form.start)) / 86400000) +
         1
       : null;
-  const cancel = async (event: React.FormEvent) => {
+  const remove = async (event: React.FormEvent) => {
     event.preventDefault();
     setSaving(true);
     setFormError("");
     try {
-      const next = await cancelSituation(member, cancelling, reason);
+      const next = await deleteSituation(member, deleting);
       client.setQueryData(["team-member", memberId], next);
       onSaved(next);
-      setCancelling(null);
-      toast.success("Registro cancelado.");
+      setDeleting(null);
+      toast.success("Registro excluído.");
     } catch (error) {
       setFormError(
-        error instanceof Error ? error.message : "Não foi possível cancelar.",
+        error instanceof Error ? error.message : "Não foi possível excluir.",
       );
     } finally {
       setSaving(false);
     }
   };
+  const indefiniteOption = (
+    <div className={`tm-indefinite${form.status === "ferias" ? " tm-indefinite--compact" : ""}`}>
+      <Checkbox
+        id={`tm-indefinite-${memberId}`}
+        checked={indefinite}
+        disabled={saving}
+        aria-describedby={`tm-indefinite-help-${memberId}`}
+        className="border-[#CC092F]/40 data-[state=checked]:bg-[#CC092F] data-[state=checked]:text-white focus-visible:ring-[#CC092F]/30"
+        onCheckedChange={(checked) => {
+          setIndefinite(checked === true);
+          setFormError("");
+          setForm((current) => ({ ...current, end: "", returnDate: "" }));
+        }}
+      />
+      <div>
+        <label htmlFor={`tm-indefinite-${memberId}`}>Período indeterminado</label>
+        <p id={`tm-indefinite-help-${memberId}`} className={form.status === "ferias" ? "sr-only" : undefined}>
+          Fim ainda não definido.
+        </p>
+      </div>
+    </div>
+  );
   return (
     <Dialog
       open
@@ -205,8 +253,8 @@ function MemberDetail({
         <DialogHeader>
           <span className="tm-eyebrow">ACOMPANHAMENTO INDIVIDUAL</span>
           <DialogTitle>
-            {cancelling
-              ? "Cancelar registro de situação"
+            {deleting
+              ? "Excluir registro de situação"
               : editing
                 ? "Atualizar situação"
                 : "Jornada do funcionário"}
@@ -246,26 +294,26 @@ function MemberDetail({
                 Vínculo encerrado em {formatTeamDate(member.endedAt)}.
               </div>
             )}
-            {cancelling ? (
-              <form className="tm-form" onSubmit={cancel}>
+            {deleting ? (
+              <form className="tm-form" onSubmit={remove}>
                 <div className="tm-info">
-                  <History size={16} />
+                  <Trash2 size={16} />
                   <span>
-                    O registro será desconsiderado no acompanhamento. Informe o
-                    motivo do cancelamento.
+                    Este registro será excluído do histórico e da base de dados.
+                    A situação do funcionário será recalculada com os registros restantes.
+                    Esta ação não pode ser desfeita.
                   </span>
                 </div>
-                <label>
-                  Motivo do cancelamento <span>*</span>
-                  <textarea
-                    required
-                    maxLength={1000}
-                    rows={3}
-                    value={reason}
-                    onChange={(e) => setReason(e.target.value)}
-                    placeholder="Explique por que este registro deve ser desconsiderado."
-                  />
-                </label>
+                {detail.events.filter((entry) => entry.id === deleting).map((entry) => (
+                  <div className="tm-delete-summary" key={entry.id}>
+                    <strong>{STATUS_LABEL[entry.status]}</strong>
+                    <span>
+                      {formatTeamDate(entry.start)}
+                      {entry.end ? ` a ${formatTeamDate(entry.end)}` : entry.status === "ativo" ? " · em atividade" : " · período indeterminado"}
+                    </span>
+                    {entry.notes && <p>{entry.notes}</p>}
+                  </div>
+                ))}
                 {formError && (
                   <div className="tm-error" role="alert">
                     {formError}
@@ -283,20 +331,20 @@ function MemberDetail({
                     type="button"
                     className="tm-btn"
                     disabled={saving}
-                    onClick={() => setCancelling(null)}
+                    onClick={() => setDeleting(null)}
                   >
                     Voltar
                   </button>
                   <button
                     className="tm-btn tm-btn--primary"
-                    disabled={saving || !reason.trim()}
+                    disabled={saving}
                   >
                     {saving ? (
                       <Loader2 size={16} className="animate-spin" />
                     ) : (
-                      <X size={16} />
+                      <Trash2 size={16} />
                     )}
-                    Confirmar cancelamento
+                    Confirmar exclusão
                   </button>
                 </div>
               </form>
@@ -307,6 +355,8 @@ function MemberDetail({
                   <select
                     value={form.status}
                     onChange={(e) => {
+                      setPeriodMode("date");
+                      setDuration("");
                       if (e.target.value === "ativo") setIndefinite(false);
                       setForm((current) => ({
                         ...current,
@@ -323,33 +373,30 @@ function MemberDetail({
                     ))}
                   </select>
                 </label>
-                {form.status !== "ativo" && (
-                  <div className="tm-indefinite">
-                    <Checkbox
-                      id={`tm-indefinite-${memberId}`}
-                      checked={indefinite}
-                      disabled={saving}
-                      aria-describedby={`tm-indefinite-help-${memberId}`}
-                      className="border-[#CC092F]/40 data-[state=checked]:bg-[#CC092F] data-[state=checked]:text-white focus-visible:ring-[#CC092F]/30"
-                      onCheckedChange={(checked) => {
-                        setIndefinite(checked === true);
-                        setFormError("");
-                        setForm((current) => ({
-                          ...current,
-                          end: "",
-                          returnDate: "",
-                        }));
-                      }}
-                    />
+                {form.status !== "ativo" && form.status !== "ferias" && indefiniteOption}
+                {form.status === "ferias" && (
+                  <fieldset className="tm-period-options" disabled={saving}>
+                    <legend>Definir período das férias</legend>
                     <div>
-                      <label htmlFor={`tm-indefinite-${memberId}`}>
-                        Período indeterminado
-                      </label>
-                      <p id={`tm-indefinite-help-${memberId}`}>
-                        Fim ainda não definido.
-                      </p>
+                      {([
+                        ["date", "Escolher data de fim"],
+                        ["businessDays", "Informar dias úteis"],
+                      ] as const).map(([value, label]) => (
+                        <label key={value}>
+                          <input type="radio" name={`tm-period-mode-${memberId}`}
+                            value={value} checked={!indefinite && periodMode === value}
+                            onChange={() => {
+                              setIndefinite(false);
+                              setPeriodMode(value);
+                              setFormError("");
+                              setField("end", "");
+                            }} />
+                          {label}
+                        </label>
+                      ))}
+                      {indefiniteOption}
                     </div>
-                  </div>
+                  </fieldset>
                 )}
                 <div
                   className={`tm-form-dates${indefinite || form.status === "ativo" ? " tm-form-dates--single" : ""}`}
@@ -372,9 +419,19 @@ function MemberDetail({
                     required
                     accent="red"
                     size="comfortable"
+                    monthNavigation
                     disabled={saving}
                   />
-                  {form.status !== "ativo" && !indefinite && (
+                  {byBusinessDays && (
+                    <label className="tm-business-days">
+                      Dias úteis <span>*</span>
+                      <input className="tm-duration-input" type="number" min={1} max={365} step={1}
+                        inputMode="numeric" required disabled={saving} value={duration}
+                        aria-describedby={`tm-duration-help-${memberId}`}
+                        onChange={(event) => setDuration(event.target.value)} placeholder="Ex.: 15" />
+                    </label>
+                  )}
+                  {form.status !== "ativo" && !indefinite && !byBusinessDays && (
                     <HistoricalPeriodDatePicker
                       label="Fim"
                       value={form.end}
@@ -384,12 +441,33 @@ function MemberDetail({
                       clearable
                       accent="red"
                       size="comfortable"
+                      monthNavigation
                       align="end"
                       disabled={saving}
                     />
                   )}
                 </div>
-                {days && form.status !== "ativo" ? (
+                {byBusinessDays && (
+                  <>
+                    <p className="tm-form-help" id={`tm-duration-help-${memberId}`}>
+                      O início conta como primeiro dia quando for útil. Fins de semana e feriados cadastrados não entram na contagem.
+                    </p>
+                    <div className="tm-info" role="status" aria-live="polite">
+                      <CalendarDays size={16} />
+                      <span>
+                        {!durationValid || !form.start ? "Informe o início e de 1 a 365 dias úteis."
+                          : vacationPreview.isPending ? "Calculando período…"
+                          : vacationPreview.isError ? <span role="alert">{vacationPreview.error.message}</span>
+                          : <>
+                              {durationNumber} {durationNumber === 1 ? "dia útil" : "dias úteis"} · Fim calculado: {formatTeamDate(periodEnd)}
+                              <br />
+                              Retorno calculado: {formatTeamDate(vacationPreview.data?.returnDate)} · próximo dia útil
+                            </>}
+                      </span>
+                    </div>
+                  </>
+                )}
+                {days && form.status !== "ativo" && !byBusinessDays ? (
                   <div className="tm-info">
                     <CalendarDays size={16} />
                     <span>
@@ -449,8 +527,10 @@ function MemberDetail({
                     className="tm-btn tm-btn--primary"
                     disabled={
                       saving ||
+                      (byBusinessDays && (!durationValid || !vacationPreview.isSuccess)) ||
                       (form.status !== "ativo" &&
                         !indefinite &&
+                        !byBusinessDays &&
                         (!form.end ||
                           returnPreview.isPending ||
                           returnPreview.isError))
@@ -552,25 +632,24 @@ function MemberDetail({
                                 { hour: "2-digit", minute: "2-digit" },
                               )}
                             </small>
-                            {entry.cancelledAt ? (
+                            {entry.cancelledAt && (
                               <p className="tm-cancellation">
                                 Cancelado por {entry.cancelledBy} em{" "}
                                 {formatTeamDate(entry.cancelledAt)} ·{" "}
                                 {entry.cancellationReason}
                               </p>
-                            ) : (
-                              member.canManage && (
-                                <button
-                                  className="tm-cancel-event"
-                                  onClick={() => {
-                                    setCancelling(entry.id);
-                                    setReason("");
-                                    setFormError("");
-                                  }}
-                                >
-                                  Cancelar registro
-                                </button>
-                              )
+                            )}
+                            {member.canManage && (
+                              <button
+                                className="tm-delete-event"
+                                onClick={() => {
+                                  setDeleting(entry.id);
+                                  setFormError("");
+                                }}
+                              >
+                                <Trash2 size={13} aria-hidden="true" />
+                                Excluir registro
+                              </button>
                             )}
                           </div>
                         </li>
@@ -605,6 +684,8 @@ export default function TeamManagement() {
   const { user } = useAuth();
   const client = useQueryClient();
   const [view, setView] = useState<View>("overview");
+  const [organogramReturnView, setOrganogramReturnView] = useState<Exclude<View, "organogram">>("overview");
+  const [organogramPath, setOrganogramPath] = useState<TeamHierarchyFocus[]>([]);
   const [scope, setScope] = useState<Scope>({});
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
@@ -660,31 +741,52 @@ export default function TeamManagement() {
     () => filterTeamMembers(scoped, { scope, status, level, view, search }),
     [scoped, scope, status, level, view, search],
   );
-  const regions = useMemo(() => {
-    if (scope.coordination || scope.region) return [];
-    const field = scope.area ? "coordinationKey" : "areaKey";
-    const labelField = scope.area ? "coordinationLabel" : "areaLabel";
-    const groups = new Map<
-      number,
-      { key: number; label: string; people: Map<number, TeamMember> }
-    >();
-    for (const member of scoped) {
-      const key = member[field];
-      if (!key) continue;
-      if (!groups.has(key))
-        groups.set(key, { key, label: member[labelField], people: new Map() });
-      groups.get(key).people.set(member.employeeId, member);
-    }
-    return [...groups.values()]
-      .map((g) => ({
-        ...g,
-        total: g.people.size,
-        absent: [...g.people.values()].filter(
-          (m) => m.situation.status !== "ativo",
-        ).length,
-      }))
-      .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
-  }, [scoped, scope]);
+  const regionLevels = useMemo(() => {
+    const groupRegions = (
+      source: TeamMember[],
+      field: "areaKey" | "coordinationKey",
+      labelField: "areaLabel" | "coordinationLabel",
+    ) => {
+      const groups = new Map<
+        number,
+        { key: number; label: string; people: Map<number, TeamMember> }
+      >();
+      for (const member of source) {
+        const key = member[field];
+        if (!key) continue;
+        if (!groups.has(key))
+          groups.set(key, { key, label: member[labelField], people: new Map() });
+        groups.get(key).people.set(member.employeeId, member);
+      }
+      return [...groups.values()]
+        .map((g) => ({
+          ...g,
+          total: g.people.size,
+          absent: [...g.people.values()].filter(
+            (m) => m.situation.status !== "ativo",
+          ).length,
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
+    };
+    return [
+      {
+        field: "area" as const,
+        label: "Regiões de gestão",
+        options: groupRegions(members, "areaKey", "areaLabel"),
+      },
+      ...(scope.area
+        ? [{
+            field: "coordination" as const,
+            label: "Regiões comerciais",
+            options: groupRegions(
+              members.filter((member) => member.areaKey === scope.area),
+              "coordinationKey",
+              "coordinationLabel",
+            ),
+          }]
+        : []),
+    ].filter((level) => level.options.length > 0);
+  }, [members, scope.area]);
   const areaLabel = members.find((m) => m.areaKey === scope.area)?.areaLabel;
   const coordinationLabel = members.find(
     (m) => m.coordinationKey === scope.coordination,
@@ -697,6 +799,12 @@ export default function TeamManagement() {
     setPage(1);
   }, [search, status, level, scope, view]);
   const changeView = (next: View) => {
+    if (next === "organogram") {
+      if (view !== "organogram") setOrganogramReturnView(view);
+      setOrganogramPath([]);
+      setView(next);
+      return;
+    }
     setView(next);
     setStatus("all");
     setSearch("");
@@ -794,6 +902,48 @@ export default function TeamManagement() {
       setExporting(false);
     }
   };
+  if (view === "organogram") {
+    return (
+      <main className="tm-app tm-org-screen" aria-label="Organograma da equipe">
+        <button
+          type="button"
+          className="tm-org-back"
+          onClick={() => organogramPath.length ? setOrganogramPath((current) => current.slice(0, -1)) : setView(organogramReturnView)}
+        >
+          <ArrowLeft size={18} aria-hidden="true" />
+          Voltar
+        </button>
+        {query.isPending ? (
+          <div className="tm-org-message" role="status">
+            <Loader2 className="animate-spin" size={25} />
+            Carregando organograma…
+          </div>
+        ) : query.isError && !query.data ? (
+          <div className="tm-org-message" role="alert">
+            <p>{query.error.message}</p>
+            <button className="tm-btn" onClick={() => void query.refetch()}>Tentar novamente</button>
+          </div>
+        ) : scoped.length ? (
+          <TeamOrganogram members={members} matches={scoped} onSelect={setSelected}
+            focus={organogramPath[organogramPath.length - 1] ?? null}
+            onFocus={(next) => setOrganogramPath((current) => {
+              const last = current[current.length - 1];
+              return last?.area === next.area && last?.coordination === next.coordination ? current : [...current, next];
+            })} />
+        ) : (
+          <div className="tm-org-message">Nenhum funcionário vinculado nesta hierarquia.</div>
+        )}
+        {selected && (
+          <MemberDetail
+            key={selected}
+            memberId={selected}
+            onClose={() => setSelected(null)}
+            onSaved={onMemberSaved}
+          />
+        )}
+      </main>
+    );
+  }
   return (
     <div className="tm-app">
       <aside className="tm-sidebar" aria-label="Navegação de gestão de equipe">
@@ -817,7 +967,7 @@ export default function TeamManagement() {
           {(
             [
               { id: "overview", label: "Visão geral", icon: LayoutDashboard },
-              { id: "team", label: "Minha equipe", icon: Users },
+              { id: "organogram", label: "Organograma", icon: Network },
               {
                 id: "absences",
                 label: "Férias e ausências",
@@ -871,9 +1021,7 @@ export default function TeamManagement() {
             <strong>
               {view === "overview"
                 ? "Visão geral"
-                : view === "team"
-                  ? "Minha equipe"
-                  : view === "absences"
+                : view === "absences"
                     ? "Férias e ausências"
                     : "Vínculos anteriores"}
             </strong>
@@ -1056,43 +1204,51 @@ export default function TeamManagement() {
                   </span>
                 </div>
               )}
-              {view === "overview" && regions.length > 0 && (
+              {view === "overview" && regionLevels.length > 0 && (
                 <section
                   className="tm-territories"
                   aria-label="Explorar hierarquia"
                 >
-                  <div className="tm-region-heading">
-                    <h2>Explorar regiões</h2>
-                    <span>{scope.area ? LEVEL_LABEL[4] : LEVEL_LABEL[5]}</span>
-                  </div>
-                  <div className="tm-region-options">
-                    {regions.map((region) => (
-                      <button
-                        type="button"
-                        key={region.key}
-                        className="tm-region"
-                        aria-label={`${region.label}, ${region.total} ${region.total === 1 ? "pessoa" : "pessoas"}, ${region.absent ? `${region.absent} em ausência` : "equipe ativa"}. Explorar região`}
-                        title={`${region.total} ${region.total === 1 ? "pessoa" : "pessoas"} · ${region.absent ? `${region.absent} em ausência` : "Equipe ativa"}`}
-                        onClick={() => {
-                          setScope((current) =>
-                            !current.area
-                              ? { area: region.key }
-                              : { ...current, coordination: region.key },
-                          );
-                          resetFilters();
-                        }}
-                      >
-                        <span className="tm-region-name">{region.label}</span>
-                        <span className="tm-region-total">{region.total}</span>
-                        {region.absent > 0 && (
-                          <span className="tm-region-absent">
-                            {region.absent} em ausência
-                          </span>
-                        )}
-                        <ChevronRight size={13} aria-hidden="true" />
-                      </button>
-                    ))}
-                  </div>
+                  {regionLevels.map((regionLevel) => (
+                    <div
+                      key={regionLevel.field}
+                      className={`tm-region-options${regionLevel.field === "coordination" ? " tm-region-options--children" : ""}`}
+                      role="group"
+                      aria-label={regionLevel.label}
+                    >
+                      {regionLevel.options.map((region) => (
+                        <button
+                          type="button"
+                          key={region.key}
+                          className="tm-region"
+                          aria-pressed={scope[regionLevel.field] === region.key}
+                          aria-label={`${region.label}, ${region.total} ${region.total === 1 ? "pessoa" : "pessoas"}, ${region.absent ? `${region.absent} em ausência` : "equipe ativa"}. Explorar região`}
+                          title={`${region.total} ${region.total === 1 ? "pessoa" : "pessoas"} · ${region.absent ? `${region.absent} em ausência` : "Equipe ativa"}`}
+                          onClick={() => {
+                            setScope((current) => {
+                              const isSelected = current[regionLevel.field] === region.key;
+                              if (regionLevel.field === "area") {
+                                return isSelected ? {} : { area: region.key };
+                              }
+                              return isSelected
+                                ? { area: current.area }
+                                : { area: current.area, coordination: region.key };
+                            });
+                            resetFilters();
+                          }}
+                        >
+                          <span className="tm-region-name">{region.label}</span>
+                          <span className="tm-region-total">{region.total}</span>
+                          {region.absent > 0 && (
+                            <span className="tm-region-absent">
+                              {region.absent} em ausência
+                            </span>
+                          )}
+                          <ChevronRight size={13} aria-hidden="true" />
+                        </button>
+                      ))}
+                    </div>
+                  ))}
                 </section>
               )}
               <section
@@ -1174,13 +1330,20 @@ export default function TeamManagement() {
                   )}
                 </div>
                 <div className="tm-table-scroll">
-                  <table className="tm-table">
+                  <table className={`tm-table ${user.isAdmin ? "tm-table--admin" : ""}`}>
+                    <colgroup>
+                      <col className="tm-col-person" />
+                      {user.isAdmin && <col className="tm-col-superiors" />}
+                      <col className="tm-col-status" />
+                      <col className="tm-col-period" />
+                      <col className="tm-col-return" />
+                      <col className="tm-col-actions" />
+                    </colgroup>
                     <thead>
                       <tr>
                         <th>Funcionário</th>
-                        <th>Região</th>
                         {user.isAdmin && <th>Hierarquia superior</th>}
-                        <th>Situação</th>
+                        <th className="tm-cell-status">Situação</th>
                         <th>Período / programação</th>
                         <th>Retorno</th>
                         <th>
@@ -1203,24 +1366,11 @@ export default function TeamManagement() {
                               </span>
                               <span>
                                 <strong>{member.name}</strong>
-                                <small>
-                                  {LEVEL_LABEL[member.level]} ·{" "}
-                                  {member.employeeId}
-                                </small>
+                                <small>{member.label}</small>
                               </span>
                             </button>
-                          </td>
-                          <td className="tm-cell-territory">
-                            <strong className="tm-cell-region">
-                              {member.label}
-                            </strong>
-                            <small>
-                              {member.level === 3
-                                ? member.coordinationLabel
-                                : member.areaLabel}
-                            </small>
                             {member.endedAt && (
-                              <small>
+                              <small className="tm-person-ended">
                                 Vínculo encerrado ·{" "}
                                 {formatTeamDate(member.endedAt)}
                               </small>
@@ -1229,18 +1379,22 @@ export default function TeamManagement() {
                           {user.isAdmin && (
                             <td className="tm-cell-superiors">
                               {member.superiors?.length ? (
-                                member.superiors.map((superior) => (
-                                  <div
-                                    key={`${superior.level}:${superior.employeeId}`}
-                                  >
-                                    <small>{LEVEL_LABEL[superior.level]}</small>
-                                    <strong>
-                                      {superior.name ||
-                                        `Funcional ${superior.employeeId}`}
-                                    </strong>
-                                    <span>{superior.region}</span>
-                                  </div>
-                                ))
+                                <div className="tm-superiors-list" role="list" aria-label={`Regiões superiores de ${member.name}`}>
+                                  {[...member.superiors].sort((a, b) => b.level - a.level).map((superior) => (
+                                    <Tooltip key={`${superior.level}:${superior.employeeId}`}>
+                                      <TooltipTrigger asChild>
+                                        <div className="tm-superior-row" role="listitem" tabIndex={0}>
+                                          <span className="tm-superior-role">{superior.level === 5 ? "Gestão" : "GC III"}</span>
+                                          <strong>{superior.region || (superior.level === 5 ? member.areaLabel : member.coordinationLabel) || "Região não informada"}</strong>
+                                        </div>
+                                      </TooltipTrigger>
+                                      <TooltipContent side="top" align="start">
+                                        <p className="font-semibold">{superior.name || `Funcional ${superior.employeeId}`}</p>
+                                        <p>{LEVEL_LABEL[superior.level]}{superior.region ? ` · ${superior.region}` : ""}</p>
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  ))}
+                                </div>
                               ) : (
                                 <span className="tm-muted">—</span>
                               )}

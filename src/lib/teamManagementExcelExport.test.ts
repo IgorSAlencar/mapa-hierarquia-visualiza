@@ -59,12 +59,22 @@ test("Excel round trip keeps typed dates, full data, hierarchy and month-spannin
     ["Calendário de férias", "Equipe", "Registros"],
   );
   const team = reopened.getWorksheet("Equipe")!;
-  assert.equal(team.getCell("A6").value, "Ana Teste");
-  assert.equal(team.getCell("E6").value, "Gestora Teste");
-  assert.ok(team.getCell("H6").value instanceof Date);
-  assert.equal(team.getCell("H6").numFmt, "dd/mm/yyyy");
-  assert.equal(team.getCell("M6").value, "=texto literal");
-  assert.equal(team.getCell("M6").type, ExcelJS.ValueType.String);
+  const history = reopened.getWorksheet("Registros")!;
+  for (const sheet of [team, history]) {
+    assert.equal(sheet.getCell("A1").value, "Funcionário", "table starts on the first row");
+    assert.equal(sheet.getCell("A1").isMerged, false);
+    assert.equal(sheet.rowCount, 2, "only the column header and data remain");
+    assert.equal(sheet.views[0].state, "frozen");
+    assert.equal((sheet.views[0] as { ySplit: number }).ySplit, 1);
+  }
+  assert.equal(team.autoFilter, "A1:M2");
+  assert.equal(history.autoFilter, "A1:N2");
+  assert.equal(team.getCell("A2").value, "Ana Teste");
+  assert.equal(team.getCell("E2").value, "Gestora Teste");
+  assert.ok(team.getCell("H2").value instanceof Date);
+  assert.equal(team.getCell("H2").numFmt, "dd/mm/yyyy");
+  assert.equal(team.getCell("M2").value, "=texto literal");
+  assert.equal(team.getCell("M2").type, ExcelJS.ValueType.String);
   const calendar = reopened.getWorksheet("Calendário de férias")!;
   const blocks: Array<{ row: number; col: number }> = [];
   calendar.eachRow((row) =>
@@ -83,8 +93,9 @@ test("Excel round trip keeps typed dates, full data, hierarchy and month-spannin
     [27, 3],
   );
   assert.equal(calendar.views[0].state, "frozen");
+  assert.equal(calendar.getCell("A1").value, "Calendário de férias 2026");
   assert.equal(
-    reopened.getWorksheet("Registros")!.getCell("J6").value instanceof Date,
+    history.getCell("J2").value instanceof Date,
     true,
   );
 });

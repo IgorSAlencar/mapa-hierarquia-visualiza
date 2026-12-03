@@ -1,0 +1,397 @@
+// Real /equipe UI with deterministic HTTP fixtures. Does not write to a database.
+import assert from "node:assert/strict";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "vite";
+import JSZip from "jszip";
+import { chooseSelectValue } from "./ui-select.mjs";
+import { PDFDocument } from "pdf-lib";
+
+const { chromium } = await import(process.argv[2] ? pathToFileURL(path.resolve(process.argv[2])).href : "playwright");
+const person = (id, name, level, areaKey, coordinationKey, label, status = "ativo") => ({
+  id: String(id), employeeId: id, name, level, key: id, areaKey,
+  coordinationKey, regionKey: level === 3 ? id : 0,
+  label, areaLabel: areaKey === 1 ? "São Paulo" : "Sul",
+  coordinationLabel: coordinationKey === 11 ? "Capital" : "Interior",
+  startedAt: "2026-01-01", endedAt: null, version: 1, canManage: level < 5,
+  situation: { status, registered: status !== "ativo", ...(status !== "ativo" ? {
+    start: "2026-12-01", end: "2026-12-15", returnDate: "2026-12-16",
+  } : {}) }, scheduled: [],
+});
+let items = [
+  person(100, "Gabriela Santos", 5, 1, 0, "São Paulo"),
+  person(200, "Ricardo Almeida", 4, 1, 11, "Capital"),
+  person(201, "Mariana Costa", 4, 1, 12, "Interior"),
+  person(300, "Ana Moura", 3, 1, 11, "Centro", "ferias"),
+  person(301, "Pedro Souza", 3, 1, 11, "Jardins"),
+  person(302, "Luiza Carvalho", 3, 1, 12, "Campinas", "afastado"),
+  ...Array.from({ length: 13 }, (_, i) => person(400 + i, `Gerente ${i + 1}`, 3, 1, 12, `Região ${i + 1}`)),
+];
+items[3].superiors = [
+  { level: 5, employeeId: 100, name: "Gabriela Santos", region: "São Paulo" },
+  { level: 4, employeeId: 200, name: "Ricardo Almeida", region: "Capital" },
+];
+let browser, vite;
+try {
+  vite = await createServer({
+    server: { host: "127.0.0.1", port: 0, open: false },
+    define: { "import.meta.env.VITE_API_BASE_URL": JSON.stringify("") },
+  });
+  await vite.listen();
+  const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
+  browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1080 } });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.setDefaultTimeout(20000);
+  await page.addInitScript(() => {
+    window.print = () => window.parent.postMessage({ type: "organogram-print-test", html: document.documentElement.outerHTML }, "*");
+    window.addEventListener("message", (event) => {
+      if (event.data?.type === "organogram-print-test") window.__organogramPrintedHtml = event.data.html;
+    });
+  });
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    const data = { date: "2026-12-02", generatedAt: "2026-12-02T12:00:00Z", items };
+    if (url.pathname === "/api/auth/me")
+      return route.fulfill({ json: { user: { funcional: "100", nome: "Gabriela Santos", email: null,
+        role: "admin", isAdmin: true, scope: null } } });
+    if (url.pathname === "/api/gestao-equipe") return route.fulfill({ json: data });
+    if (url.pathname.startsWith("/api/gestao-equipe/")) {
+      const member = items.find((m) => m.id === url.pathname.split("/")[3]);
+      if (member) return route.fulfill({ json: { date: data.date, member, events: [] } });
+    }
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(`${origin}/equipe`);
+  await page.getByRole("button", { name: "Visão geral", exact: true }).click();
+  assert.equal(await page.getByRole("button", { name: "Minha equipe", exact: true }).count(), 0);
+  await page.getByLabel("Buscar funcionário, funcional ou região", { exact: true }).fill("Ana Moura");
+  assert.equal(await page.locator(".tm-table tbody tr").count(), 1);
+  const tablePerson = page.locator(".tm-table tbody tr").first();
+  assert.equal(await tablePerson.locator(".tm-person-button small").textContent(), "Centro");
+  assert.equal(await page.getByRole("columnheader", { name: "Região", exact: true }).count(), 0);
+  assert.equal(await tablePerson.locator(".tm-superior-row").count(), 2);
+  assert.deepEqual(await tablePerson.locator(".tm-superior-row strong").allTextContents(), ["São Paulo", "Capital"]);
+  assert.doesNotMatch(await tablePerson.locator(".tm-cell-superiors").innerText(), /Gabriela Santos|Ricardo Almeida/);
+  await tablePerson.locator(".tm-superior-row").first().focus();
+  await page.getByRole("tooltip").getByText("Ger. Gestão · São Paulo", { exact: true }).waitFor();
+  await page.getByRole("tooltip").getByText("Gabriela Santos", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("tooltip").waitFor({ state: "hidden" });
+  await page.getByLabel("Buscar funcionário, funcional ou região", { exact: true }).fill("");
+  await mkdir("tmp", { recursive: true });
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.screenshot({ path: "tmp/team-overview-table-desktop.png", fullPage: false, animations: "disabled" });
+  const managementRegions = page.getByRole("group", { name: "Regiões de gestão", exact: true });
+  const managementRegion = managementRegions.getByRole("button", { name: /^São Paulo,/ });
+  await managementRegion.click();
+  assert.equal(await managementRegion.getAttribute("aria-pressed"), "true", "selected management card remains visible");
+  const commercialRegions = page.getByRole("group", { name: "Regiões comerciais", exact: true });
+  const capitalRegion = commercialRegions.getByRole("button", { name: /^Capital,/ });
+  await capitalRegion.click();
+  assert.equal(await managementRegion.getAttribute("aria-pressed"), "true", "management card stays selected when drilling down");
+  assert.equal(await capitalRegion.getAttribute("aria-pressed"), "true", "selected commercial card remains visible");
+  assert.equal(await commercialRegions.getByRole("button").count(), 2, "sibling regions stay available");
+  assert.equal(await page.locator(".tm-count").textContent(), "3", "table follows selected commercial region");
+  await page.screenshot({ path: "tmp/team-overview-region-hierarchy.png", fullPage: false, animations: "disabled" });
+  const interiorRegion = commercialRegions.getByRole("button", { name: /^Interior,/ });
+  await interiorRegion.click();
+  assert.equal(await capitalRegion.getAttribute("aria-pressed"), "false");
+  assert.equal(await interiorRegion.getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator(".tm-count").textContent(), "15");
+  await interiorRegion.click();
+  assert.equal(await interiorRegion.getAttribute("aria-pressed"), "false", "clicking selected commercial region returns to management");
+  assert.equal(await page.locator(".tm-count").textContent(), "19");
+  await managementRegion.click();
+  assert.equal(await managementRegion.getAttribute("aria-pressed"), "false");
+  assert.equal(await commercialRegions.count(), 0, "returning to overview clears child regions");
+  await page.setViewportSize({ width: 1440, height: 1080 });
+  await page.getByLabel("Buscar funcionário, funcional ou região", { exact: true }).fill("Ana Moura");
+  await page.getByRole("button", { name: "Organograma", exact: true }).click();
+  await page.getByRole("main", { name: "Organograma da equipe", exact: true }).waitFor();
+  assert.equal(await page.locator('.tm-org[data-view="overview"]').count(), 1);
+  assert.equal(await page.locator(".tm-org-person").count(), 3, "entry shows only management and commercial III cards");
+  assert.equal(await page.locator(".tm-org-overview-level").count(), 2);
+  assert.equal(await page.locator(".tm-org-person--regional").count(), 0, "supervisor trees are not expanded in the entry overview");
+  assert.equal(await page.locator(".tm-org-zoom-value").innerText(), "100%", "overview starts at a readable scale");
+  await mkdir("tmp", { recursive: true });
+  await page.screenshot({ path: "tmp/team-organogram-overview-desktop.png", fullPage: true, animations: "disabled" });
+  await page.getByRole("button", { name: "Abrir organograma de São Paulo", exact: true }).click();
+  assert.equal(await page.locator(".tm-org-person").count(), items.length, "organogram is not limited to table pagination");
+  assert.equal(await page.locator(".tm-sidebar, .tm-topbar, .tm-metrics, .tm-filters, .tm-hero, .tm-footnote, .tm-table-footer").count(), 0, "only the expanded organogram and back button are shown");
+  assert.equal(await page.locator(".tm-org-person:visible").count(), items.length, "all branches are expanded");
+  const bounds = await page.locator(".tm-org-screen").boundingBox();
+  assert.equal(bounds.width, 1440);
+  assert.equal(bounds.height, 1080);
+  assert.equal(await page.locator(".tm-org-person").first().evaluate((e) => getComputedStyle(e).borderRadius), "999px");
+  const ana = page.getByRole("button", { name: /^Abrir jornada de Ana Moura,/ });
+  assert.equal(await ana.locator(".tm-org-role").textContent(), "Centro");
+  const cardShape = await ana.evaluate((e) => {
+    const avatar = e.querySelector(".tm-org-avatar").getBoundingClientRect();
+    const content = e.querySelector(".tm-org-person__content").getBoundingClientRect();
+    return { avatarTop: avatar.top, avatarBottom: avatar.bottom, barTop: content.top, barBottom: content.bottom };
+  });
+  assert.ok(cardShape.avatarTop < cardShape.barTop && cardShape.avatarBottom > cardShape.barBottom, "avatar protrudes above and below the compressed white capsule");
+  assert.match(await ana.innerText(), /Férias/);
+  assert.match(await ana.innerText(), /16\/12\/2026/);
+  const interior = page.getByRole("list", { name: "Gerentes comerciais de Interior", exact: true });
+  assert.equal(await interior.locator(":scope > .tm-org-report-column").count(), 4);
+  assert.deepEqual(await interior.locator(".tm-org-report-stack").evaluateAll((columns) => columns.map((column) => column.children.length)), [4, 4, 3, 3]);
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector(".tm-org-canvas").getBoundingClientRect();
+    return canvas.left >= 0 && canvas.right <= innerWidth && canvas.bottom <= innerHeight;
+  });
+  await mkdir("tmp", { recursive: true });
+  await page.screenshot({ path: "tmp/team-organogram-desktop.png", fullPage: true });
+  await page.getByRole("button", { name: "Ocultar situações", exact: true }).click();
+  assert.equal(await page.locator(".tm-org-person__meta").count(), 0);
+  assert.equal(await page.locator(".tm-org-person").count(), items.length);
+  assert.doesNotMatch(await ana.getAttribute("aria-label"), /Férias/);
+  await page.screenshot({ path: "tmp/team-organogram-grid-hidden-status.png", fullPage: true });
+  await page.getByRole("button", { name: "Fundo branco", exact: true }).click();
+  assert.equal(await viewportBackground(page), "none");
+  assert.equal(await page.evaluate(() => localStorage.getItem("team-organogram-background")), "white");
+  await page.getByRole("button", { name: "Exportar / imprimir", exact: true }).click();
+  const exportDialog = page.getByRole("dialog");
+  await exportDialog.getByRole("img", { name: "Prévia da página do organograma" }).waitFor();
+  assert.equal(await exportDialog.getByText(/3508 × 2480 pixels/).count(), 1);
+  const jpegDownload = page.waitForEvent("download");
+  await exportDialog.getByRole("button", { name: "Baixar JPEG", exact: true }).click();
+  const jpeg = await jpegDownload;
+  assert.equal(jpeg.suggestedFilename(), "organograma-a4-paisagem.jpg");
+  await jpeg.saveAs("tmp/team-organogram-export-a4.jpg");
+  await chooseSelectValue(page, exportDialog.getByLabel("Formato de exportação"), "pdf");
+  const a4PdfDownload = page.waitForEvent("download");
+  await exportDialog.getByRole("button", { name: "Baixar PDF", exact: true }).click();
+  const a4Pdf = await a4PdfDownload;
+  assert.equal(a4Pdf.suggestedFilename(), "organograma-a4-paisagem.pdf");
+  await a4Pdf.saveAs("tmp/team-organogram-export-a4.pdf");
+  await verifyPdf("tmp/team-organogram-export-a4.pdf", 297, 210);
+  await chooseSelectValue(page, exportDialog.getByLabel("Formato de exportação"), "pptx");
+  const pptDownload = page.waitForEvent("download");
+  await exportDialog.getByRole("button", { name: "Baixar PowerPoint", exact: true }).click();
+  const ppt = await pptDownload;
+  await ppt.saveAs("tmp/team-organogram-export-a4.pptx");
+  const pptZip = await JSZip.loadAsync(await readFile("tmp/team-organogram-export-a4.pptx"));
+  const slideXml = await pptZip.file("ppt/slides/slide1.xml").async("string");
+  assert.ok((slideXml.match(/<p:sp>/g) || []).length > 100, "PowerPoint contains individually editable shapes");
+  assert.match(slideXml, /<a:t[^>]*>MOURA<\/a:t>/);
+  assert.match(slideXml, /<a:custGeom>/, "red rings are editable native paths");
+  assert.doesNotMatch(slideXml, /<p:pic>|Férias|Retorno:/, "hidden states stay hidden and chart is not a flat image");
+  await chooseSelectValue(page, exportDialog.getByLabel("Tamanho do papel"), "A3");
+  await chooseSelectValue(page, exportDialog.getByLabel("Orientação da página"), "portrait");
+  const a3Download = page.waitForEvent("download");
+  await exportDialog.getByRole("button", { name: "Baixar PowerPoint", exact: true }).click();
+  await (await a3Download).saveAs("tmp/team-organogram-export-a3.pptx");
+  const a3Zip = await JSZip.loadAsync(await readFile("tmp/team-organogram-export-a3.pptx"));
+  assert.match(await a3Zip.file("ppt/presentation.xml").async("string"), /<p:sldSz cx="10692000" cy="15120000" type="custom"\/>/);
+  await chooseSelectValue(page, exportDialog.getByLabel("Formato de exportação"), "jpeg");
+  const a3Jpeg = page.waitForEvent("download");
+  await exportDialog.getByRole("button", { name: "Baixar JPEG", exact: true }).click();
+  await (await a3Jpeg).saveAs("tmp/team-organogram-export-a3.jpg");
+  await chooseSelectValue(page, exportDialog.getByLabel("Formato de exportação"), "pdf");
+  const a3PdfDownload = page.waitForEvent("download");
+  await exportDialog.getByRole("button", { name: "Baixar PDF", exact: true }).click();
+  const a3Pdf = await a3PdfDownload;
+  assert.equal(a3Pdf.suggestedFilename(), "organograma-a3-retrato.pdf");
+  await a3Pdf.saveAs("tmp/team-organogram-export-a3.pdf");
+  await verifyPdf("tmp/team-organogram-export-a3.pdf", 297, 420);
+  await exportDialog.getByRole("button", { name: "Imprimir", exact: true }).click();
+  await page.waitForFunction(() => Boolean(window.__organogramPrintedHtml));
+  const printHtml = await page.evaluate(() => window.__organogramPrintedHtml);
+  assert.match(printHtml, /size:297mm 420mm/);
+  assert.doesNotMatch(printHtml, /Ocultar situações|Exportar \/ imprimir/);
+  await writeFile("tmp/team-organogram-print-a3.html.txt", printHtml);
+  const printPage = await browser.newPage();
+  await printPage.setContent(printHtml);
+  await printPage.locator("img").evaluate((img) => img.decode());
+  await printPage.pdf({ path: "tmp/team-organogram-print-a3.pdf", preferCSSPageSize: true, printBackground: true });
+  await printPage.close();
+  await page.keyboard.press("Escape");
+  await exportDialog.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Fundo pontilhado", exact: true }).click();
+  assert.match(await viewportBackground(page), /radial-gradient/);
+  await page.getByRole("button", { name: "Mostrar situações", exact: true }).click();
+  assert.match(await ana.innerText(), /16\/12\/2026/);
+  const zoomLabel = page.locator(".tm-org-zoom-value");
+  await zoomLabel.click();
+  assert.equal(await zoomLabel.innerText(), "100%");
+  await page.getByRole("button", { name: "Aumentar zoom", exact: true }).click();
+  assert.equal(await zoomLabel.innerText(), "110%");
+  await page.getByRole("button", { name: "Diminuir zoom", exact: true }).click();
+  assert.equal(await zoomLabel.innerText(), "100%");
+  await page.mouse.move(600, 90);
+  await page.mouse.wheel(0, 160);
+  await page.waitForFunction(() => parseInt(document.querySelector(".tm-org-zoom-value").textContent) < 100);
+  await zoomLabel.click();
+  const viewport = page.locator(".tm-org-viewport");
+  await viewport.evaluate((e) => { e.scrollLeft = 0; e.scrollTop = 0; });
+  await page.mouse.move(650, 90);
+  await page.mouse.down();
+  await page.mouse.move(350, 70, { steps: 8 });
+  await page.mouse.up();
+  const pan = await viewport.evaluate((e) => ({ x: e.scrollLeft, y: e.scrollTop }));
+  assert.ok(pan.x >= 290 && pan.y >= 15, `background drag moves both axes: ${JSON.stringify(pan)}`);
+  assert.equal(await page.getByRole("dialog").count(), 0, "dragging the background does not open a person");
+  await page.getByRole("button", { name: "Ajustar à tela", exact: true }).click();
+  assert.ok(parseInt(await zoomLabel.innerText()) < 100);
+  await ana.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("heading", { name: "Jornada do funcionário", exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Atualizar situação", exact: true }).click();
+  await dialog.getByRole("heading", { name: "Atualizar situação", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Voltar", exact: true }).click();
+  assert.equal(await page.locator('.tm-org[data-view="overview"]').count(), 1);
+  await page.getByRole("button", { name: "Voltar", exact: true }).click();
+  assert.equal(await page.getByRole("button", { name: "Visão geral", exact: true }).getAttribute("aria-current"), "page");
+  assert.equal(await page.getByLabel("Buscar funcionário, funcional ou região", { exact: true }).inputValue(), "Ana Moura");
+  assert.equal(await page.locator(".tm-table tbody tr").count(), 1, "return restores previous view and filters");
+  await page.getByRole("button", { name: "Organograma", exact: true }).click();
+  await page.getByRole("button", { name: "Abrir organograma de São Paulo", exact: true }).click();
+  await page.locator(".tm-org-person").first().waitFor();
+  await page.screenshot({ path: "tmp/team-organogram-fullscreen-desktop.png", fullPage: true });
+  await page.getByRole("button", { name: "Exportar / imprimir", exact: true }).click();
+  await page.getByRole("dialog").getByRole("img", { name: "Prévia da página do organograma" }).waitFor();
+  await chooseSelectValue(page, page.getByRole("dialog").getByLabel("Formato de exportação"), "pptx");
+  await page.screenshot({ path: "tmp/team-organogram-export-dialog.png", fullPage: true, animations: "disabled" });
+  const patternedPpt = page.waitForEvent("download");
+  await page.getByRole("dialog").getByRole("button", { name: "Baixar PowerPoint", exact: true }).click();
+  await (await patternedPpt).saveAs("tmp/team-organogram-export-pattern.pptx");
+  const patternedZip = await JSZip.loadAsync(await readFile("tmp/team-organogram-export-pattern.pptx"));
+  assert.ok(patternedZip.file("ppt/media/organogram-background.png"), "pattern is preserved behind editable shapes");
+  const scene = await page.evaluate(async () => {
+    const { captureOrganogramScene, organogramSvg } = await import("/src/lib/teamOrganogramScene.ts");
+    const scene = await captureOrganogramScene(document.querySelector(".tm-org-canvas"), "pattern");
+    return { scene, svg: organogramSvg(scene) };
+  });
+  await writeFile("tmp/team-organogram-export-scene.json", JSON.stringify(scene.scene));
+  await writeFile("tmp/team-organogram-export-scene.svg", scene.svg);
+  await page.keyboard.press("Escape");
+  await page.locator(".tm-org-person").first().screenshot({ path: "tmp/team-organogram-rounded-card.png" });
+  await ana.screenshot({ path: "tmp/team-organogram-supervisor-card.png" });
+  items = [
+    person(100, "Gabriela Santos", 5, 1, 0, "São Paulo"),
+    person(200, "Ricardo Almeida", 4, 1, 11, "Capital"),
+    person(201, "Mariana Costa", 4, 1, 12, "Interior"),
+    person(300, "Ana Moura", 3, 1, 11, "Centro"),
+    person(301, "Pedro Souza", 3, 1, 12, "Campinas"),
+    person(600, "Renata Silva", 5, 2, 0, "Sul"),
+    { ...person(700, "Paulo Martins", 4, 2, 21, "Porto Alegre"), coordinationLabel: "Porto Alegre" },
+    { ...person(701, "Camila Oliveira", 4, 2, 22, "Curitiba"), coordinationLabel: "Curitiba" },
+    { ...person(800, "Tiago Alves", 3, 2, 21, "Canoas"), coordinationLabel: "Porto Alegre" },
+    { ...person(801, "Bia Souza", 3, 2, 22, "Batel"), coordinationLabel: "Curitiba" },
+  ];
+  await page.reload();
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.getByRole("button", { name: "Organograma", exact: true }).click();
+  assert.equal(await page.locator(".tm-org-person").count(), 6);
+  assert.equal(await page.locator(".tm-org-person--regional").count(), 0);
+  assert.equal(await page.locator(".tm-org-zoom-value").innerText(), "100%");
+  const links = await page.locator(".tm-org-overview-area--linked").evaluateAll((areas) => areas.map((area) => {
+    const group = document.querySelector(`.tm-org-overview-coordination-group[data-area-key="${area.dataset.areaKey}"]`);
+    const root = area.getBoundingClientRect(), children = group.getBoundingClientRect();
+    const stem = getComputedStyle(area, "::after"), rail = getComputedStyle(group, "::before");
+    return { centerGap: Math.abs(root.left + root.width / 2 - children.left - children.width / 2),
+      joinGap: Math.abs(root.bottom + parseFloat(stem.height) - children.top - parseFloat(rail.top)),
+      childStems: Array.from(group.children).every((tile) => getComputedStyle(tile, "::before").content !== "none") };
+  }));
+  assert.ok(links.every((link) => link.centerGap < 1 && link.joinGap < 1 && link.childStems), `overview links connect each management only to its commercial IIIs: ${JSON.stringify(links)}`);
+  await page.screenshot({ path: "tmp/team-organogram-drill-overview.png", fullPage: true, animations: "disabled" });
+  await page.getByRole("button", { name: "Abrir organograma de Sul", exact: true }).click();
+  assert.equal(await page.locator(".tm-org-person").count(), 5);
+  assert.equal(await page.getByRole("button", { name: /^Abrir jornada de Gabriela Santos,/ }).count(), 0);
+  await page.getByRole("button", { name: "Abrir organograma de Porto Alegre, Sul", exact: true }).click();
+  assert.equal(await page.locator(".tm-org-person").count(), 3);
+  assert.equal(await page.getByRole("button", { name: /^Abrir jornada de Camila Oliveira,/ }).count(), 0);
+  await page.screenshot({ path: "tmp/team-organogram-drill-region.png", fullPage: true, animations: "disabled" });
+  await page.getByRole("button", { name: "Exportar / imprimir", exact: true }).click();
+  await page.getByRole("dialog").getByRole("img", { name: "Prévia da página do organograma" }).waitFor();
+  await chooseSelectValue(page, page.getByRole("dialog").getByLabel("Formato de exportação"), "pptx");
+  const scopedDownload = page.waitForEvent("download");
+  await page.getByRole("dialog").getByRole("button", { name: "Baixar PowerPoint", exact: true }).click();
+  await (await scopedDownload).saveAs("tmp/team-organogram-export-selected-region.pptx");
+  const scopedZip = await JSZip.loadAsync(await readFile("tmp/team-organogram-export-selected-region.pptx"));
+  const scopedSlide = await scopedZip.file("ppt/slides/slide1.xml").async("string");
+  assert.match(scopedSlide, /TIAGO/);
+  assert.doesNotMatch(scopedSlide, /GABRIELA|CAMILA|BIA/);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /^Abrir jornada de Tiago Alves,/ }).click();
+  await page.getByRole("dialog").getByRole("heading", { name: "Jornada do funcionário", exact: true }).waitFor();
+  await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.equal(await page.locator(".tm-org-person").count(), 3, "person click opens journey without changing region");
+  await page.getByRole("button", { name: "Voltar", exact: true }).click();
+  assert.equal(await page.locator(".tm-org-person").count(), 5);
+  await page.getByRole("button", { name: "Voltar", exact: true }).click();
+  assert.equal(await page.locator('.tm-org[data-view="overview"]').count(), 1);
+  await page.getByRole("button", { name: "Abrir organograma de Capital, São Paulo", exact: true }).click();
+  assert.equal(await page.locator(".tm-org-person").count(), 3, "a commercial III can be opened directly from the overview");
+  assert.equal(await page.getByRole("button", { name: /^Abrir jornada de Tiago Alves,/ }).count(), 0);
+  await page.getByRole("button", { name: "Voltar", exact: true }).click();
+  assert.equal(await page.locator('.tm-org[data-view="overview"]').count(), 1);
+  await page.setViewportSize({ width: 1440, height: 1080 });
+  items = [
+    person(100, "Gabriela Santos", 5, 1, 0, "São Paulo"),
+    person(200, "Ricardo Almeida", 4, 1, 11, "Capital"),
+    person(501, "Maria Aparecida de Albuquerque Vasconcelos", 3, 1, 11, "São José do Rio Preto e Região Metropolitana"),
+    person(502, "João Henrique de Oliveira Santos", 3, 1, 11, "Vale do Paraíba e Litoral Norte"),
+  ];
+  await page.reload();
+  await page.getByRole("button", { name: "Organograma", exact: true }).click();
+  await page.getByRole("button", { name: "Abrir organograma de São Paulo", exact: true }).click();
+  await page.locator(".tm-org-person").first().waitFor();
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 1080 });
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector(".tm-org-canvas").getBoundingClientRect();
+      return canvas.left >= 0 && canvas.right <= innerWidth;
+    });
+    const spacing = await page.locator(".tm-org-person").evaluateAll((cards) => cards.map((card) => {
+      const content = card.querySelector(".tm-org-person__content").getBoundingClientRect();
+      const badge = card.querySelector(".tm-org-role").getBoundingClientRect();
+      const avatar = card.querySelector(".tm-org-avatar").getBoundingClientRect();
+      const scale = card.getBoundingClientRect().width / card.offsetWidth;
+      return { bottom: (content.bottom - badge.bottom) / scale, right: (card.getBoundingClientRect().right - badge.right) / scale,
+        above: avatar.top < content.top, below: avatar.bottom > content.bottom,
+        cardWidth: card.offsetWidth, avatarWidth: avatar.width / scale, barHeight: content.height / scale };
+    }));
+    assert.ok(spacing.every((s) => s.bottom >= 11.5 && s.right >= 31.5 && s.above && s.below), `badges retain inner spacing with long names at ${width}: ${JSON.stringify(spacing)}`);
+    assert.ok(spacing.every((s) => s.cardWidth === 340 && Math.abs(s.avatarWidth - 128) < 0.1 && Math.abs(s.barHeight - 92) < 0.1), "long labels reduce text while preserving the original card, avatar and capsule sizes");
+    await page.screenshot({ path: `tmp/team-organogram-long-labels-${width}.png`, fullPage: true });
+  }
+  await page.setViewportSize({ width: 1440, height: 1080 });
+  items = [person(500, "Pessoa sem superior disponível", 3, 1, 11, "Centro", "licenca")];
+  items[0].situation.end = null;
+  items[0].situation.returnDate = null;
+  await page.reload();
+  await page.getByRole("button", { name: "Organograma", exact: true }).click();
+  await page.getByRole("button", { name: "Abrir organograma de São Paulo", exact: true }).click();
+  await page.locator(".tm-org-person").waitFor();
+  assert.equal(await page.locator(".tm-org-placeholder").count(), 2);
+  assert.match(await page.locator(".tm-org-person").innerText(), /Período indeterminado/);
+  assert.match(await page.locator(".tm-org-person").innerText(), /Retorno: a definir/);
+  items = [];
+  await page.reload();
+  await page.getByRole("button", { name: "Organograma", exact: true }).click();
+  await page.getByText("Nenhum funcionário vinculado nesta hierarquia.", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Voltar", exact: true }).click();
+  await page.getByRole("button", { name: "Organograma", exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+  console.log("Organogram desktop UI: background toggle, A4/A3 JPEG and editable PowerPoint downloads, preview, print flow, four-column teams, zoom/pan, journey, back navigation and no browser errors passed.");
+} finally {
+  await browser?.close();
+  await vite?.close();
+}
+
+async function viewportBackground(page) { return page.locator(".tm-org-viewport").evaluate((element) => getComputedStyle(element).backgroundImage); }
+async function verifyPdf(path, width, height) {
+  const pdf = await PDFDocument.load(await readFile(path));
+  assert.equal(pdf.getPageCount(), 1);
+  assert.ok(Math.abs(pdf.getPage(0).getWidth() * 25.4 / 72 - width) < 0.01);
+  assert.ok(Math.abs(pdf.getPage(0).getHeight() * 25.4 / 72 - height) < 0.01);
+  assert.match(pdf.getSubject(), /300 dpi/);
+}

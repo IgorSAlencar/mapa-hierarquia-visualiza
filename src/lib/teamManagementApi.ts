@@ -57,6 +57,7 @@ export interface TeamDetail {
   events: TeamEvent[];
 }
 export interface SituationInput {
+  businessDays?: number;
   indefinite?: boolean;
   status: TeamStatus;
   start: string;
@@ -86,6 +87,11 @@ export const fetchTeamReturnDate = (end: string, signal?: AbortSignal) =>
     `/retorno-previsto?fim=${encodeURIComponent(end)}`,
     { signal },
   );
+export const fetchTeamVacationPeriod = (start: string, businessDays: number, signal?: AbortSignal) =>
+  request<{ start: string; businessDays: number; end: string; returnDate: string }>(
+    `/periodo-ferias?inicio=${encodeURIComponent(start)}&diasUteis=${businessDays}`,
+    { signal },
+  );
 export const fetchTeamExport = (former: boolean, signal?: AbortSignal) =>
   request<TeamExportData>(`/exportacao?former=${former}`, { signal }).then(
     (data) => ({ ...data, items: data.items.map(formatMemberLabels) }),
@@ -99,18 +105,15 @@ export const saveSituation = (member: TeamMember, value: SituationInput) =>
     },
     body: JSON.stringify(value),
   }).then(formatDetailLabels);
-export const cancelSituation = (
+export const deleteSituation = (
   member: TeamMember,
   eventId: string,
-  reason: string,
 ) =>
-  request<TeamDetail>(`/${member.id}/situacoes/${eventId}/cancelar`, {
-    method: "POST",
+  request<TeamDetail>(`/${member.id}/situacoes/${eventId}`, {
+    method: "DELETE",
     headers: {
-      "Content-Type": "application/json",
       "If-Match": `"${member.version}"`,
     },
-    body: JSON.stringify({ reason }),
   }).then(formatDetailLabels);
 export const STATUS_LABEL: Record<TeamStatus, string> = {
   ativo: "Ativo",

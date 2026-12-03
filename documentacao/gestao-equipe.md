@@ -10,12 +10,58 @@ e cinzas da guideline do projeto, com cores secundárias para as situações.
   e Ger. Comercial III, com quantidade de pessoas e indicação de ausências.
   Ao selecionar um Ger. Comercial III, a tabela detalha sua equipe diretamente,
   sem cartões individuais de Ger. Comercial.
-- **Minha equipe:** tabela com pesquisa por nome, matrícula ou região, filtros
-  de cargo/situação e paginação. No celular, os registros aparecem como cartões.
+- A tabela da **Visão geral** reúne a listagem da equipe com pesquisa por nome,
+  matrícula ou região, filtros de cargo/situação e paginação. A região aparece
+  abaixo do nome, sem repetir cargo e funcional ou manter uma coluna de região
+  duplicada. Para administradores, a hierarquia superior usa linhas compactas de
+  **Gestão** e **GC III** com o nome da região correspondente; o nome do responsável
+  e os detalhes aparecem ao passar o mouse ou focar cada linha. Não há aba separada Minha equipe.
+- **Organograma:** abre uma tela dedicada, ocupando toda a janela, com a
+  estrutura de Ger. Gestão → Ger. Comercial III → Ger. Comercial, o botão
+  **Voltar** e os controles de exibição. A entrada mostra uma linha de cartões
+  de Ger. Gestão e outra de Ger. Comercial III, ligadas conforme a hierarquia,
+  em tamanho legível (100%), com rolagem horizontal. Os supervisores ficam ocultos
+  nessa visão inicial. Clicar na faixa vermelha acima do cartão abre somente o
+  organograma daquela gestão ou daquele Ger. Comercial III, com seus ramos
+  expandidos, rolagem interna e sem paginação. O clique no cartão da pessoa abre
+  a jornada. **Voltar** percorre as seleções anteriores antes de sair do organograma.
+  A seleção respeita o escopo autorizado da API. Os filtros de nome, cargo e
+  situação da lista não ocultam pessoas nesta visão. **Voltar** restaura a visão
+  anterior e seus filtros. Os cartões têm uma cápsula branca mais baixa que o
+  avatar circular com iniciais e arco vermelho, que sobressai acima e abaixo.
+  A faixa sob o nome exibe o cargo dos gestores e a região dos gerentes comerciais
+  (supervisores). A situação e as datas ficam abaixo da cápsula. Selecionar uma
+  pessoa abre a mesma jornada individual, respeitando suas permissões de consulta
+  e atualização. Vínculos superiores indisponíveis recebem um marcador estrutural,
+  sem inferir nomes, situações ou vagas.
+  Cada equipe distribui seus gerentes em até **quatro colunas** de cartões,
+  mantendo a ligação com o gestor. **Ocultar situações** remove da exibição os
+  estados, períodos e retornos; **Mostrar situações** os restaura. A jornada
+  individual continua disponível. O organograma da região inicia ajustado à tela e oferece
+  zoom de 15% a 200%, botões de aumentar/diminuir, clique no percentual para 100%,
+  **Ajustar à tela** e zoom com a **rolagem do mouse**, sem Ctrl, no ponto do cursor. Arrastar o
+  fundo move a estrutura nos dois eixos; os cartões continuam abrindo a jornada
+  por clique.
+  **Fundo branco / Fundo pontilhado** alterna o fundo e guarda a preferência neste
+  navegador. **Exportar / imprimir** abre uma prévia em A4 ou A3, paisagem ou
+  retrato. O JPEG usa 300 dpi (A4 paisagem: 3508 × 2480 pixels; A3 paisagem:
+  4961 × 3508), inclusive nos metadados. O PowerPoint preserva cápsulas, círculos,
+  arcos, conexões e caixas de texto como elementos editáveis; o fundo pontilhado
+  é uma textura de alta resolução. O tamanho físico do slide corresponde ao papel
+  escolhido. **Imprimir** prepara uma página com esse mesmo enquadramento e abre
+  o diálogo nativo do navegador. **PDF** baixa diretamente um documento de uma
+  página em A4/A3, em alta resolução (300 dpi), sem precisar do diálogo de impressão.
+  As saídas incluem toda a hierarquia aberta,
+  independentemente do zoom e da posição da tela, respeitando situações ocultas
+  e o fundo escolhido; controles de navegação não entram na saída.
 - **Férias e ausências:** situações não ativas e programações futuras.
 - **Vínculos anteriores:** passagens encerradas, preservadas após a troca do
   responsável na estrutura comercial.
 - **Acompanhar:** situação, períodos, retorno e histórico individual.
+- **Excluir registro:** ação do gestor autorizado, com confirmação do período
+  selecionado. Remove fisicamente a situação e seu eventual cancelamento na
+  mesma transação, recalcula a situação e atualiza histórico, lista e totais.
+  Pode remover registros já cancelados. Voltar na confirmação preserva o registro.
 - A coluna **Região** utiliza a descrição atual da MESU correspondente ao nível:
   `DESC_SUPERVISAO`, `DESC_COORDENACAO` ou `DESC_GERENCIA_AREA`. A descrição
   registrada no vínculo só é usada como fallback quando a fonte não contém mais
@@ -118,8 +164,13 @@ no processo corporativo que atualiza as fontes, depois da atualização completa
 A aplicação não instala jobs SQL Agent automaticamente.
 
 Não há `DROP`, exclusão de funcionários, reatribuição de eventos ou alteração
-das tabelas comerciais no script de implantação. Registros de situação são
-acrescentados; cancelamentos são gravados separadamente, com motivo obrigatório.
+das tabelas comerciais no script de implantação. A ação **Excluir registro**
+usa `DELETE /api/gestao-equipe/:id/situacoes/:eventId`, exige a versão atual
+(`If-Match`) e aplica as mesmas permissões de hierarquia da atualização.
+Exclui apenas a situação escolhida e seu cancelamento vinculado; os outros
+registros e o cadastro do funcionário permanecem intactos. A rota anterior de
+cancelamento é mantida para compatibilidade com clientes antigos e conserva
+seu comportamento de gravar o cancelamento separadamente.
 
 ## Regras de situação
 
@@ -130,13 +181,23 @@ acrescentados; cancelamentos são gravados separadamente, com motivo obrigatóri
 - Férias, afastamento e licença aceitam **Período indeterminado**: apenas o
   início é obrigatório, com fim e retorno nulos. A interface oculta o campo Fim
   ao marcar a opção, e permite informar o fim posteriormente.
-  No formulário, períodos determinados exigem apenas início e fim.
+  No formulário, períodos determinados usam início e fim ou, em férias,
+  início e quantidade de dias úteis.
   A API exige `indefinite: true` para férias sem fim/retorno e rejeita
   a combinação dessa opção com datas de fim/retorno preenchidas.
   Retorno deve ser posterior ao fim e só é aceito com fim informado.
 - Sem fim, a ausência permanece vigente até uma atualização posterior; a
   tabela e a jornada exibem **período indeterminado** e retorno **A definir**.
-- O formulário tem somente **Início** e **Fim**. O retorno é uma informação
+- Em férias, **Definir período das férias** permite escolher **Data de fim**
+  ou **Informar dias úteis**, com quantidade inteira de 1 a 365. O início conta
+  como primeiro dia se for útil; caso contrário, a contagem começa no próximo
+  dia útil. A prévia mostra o fim e o retorno, desconsiderando fins de semana e
+  feriados do calendário corporativo. O servidor recalcula ambas as datas na
+  gravação usando `businessDays`, sem confiar no fim enviado pelo cliente.
+  Não é necessário escolher uma data final nesse modo. O calendário precisa
+  cobrir todos os dias entre o início e o retorno; cobertura incompleta bloqueia
+  a operação com `422 TEAM_BUSINESS_CALENDAR_UNAVAILABLE`.
+- O retorno é uma informação
   calculada, sem campo editável: primeiro dia posterior ao fim com
   `QT_DIAS_UTEIS_MES > 0` em `MESU..TB_DIA_UTIL`, excluindo também sábados e
   domingos independentemente da configuração de `DATEFIRST` do SQL Server.
@@ -146,6 +207,8 @@ acrescentados; cancelamentos são gravados separadamente, com motivo obrigatóri
   início e fim; o intervalo até o próximo dia útil não aumenta os dias de férias.
 - Início e fim usam o calendário em popover das outras jornadas, com datas
   em `DD/MM/AAAA` e destaque vermelho Bradesco. O fim não pode anteceder o início.
+  No acompanhamento individual, clicar no mês/ano abre os 12 meses, com
+  navegação de ano e respeito aos limites permitidos para o campo.
   Ao selecionar o fim, a interface consulta uma prévia do retorno. Sem cobertura
   do calendário (fim não cadastrado ou nenhum dia útil nos próximos 31 dias), a
   API retorna `422 TEAM_BUSINESS_CALENDAR_UNAVAILABLE`, sem inventar uma data.

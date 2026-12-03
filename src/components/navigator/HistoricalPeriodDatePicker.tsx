@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { localIsoDate } from "@/lib/visitRoutesApi";
+import CalendarMonthMenu from "./CalendarMonthMenu";
 
 interface HistoricalPeriodDatePickerProps {
   label: string;
@@ -24,6 +25,7 @@ interface HistoricalPeriodDatePickerProps {
   required?: boolean;
   clearable?: boolean;
   size?: "compact" | "comfortable";
+  monthNavigation?: boolean;
 }
 
 const ACCENTS = {
@@ -94,6 +96,7 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
   required = false,
   clearable = false,
   size = "compact",
+  monthNavigation = false,
 }) => {
   const comfortable = size === "comfortable";
   const [open, setOpen] = useState(false);
@@ -183,6 +186,7 @@ const HistoricalPeriodDatePicker: React.FC<HistoricalPeriodDatePickerProps> = ({
           )}
         >
           <Calendar
+            components={monthNavigation ? { CaptionLabel: CalendarMonthMenu } : undefined}
             mode="single"
             locale={ptBR}
             selected={selectedDate}

@@ -112,7 +112,7 @@ test("scope, former employees, accent-insensitive search and superior search mat
     ],
   } as TeamMember;
   const filters = {
-    view: "team" as const,
+    view: "overview" as const,
     scope: { area: 11 },
     status: "all",
     level: "all",

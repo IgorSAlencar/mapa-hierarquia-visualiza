@@ -60,6 +60,47 @@ export async function nextTeamBusinessDay(end, request = pool.request()) {
     );
   return { end, returnDate };
 }
+export async function teamVacationPeriod(start, businessDays, request = pool.request()) {
+  parseSituation({ status: "ferias", start, businessDays });
+  const result = await request
+    .input("periodStart", sql.Date, start)
+    .input("businessDays", sql.Int, businessDays)
+    .query(`
+      WITH available AS (
+        SELECT TOP (@businessDays + 1) d.DT_REFERENCIA AS businessDate
+        FROM MESU..TB_DIA_UTIL d
+        WHERE d.DT_REFERENCIA >= @periodStart
+          AND d.DT_REFERENCIA <= CONVERT(date, '99981231', 112)
+          AND d.QT_DIAS_UTEIS_MES > 0
+          AND ((DATEDIFF(day, CONVERT(date,'19000101',112), d.DT_REFERENCIA) % 7 + 7) % 7) < 5
+        GROUP BY d.DT_REFERENCIA
+        ORDER BY d.DT_REFERENCIA
+      ), numbered AS (
+        SELECT businessDate, ROW_NUMBER() OVER (ORDER BY businessDate) AS dayNumber
+        FROM available
+      ), period AS (
+        SELECT
+          MAX(CASE WHEN dayNumber=@businessDays THEN businessDate END) AS periodEnd,
+          MAX(CASE WHEN dayNumber=@businessDays+1 THEN businessDate END) AS returnDate
+        FROM numbered
+      )
+      SELECT CONVERT(char(10), p.periodEnd, 23) AS [end],
+        CONVERT(char(10), p.returnDate, 23) AS returnDate
+      FROM period p
+      WHERE p.periodEnd IS NOT NULL AND p.returnDate IS NOT NULL
+        AND (SELECT COUNT(DISTINCT CONVERT(date, d.DT_REFERENCIA))
+          FROM MESU..TB_DIA_UTIL d
+          WHERE d.DT_REFERENCIA >= @periodStart AND d.DT_REFERENCIA <= p.returnDate
+        ) = DATEDIFF(day, @periodStart, p.returnDate) + 1;
+    `);
+  const period = result.recordset[0];
+  if (!period?.end || !period.returnDate)
+    throw new ApiError(
+      "Não há calendário completo de dias úteis para esse período. Solicite a atualização do calendário.",
+      { status: 422, code: "TEAM_BUSINESS_CALENDAR_UNAVAILABLE" },
+    );
+  return { start, businessDays, end: period.end, returnDate: period.returnDate };
+}
 function assignment(row, user) {
   const item = {
     id: row.ID,
@@ -253,9 +294,15 @@ async function mutateMember(user, id, expectedVersion, mutate) {
 export async function saveTeamSituation(user, id, body, expectedVersion) {
   const value = parseSituation(body);
   return mutateMember(user, id, expectedVersion, async (tx, row) => {
-    value.returnDate = value.end
-      ? (await nextTeamBusinessDay(value.end, new sql.Request(tx))).returnDate
-      : null;
+    if (value.businessDays != null) {
+      const period = await teamVacationPeriod(value.start, value.businessDays, new sql.Request(tx));
+      value.end = period.end;
+      value.returnDate = period.returnDate;
+    } else {
+      value.returnDate = value.end
+        ? (await nextTeamBusinessDay(value.end, new sql.Request(tx))).returnDate
+        : null;
+    }
     await new sql.Request(tx)
       .input("employee", sql.Int, row.COD_FUNC)
       .input("assignment", sql.UniqueIdentifier, id)
@@ -273,6 +320,32 @@ export async function saveTeamSituation(user, id, body, expectedVersion) {
       )
       .query(`INSERT TESTE.dbo.TB_EQUIPE_SITUACAO(ID,VINCULO_ID,COD_FUNC,SITUACAO,INICIO,FIM,RETORNO,OBSERVACAO,AUTOR_FUNC,AUTOR_NOME,REVISAO)
         VALUES(NEWID(),@assignment,@employee,@status,@start,@end,@returnDate,@notes,@actor,@actorName,@revision);`);
+  });
+}
+export async function deleteTeamSituation(user, id, eventId, expectedVersion) {
+  return mutateMember(user, id, expectedVersion, async (tx, row) => {
+    const request = new sql.Request(tx)
+      .input("eventId", sql.UniqueIdentifier, eventId)
+      .input("employee", sql.Int, row.COD_FUNC);
+    const scope = teamScope(request, user);
+    const { recordset } = await request.query(`
+      DECLARE @target uniqueidentifier;
+      SELECT @target=s.ID FROM TESTE.dbo.TB_EQUIPE_SITUACAO s WITH(UPDLOCK,HOLDLOCK)
+      JOIN TESTE.dbo.TB_EQUIPE_VINCULO v ON v.ID=s.VINCULO_ID
+      WHERE s.ID=@eventId AND s.COD_FUNC=@employee AND ${scope};
+      IF @target IS NOT NULL
+      BEGIN
+        DELETE FROM TESTE.dbo.TB_EQUIPE_CANCELAMENTO WHERE SITUACAO_ID=@target;
+        DELETE FROM TESTE.dbo.TB_EQUIPE_SITUACAO WHERE ID=@target AND COD_FUNC=@employee;
+        SELECT @@ROWCOUNT AS deleted;
+      END
+      ELSE SELECT 0 AS deleted;
+    `);
+    if (recordset[0]?.deleted !== 1)
+      throw new ApiError("Registro não encontrado ou já excluído.", {
+        status: 409,
+        code: "TEAM_EVENT_CONFLICT",
+      });
   });
 }
 export async function cancelTeamSituation(

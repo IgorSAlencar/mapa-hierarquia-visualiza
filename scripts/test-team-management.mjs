@@ -46,6 +46,11 @@ try {
     ...controlPool.config,
     database: databaseName,
   }).connect();
+  assert.equal(isolatedPool.config.database, databaseName);
+  const actualDatabase = await isolatedPool.request().query("SELECT DB_NAME() AS databaseName");
+  assert.equal(actualDatabase.recordset[0].databaseName, databaseName,
+    "tests must connect exclusively to the disposable database");
+  console.log(`Isolated test database verified: ${databaseName}`);
   const rewrite = (source) =>
     source
       .replaceAll(
@@ -58,8 +63,15 @@ try {
   const adapt = (request) => {
     const query = request.query.bind(request);
     const execute = request.execute.bind(request);
-    request.query = (source) => query(rewrite(source));
-    request.execute = (source) => execute(rewrite(source));
+    const isolatedSource = (source) => {
+      assert.equal(isolatedPool.config.database, databaseName);
+      const rewritten = rewrite(source);
+      assert.doesNotMatch(rewritten, /\b(?:TESTE|MESU)\s*\./i,
+        "production-qualified SQL must never reach the test connection");
+      return rewritten;
+    };
+    request.query = (source) => query(isolatedSource(source));
+    request.execute = (source) => execute(isolatedSource(source));
     return request;
   };
   pool = { request: () => adapt(isolatedPool.request()) };
@@ -158,9 +170,9 @@ try {
   api = app.listen(0, "127.0.0.1");
   await once(api, "listening");
   const origin = `http://127.0.0.1:${api.address().port}`;
-  const call = async (role, suffix = "", body, version, expected = 200) => {
+  const call = async (role, suffix = "", body, version, expected = 200, method = body ? "POST" : "GET") => {
     const response = await fetch(`${origin}/api/gestao-equipe${suffix}`, {
-      method: body ? "POST" : "GET",
+      method,
       headers: {
         ...(role ? { cookie: `${SESSION_COOKIE}=${sessions[role]}` } : {}),
         ...(body ? { "Content-Type": "application/json" } : {}),
@@ -188,7 +200,33 @@ try {
   );
   await call("coord", "/retorno-previsto?fim=2026-02-30", null, null, 400);
   await call("coord", "/retorno-previsto?fim=2036-01-01", null, null, 422);
+  await call(null, "/periodo-ferias?inicio=2026-12-24&diasUteis=5", null, null, 401);
+  assert.deepEqual(await call("coord", "/periodo-ferias?inicio=2026-12-24&diasUteis=1"), {
+    start: "2026-12-24", businessDays: 1, end: "2026-12-24", returnDate: "2026-12-28",
+  });
+  assert.deepEqual(await call("coord", "/periodo-ferias?inicio=2026-11-28&diasUteis=1"), {
+    start: "2026-11-28", businessDays: 1, end: "2026-11-30", returnDate: "2026-12-01",
+  });
+  assert.equal((await call("coord", "/periodo-ferias?inicio=2026-11-27&diasUteis=5")).end, "2026-12-03");
+  assert.equal((await call("coord", "/periodo-ferias?inicio=2026-11-27&diasUteis=15")).end, "2026-12-17");
+  for (const duration of ["0", "-1", "1.5", "366", "abc"]) {
+    await call("coord", `/periodo-ferias?inicio=2026-12-24&diasUteis=${duration}`, null, null, 400);
+  }
+  await call("coord", "/periodo-ferias?inicio=2036-01-01&diasUteis=5", null, null, 422);
+  await pool.request().query("DELETE FROM MESU..TB_DIA_UTIL WHERE DT_REFERENCIA='2026-12-26'");
+  await call("coord", "/periodo-ferias?inicio=2026-12-24&diasUteis=5", null, null, 422);
+  await pool.request().query("INSERT INTO MESU..TB_DIA_UTIL VALUES ('2026-12-26',0)");
   const all = await call("admin");
+  const durationMember = all.items.find((m) => m.employeeId === 30002);
+  const durationSaved = await call("admin", `/${durationMember.id}/situacoes`, {
+    status: "ferias", start: "2026-11-27", end: "2030-01-01", businessDays: 5,
+  }, durationMember.version, 201);
+  const durationEvent = durationSaved.events.find((event) => event.businessDays === 5 || event.start === "2026-11-27");
+  assert.equal(durationEvent.end, "2026-12-03", "save calculates dates on the server rather than trusting submitted end");
+  assert.equal(durationEvent.returnDate, "2026-12-04");
+  await call("admin", `/${durationMember.id}/situacoes/${durationEvent.id}/cancelar`, {
+    reason: "Fim da verificação de duração",
+  }, durationSaved.member.version);
   const members = fixtureIds
     .slice(0, 3)
     .map((id) => all.items.find((m) => m.employeeId === id));
@@ -281,6 +319,16 @@ try {
   );
   assert.equal(saved.member.situation.status, "ferias");
   assert.equal(saved.events[0].authorId, Number(users.coord.funcional));
+  const firstVacationId = saved.events[0].id;
+  const overriding = await call("coord", `/${members[0].id}/situacoes`, {
+    status: "afastado", start: day(0), end: day(1),
+  }, saved.member.version, 201);
+  assert.equal(overriding.member.situation.status, "afastado");
+  const overridingId = overriding.events.find((entry) => entry.status === "afastado").id;
+  saved = await call("coord", `/${members[0].id}/situacoes/${overridingId}`, null, overriding.member.version, 200, "DELETE");
+  assert.equal(saved.member.situation.status, "ferias", "deleting the current event recalculates the prior situation");
+  assert.ok(saved.events.some((entry) => entry.id === firstVacationId), "other events remain intact");
+  assert.ok(!saved.events.some((entry) => entry.id === overridingId));
   await call("coord", `/${members[0].id}/situacoes`, vacation, 0, 409);
   saved = await call(
     "coord",
@@ -290,6 +338,24 @@ try {
   );
   assert.equal(saved.member.situation.status, "ativo");
   assert.ok(saved.events[0].cancelledAt);
+  const cancelledEventId = saved.events[0].id;
+  const deletionPath = `/${members[0].id}/situacoes/${cancelledEventId}`;
+  await call(null, deletionPath, null, saved.member.version, 401, "DELETE");
+  await call("sup", deletionPath, null, saved.member.version, 403, "DELETE");
+  await call("coord", `/${outside.id}/situacoes/${cancelledEventId}`, null, outside.version, 403, "DELETE");
+  await call("coord", `/${members[2].id}/situacoes/${cancelledEventId}`, null, members[2].version, 409, "DELETE");
+  await call("coord", deletionPath, null, saved.member.version - 1, 409, "DELETE");
+  await call("coord", deletionPath, null, null, 428, "DELETE");
+  await call("coord", `/${members[0].id}/situacoes/invalid`, null, saved.member.version, 400, "DELETE");
+  saved = await call("coord", deletionPath, null, saved.member.version, 200, "DELETE");
+  assert.equal(saved.events.length, 0, "a cancelled event can be physically deleted from the history");
+  const removed = await pool.request().input("eventId", sql.UniqueIdentifier, cancelledEventId).query(`
+    SELECT (SELECT COUNT(*) FROM TESTE.dbo.TB_EQUIPE_SITUACAO WHERE ID=@eventId) AS situations,
+      (SELECT COUNT(*) FROM TESTE.dbo.TB_EQUIPE_CANCELAMENTO WHERE SITUACAO_ID=@eventId) AS cancellations;
+  `);
+  assert.deepEqual(removed.recordset[0], { situations: 0, cancellations: 0 });
+  assert.equal((await call("coord", `/${members[0].id}`)).events.length, 0, "deleted events do not return after refresh");
+  await call("coord", deletionPath, null, saved.member.version, 409, "DELETE");
   saved = await call(
     "coord",
     `/${members[0].id}/situacoes`,
@@ -297,6 +363,10 @@ try {
     saved.member.version,
     201,
   );
+  saved = await call("coord", `/${members[0].id}/situacoes/${saved.events[0].id}`, null, saved.member.version, 200, "DELETE");
+  assert.equal(saved.member.situation.status, "ativo", "deleting the last current absence restores active status");
+  assert.equal(saved.events.length, 0);
+  saved = await call("coord", `/${members[0].id}/situacoes`, vacation, saved.member.version, 201);
   await call(
     "ga",
     `/${members[1].id}/situacoes`,
@@ -371,7 +441,7 @@ try {
     former.items.some((m) => m.employeeId === fixtureIds[0] && m.endedAt),
   );
   const preserved = await call("coord", `/${members[0].id}`);
-  assert.equal(preserved.events.length, 2);
+  assert.equal(preserved.events.length, 1, "only the remaining event follows the employee into former assignments");
   assert.equal(preserved.member.canManage, false);
   await call(
     "coord",
@@ -391,7 +461,7 @@ try {
   assert.equal(restored.situation.status, "ferias");
   assert.notEqual(restored.id, members[0].id);
   console.log(
-    "SQL/HTTP OK: sessions, hierarchy scopes, dates, save, conflict, cancellation, portfolio replacement, preserved history and return of same employee.",
+    "SQL/HTTP OK: sessions, hierarchy scopes, dates, save, conflicts, physical deletion, status recalculation, cancellation, portfolio replacement and preserved remaining history.",
   );
 
   const ui = process.argv.indexOf("--ui");
@@ -442,7 +512,7 @@ try {
       0,
     );
     await page
-      .getByRole("columnheader", { name: "Região", exact: true })
+      .getByRole("columnheader", { name: "Funcionário", exact: true })
       .waitFor();
     await mkdir("tmp", { recursive: true });
     await page.screenshot({
@@ -450,15 +520,15 @@ try {
       fullPage: true,
     });
     // Hierarchical drill-down and breadcrumbs use the real assigned entities.
-    await page.locator(".tm-region").first().click();
+    await page.getByRole("group", { name: "Regiões de gestão", exact: true }).getByRole("button").first().click();
     assert.equal(await page.locator(".tm-breadcrumb button").count(), 2);
-    await page.locator(".tm-region").first().click();
+    await page.getByRole("group", { name: "Regiões comerciais", exact: true }).getByRole("button").first().click();
     assert.equal(await page.locator(".tm-breadcrumb button").count(), 3);
     await page
       .getByRole("button", { name: "Toda a minha hierarquia", exact: true })
       .click();
     await page
-      .getByRole("button", { name: "Minha equipe", exact: true })
+      .getByRole("button", { name: "Visão geral", exact: true })
       .click();
     const search = page.getByRole("searchbox", {
       name: "Buscar funcionário, funcional ou região",
@@ -488,11 +558,11 @@ try {
     );
     assert.equal(
       filteredBook.getWorksheet("Equipe").rowCount,
-      8,
+      4,
       "exports exactly three filtered employees",
     );
     assert.equal(
-      filteredBook.getWorksheet("Equipe").getCell("E5").value,
+      filteredBook.getWorksheet("Equipe").getCell("E1").value,
       "Situação",
       "regular profiles do not export admin hierarchy columns",
     );
@@ -518,25 +588,24 @@ try {
       });
     const calendar = (label) =>
       page.getByRole("dialog", { name: `Calendário: ${label}`, exact: true });
-    const pickDate = async (label, date, initialDate) => {
+    const pickDate = async (label, date) => {
       const [year, month, day] = date.split("-").map(Number);
-      const current = (
-        await dateButton(label).getAttribute("aria-label")
-      ).match(/(\d{2})\/(\d{2})\/(\d{4})/);
-      const reference = current
-        ? `${current[3]}-${current[2]}-${current[1]}`
-        : initialDate;
-      const difference =
-        (year - Number(reference.slice(0, 4))) * 12 +
-        month -
-        Number(reference.slice(5, 7));
-      await dateButton(label).click();
-      for (let step = 0; step < Math.abs(difference); step++)
-        await calendar(label)
-          .locator(
-            `button[name="${difference < 0 ? "previous" : "next"}-month"]`,
-          )
-          .click();
+      if (await calendar(label).count() && await calendar(label).getAttribute("data-state") === "closed") {
+        await calendar(label).waitFor({ state: "hidden" });
+      }
+      if (!await calendar(label).isVisible()) await dateButton(label).click();
+      const caption = calendar(label).getByRole("button", { name: /^Escolher mês e ano:/ });
+      const currentYear = Number((await caption.getAttribute("aria-label")).match(/\d{4}/)[0]);
+      await caption.click();
+      const menu = page.getByRole("menu", { name: "Meses do ano", exact: true });
+      for (let step = 0; step < Math.abs(year - currentYear); step++) {
+        await menu.getByRole("button", { name: year < currentYear ? "Ano anterior" : "Próximo ano", exact: true }).click();
+      }
+      await menu.getByRole("menuitem", {
+        name: new Intl.DateTimeFormat("pt-BR", { month: "long" }).format(new Date(year, month - 1, 1)),
+        exact: true,
+      }).click();
+      await menu.waitFor({ state: "hidden" });
       await calendar(label)
         .locator('button[name="day"]:not(.opacity-55)')
         .filter({ hasText: new RegExp(`^${day}$`) })
@@ -565,8 +634,37 @@ try {
       fullPage: true,
       animations: "disabled",
     });
+    const captionButton = calendar("Início").getByRole("button", { name: /^Escolher mês e ano:/ });
+    const initialYear = Number((await captionButton.getAttribute("aria-label")).match(/\d{4}/)[0]);
+    await captionButton.click();
+    const monthMenu = page.getByRole("menu", { name: "Meses do ano", exact: true });
+    assert.equal(await monthMenu.getByRole("menuitem").count(), 12);
+    await page.screenshot({ path: "tmp/team-management-month-menu.png", animations: "disabled" });
+    await monthMenu.getByRole("menuitem", { name: "maio", exact: true }).click();
+    assert.equal(await captionButton.getAttribute("aria-label"), `Escolher mês e ano: maio de ${initialYear}`);
+    await captionButton.click();
+    await monthMenu.getByRole("button", { name: "Próximo ano", exact: true }).click();
+    await monthMenu.getByRole("menuitem", { name: "janeiro", exact: true }).click();
+    assert.equal(await captionButton.getAttribute("aria-label"), `Escolher mês e ano: janeiro de ${initialYear + 1}`);
+    await monthMenu.waitFor({ state: "hidden" });
     await page.keyboard.press("Escape");
+    await calendar("Início").waitFor({ state: "hidden" });
     await pickDate("Início", day(30), day(0));
+    await dialog.getByRole("radio", { name: "Informar dias úteis", exact: true }).check();
+    const durationInput = dialog.getByRole("spinbutton", { name: /Dias úteis/ });
+    const submitSituation = dialog.getByRole("button", { name: "Salvar situação", exact: true });
+    for (const duration of [5, 15]) {
+      const expected = await call("ga", `/periodo-ferias?inicio=${day(30)}&diasUteis=${duration}`);
+      await durationInput.fill(String(duration));
+      await dialog.getByText(`${duration} dias úteis · Fim calculado: ${expected.end.split("-").reverse().join("/")}`, { exact: false }).waitFor();
+      await dialog.getByText(`Retorno calculado: ${expected.returnDate.split("-").reverse().join("/")}`, { exact: false }).waitFor();
+      assert.equal(await submitSituation.isEnabled(), true);
+    }
+    await page.screenshot({ path: "tmp/team-management-business-days.png", animations: "disabled" });
+    await durationInput.fill("0");
+    assert.equal(await submitSituation.isDisabled(), true);
+    await dialog.getByRole("radio", { name: "Escolher data de fim", exact: true }).check();
+    assert.equal(await durationInput.count(), 0);
     const expectedScheduledReturn = (await call('ga', `/retorno-previsto?fim=${day(44)}`)).returnDate;
     const returnMessage = `Retorno calculado: ${expectedScheduledReturn.split('-').reverse().join('/')} · próximo dia útil`;
     await pickDate("Fim", day(44), day(30));
@@ -587,6 +685,7 @@ try {
       animations: "disabled",
     });
     await page.keyboard.press("Escape");
+    await calendar("Fim").waitFor({ state: "hidden" });
     await page.setViewportSize({ width: 1440, height: 1080 });
     await dialog
       .getByLabel("Situação", { exact: false })
@@ -648,20 +747,28 @@ try {
       1,
     );
     assert.equal((await call('ga', `/${restored.id}`)).member.scheduled[0].returnDate, expectedScheduledReturn);
+    const deletedScheduledId = (await call("ga", `/${restored.id}`)).member.scheduled[0].id;
+    await dialog.locator(".tm-timeline li")
+      .filter({ hasText: "Programação criada e persistida pelo navegador." })
+      .getByRole("button", { name: "Excluir registro", exact: true }).click();
+    await dialog.getByRole("heading", { name: "Excluir registro de situação", exact: true }).waitFor();
+    await page.screenshot({ path: "tmp/team-management-delete-confirmation.png", animations: "disabled" });
+    await dialog.getByRole("button", { name: "Voltar", exact: true }).click();
+    assert.ok((await call("ga", `/${restored.id}`)).events.some((entry) => entry.id === deletedScheduledId), "back leaves the record intact");
+    await dialog.locator(".tm-timeline li")
+      .filter({ hasText: "Programação criada e persistida pelo navegador." })
+      .getByRole("button", { name: "Excluir registro", exact: true }).click();
     await dialog
-      .getByRole("button", { name: "Cancelar registro", exact: true })
-      .first()
-      .click();
-    await dialog
-      .getByLabel("Motivo do cancelamento", { exact: false })
-      .fill("Cancelamento confirmado pelo navegador.");
-    await dialog
-      .getByRole("button", { name: "Confirmar cancelamento", exact: true })
+      .getByRole("button", { name: "Confirmar exclusão", exact: true })
       .click();
     await dialog
       .getByRole("heading", { name: "Jornada do funcionário", exact: true })
       .waitFor();
-    await dialog.getByText(/Cancelamento confirmado pelo navegador/).waitFor();
+    assert.equal(await dialog.getByText("Programação criada e persistida pelo navegador.", { exact: true }).count(), 0);
+    assert.ok(!(await call("ga", `/${restored.id}`)).events.some((entry) => entry.id === deletedScheduledId));
+    const deletedScheduledRow = await pool.request().input("eventId", sql.UniqueIdentifier, deletedScheduledId)
+      .query("SELECT COUNT(*) AS total FROM TESTE.dbo.TB_EQUIPE_SITUACAO WHERE ID=@eventId");
+    assert.equal(deletedScheduledRow.recordset[0].total, 0, "UI deletion removes the SQL row");
     await page.screenshot({
       path: "tmp/team-management-journey.png",
       fullPage: true,
@@ -851,14 +958,14 @@ try {
       .filter({ hasText: fixtureNames[0] });
     assert.match(
       await ana.locator(".tm-cell-superiors").innerText(),
-      /Gabriela Santos/,
+      /São Paulo/,
     );
     assert.match(
       await ana.locator(".tm-cell-superiors").innerText(),
-      /Ricardo Almeida/,
+      /Capital/,
     );
     assert.match(
-      await ana.locator(".tm-cell-territory").innerText(),
+      await ana.locator(".tm-person-button small").innerText(),
       /Jardins MESU atualizada/,
     );
     const exportedAdmin = await downloadExcel("tmp/team-management-admin.xlsx");
@@ -866,11 +973,11 @@ try {
     assert.ok(allCurrent > 12);
     assert.equal(
       exportedAdmin.getWorksheet("Equipe").rowCount,
-      allCurrent + 5,
+      allCurrent + 1,
       "exports all filtered pages",
     );
     assert.equal(
-      exportedAdmin.getWorksheet("Equipe").getCell("E5").value,
+      exportedAdmin.getWorksheet("Equipe").getCell("E1").value,
       "Ger. Gestão superior",
     );
     await page.screenshot({
@@ -908,7 +1015,7 @@ try {
       0,
     );
     console.log(
-      "UI OK: real SQL data, drill-down, filters, scheduling, cancellation, refresh persistence, supervisor read-only, 1440/1024/800/390/320 layouts, no browser errors.",
+      "UI OK: real SQL data, drill-down, filters, scheduling, confirmed physical deletion, refresh persistence, supervisor read-only, 1440/1024/800/390/320 layouts, no browser errors.",
     );
   }
 } finally {
