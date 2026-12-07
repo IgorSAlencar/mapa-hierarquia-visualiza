@@ -125,12 +125,16 @@ são conceitos distintos.
 
 ## Comportamento do mapa
 
-O botão AG contém “Agências bancárias” e “Agências INSS”. A seleção inicial é
+O botão AG contém “Agências Bradesco” e “Agências INSS”. A seleção inicial é
 somente bancária. As duas podem ser exibidas juntas ou individualmente; o botão
 principal desliga e religa o conjunto escolhido durante a sessão. O menu abre
-por hover/foco, funciona por toque e fecha por Escape ou clique externo.
+por hover/foco, funciona por toque e fecha por Escape ou clique externo. Os menus
+de equipe comercial e lojas compartilham o mesmo layout e comportamento; passar o
+mouse mostra as opções sem ativar a camada. As seleções são preservadas ao desligar
+e religar os controles.
 
-INSS usa **azul**, com agrupamentos em zoom nacional e rótulo INSS ao aproximar.
+INSS usa **azul**, com todos os pontos individuais em qualquer zoom, sem bolhas
+de contagem ou agrupamentos. O rótulo INSS aparece ao aproximar.
 Uma falha nessa camada não desliga as bancárias. A fonte do navegador é apenas
 o SQL publicado; clicar, mover e ampliar o mapa não acessa o Meu INSS. Todos os
 perfis autenticados podem ver a camada nacional, inclusive fora de sua carteira.
@@ -144,7 +148,7 @@ A busca principal também encontra INSS por nome, código, município/UF e ender
 sem diferenciar acentos, inclusive com a camada desligada. Exemplos:
 `INSS Aquidauana`, `06001010` e `dois corregos`. Os resultados têm ícone, nome e
 selo INSS azuis. Ao selecionar, a camada é habilitada, a câmera aproxima a unidade
-até separar o ponto dos agrupamentos e abre o card compacto. Repetir a seleção
+até destacar a unidade e abre o card compacto. Repetir a seleção
 reabre o card. A busca carrega a base SQL em cache a partir de dois caracteres;
 não consulta o site do INSS. Indisponibilidade dessa base não bloqueia os demais
 tipos de resultado.

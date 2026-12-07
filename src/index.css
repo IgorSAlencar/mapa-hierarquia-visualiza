@@ -261,6 +261,10 @@
   padding: 11px 12px;
 }
 
+[data-map-search-controls]:has([data-map-layer-menu]) {
+  z-index: 40;
+}
+
 .inss-map-popup .agency-popup-card {
   width: 260px;
   min-width: 0;

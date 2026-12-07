@@ -138,6 +138,7 @@ try {
   page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
     reducedMotion: "reduce",
+    hasTouch: true,
   });
   page.setDefaultTimeout(20000);
   if (useSql)
@@ -197,6 +198,93 @@ try {
   await page.waitForFunction(() => window.inssTestMap?.loaded());
   assert.equal(inssCalls, 0);
   assert.equal(await ag.getAttribute("aria-pressed"), "false");
+  const teamToggle = page.getByRole("button", {
+    name: "Mostrar Equipe Comercial",
+    exact: true,
+  });
+  const storesToggle = page.getByRole("button", {
+    name: "Mostrar lojas no mapa",
+    exact: true,
+  });
+  const teamMenu = page.getByRole("group", {
+    name: "Níveis da equipe comercial",
+  });
+  const storesMenu = page.getByRole("group", { name: "Tipos de lojas" });
+  let optionStyle;
+  for (const [toggle, group, count, screenshot] of [
+    [
+      ag,
+      page.getByRole("group", { name: "Camadas de agências" }),
+      2,
+      "agencias",
+    ],
+    [teamToggle, teamMenu, 3, "gerentes"],
+    [storesToggle, storesMenu, 4, "lojas"],
+  ]) {
+    await toggle.hover();
+    await group.waitFor();
+    assert.equal(
+      await toggle.getAttribute("aria-pressed"),
+      "false",
+      "Hover não deve ativar a camada.",
+    );
+    assert.equal(await group.getByRole("checkbox").count(), count);
+    const row = group.getByRole("checkbox").first();
+    await row.hover();
+    const style = await row.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return [
+        s.fontSize,
+        s.padding,
+        s.borderRadius,
+        el.parentElement.parentElement.clientWidth,
+      ];
+    });
+    if (optionStyle)
+      assert.deepEqual(
+        style,
+        optionStyle,
+        "Menus devem compartilhar o mesmo layout.",
+      );
+    optionStyle = style;
+    await page.screenshot({
+      path: path.join(dir, "menu-" + screenshot + "-desktop.png"),
+    });
+    await page.keyboard.press("Escape");
+    assert.equal(await group.isVisible(), false);
+    await page.mouse.move(900, 650);
+  }
+  assert.equal(inssCalls, 0);
+  await teamToggle.focus();
+  await teamMenu.waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await teamMenu.isVisible(), false);
+  await teamToggle.hover();
+  await teamMenu.getByRole("checkbox").nth(2).check();
+  assert.equal(await teamToggle.getAttribute("aria-pressed"), "true");
+  await teamToggle.click();
+  await page.mouse.move(900, 650);
+  await teamToggle.hover();
+  assert.equal(await teamMenu.getByRole("checkbox").nth(2).isChecked(), true);
+  await page.mouse.move(900, 650);
+  await teamMenu.waitFor({ state: "hidden" });
+  await storesToggle.hover();
+  await storesMenu.getByRole("checkbox").nth(1).uncheck();
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('[aria-label="Mostrar lojas no mapa"]')
+        .getAttribute("aria-pressed") === "true",
+  );
+  await storesToggle.click();
+  await page.mouse.move(900, 650);
+  await storesToggle.hover();
+  assert.equal(
+    await storesMenu.getByRole("checkbox").nth(1).isChecked(),
+    false,
+  );
+  await page.mouse.click(900, 650);
+  assert.equal(await storesMenu.isVisible(), false);
   const search = page.getByPlaceholder(
     "Estado, município, agência, INSS ou loja...",
   );
@@ -258,7 +346,7 @@ try {
   await ag.hover();
   const menu = page.getByRole("group", { name: "Camadas de agências" });
   const banks = menu.getByRole("checkbox", {
-      name: "Agências bancárias",
+      name: "Agências Bradesco",
       exact: true,
     }),
     inss = menu.getByRole("checkbox", { name: "Agências INSS", exact: true });
@@ -287,6 +375,35 @@ try {
   );
   assert.equal(await banks.isChecked(), true);
   assert.equal(inssCalls, 1);
+  const readMarkerPaint = (layerId) =>
+    page.evaluate((id) => {
+      const map = window.inssTestMap;
+      const keys = [
+        "circle-radius",
+        "circle-stroke-width",
+        "circle-stroke-color",
+        "circle-stroke-opacity",
+        "circle-opacity",
+        "circle-emissive-strength",
+      ];
+      return Object.fromEntries(
+        keys.map((key) => [key, map.getPaintProperty(id, key)]),
+      );
+    }, layerId);
+  // setStyle below deliberately replaces all layers; retain the bank reference.
+  const bankPaint = await readMarkerPaint("region-overlay-agencias-cir");
+  const assertMatchingAgencyPaint = async () => {
+    const inssPaint = await readMarkerPaint("inss-points");
+    assert.deepEqual(
+      inssPaint,
+      bankPaint,
+      "INSS deve seguir borda, opacidade, raio por zoom e iluminação das agências.",
+    );
+    assert.equal(inssPaint["circle-opacity"], 0.95);
+    assert.equal(inssPaint["circle-stroke-width"], 2);
+    assert.equal(inssPaint["circle-stroke-opacity"], 1);
+  };
+  await assertMatchingAgencyPaint();
   assert.ok(
     (await menu.innerText()).includes(
       `${expectedCount.toLocaleString("pt-BR")} pontos INSS`,
@@ -294,40 +411,43 @@ try {
   );
   await page.keyboard.press("Escape");
   assert.equal(await menu.isVisible(), false);
-  if (useSql) {
+  await page.evaluate(() =>
+    window.inssTestMap.jumpTo({ center: [-52, -14], zoom: 3 }),
+  );
+  await page.waitForFunction((expected) => {
+    const map = window.inssTestMap;
+    return (
+      map.loaded() &&
+      new Set(
+        map
+          .queryRenderedFeatures({ layers: ["inss-points"] })
+          .map((f) => f.properties.id),
+      ).size === expected
+    );
+  }, expectedCount);
+  assert.equal(
+    await page.evaluate(
+      () => window.inssTestMap.getStyle().sources["inss-agencies"].cluster,
+    ),
+    false,
+  );
+  assert.equal(
     await page.evaluate(() =>
-      window.inssTestMap.jumpTo({ center: [-52, -14], zoom: 3 }),
-    );
-    await page.waitForFunction(
-      () =>
-        window.inssTestMap.loaded() &&
-        window.inssTestMap.queryRenderedFeatures({ layers: ["inss-clusters"] })
-          .length > 0,
-    );
-    const clusterPosition = await page.evaluate(() => {
-      const m = window.inssTestMap,
-        r = m.getCanvas().getBoundingClientRect();
-      const points = m
-        .queryRenderedFeatures({ layers: ["inss-clusters"] })
-        .map((f) => m.project(f.geometry.coordinates));
-      const p =
-        points.find(
-          (p) =>
-            p.x > 350 && p.x < r.width - 90 && p.y > 140 && p.y < r.height - 90,
-        ) ?? points[0];
-      return { x: p.x + r.left, y: p.y + r.top };
-    });
-    const beforeClusterZoom = await page.evaluate(() =>
-      window.inssTestMap.getZoom(),
-    );
-    await page.mouse.click(clusterPosition.x, clusterPosition.y);
-    await page.waitForFunction(
-      (previousZoom) =>
-        window.inssTestMap.getZoom() > previousZoom &&
-        !window.inssTestMap.isMoving(),
-      beforeClusterZoom,
-    );
-  }
+      window.inssTestMap
+        .getStyle()
+        .layers.some((l) => l.id.startsWith("inss-cluster")),
+    ),
+    false,
+  );
+  assert.equal(
+    await page.evaluate(() =>
+      window.inssTestMap
+        .queryRenderedFeatures({ layers: ["inss-points"] })
+        .some((f) => "point_count" in f.properties),
+    ),
+    false,
+  );
+  await page.screenshot({ path: path.join(dir, "inss-sem-agrupamentos.png") });
   await page.evaluate(
     (coordinates) =>
       window.inssTestMap.jumpTo({ center: coordinates, zoom: 13 }),
@@ -383,6 +503,7 @@ try {
       window.inssTestMap.loaded() &&
       Boolean(window.inssTestMap.getLayer("inss-points")),
   );
+  await assertMatchingAgencyPaint();
   await ag.hover();
   assert.equal(await inss.isChecked(), true);
   await page.setViewportSize({ width: 320, height: 800 });
@@ -392,12 +513,51 @@ try {
     bounds.x >= 0 && bounds.x + bounds.width <= 321,
     "Menu deve caber em 320px",
   );
-  await search.fill('INSS AQUIDAUANA');
+  for (const [toggle, group] of [
+    [teamToggle, teamMenu],
+    [storesToggle, storesMenu],
+  ]) {
+    await toggle.tap();
+    await group.waitFor();
+    const box = await group.boundingBox();
+    assert.ok(
+      box.x >= 0 && box.x + box.width <= 321,
+      "Todos os menus devem caber em 320px.",
+    );
+    for (const row of await group.getByRole("checkbox").all()) {
+      assert.equal(
+        await row.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return el.contains(
+            document.elementFromPoint(r.right - 8, r.top + r.height / 2),
+          );
+        }),
+        true,
+        "Os controles de zoom não devem cobrir as opções.",
+      );
+    }
+    await page.screenshot({
+      path: path.join(
+        dir,
+        group === teamMenu
+          ? "menu-gerentes-mobile.png"
+          : "menu-lojas-mobile.png",
+      ),
+    });
+    await page.keyboard.press("Escape");
+    await page.mouse.move(300, 650);
+    await toggle.tap();
+  }
+  await search.fill("INSS AQUIDAUANA");
   await inssResult.waitFor();
   const searchBounds = await searchList.boundingBox();
-  assert.ok(searchBounds.x >= 0 && searchBounds.x + searchBounds.width <= 321, 'A busca INSS deve caber em 320px.');
-  await page.screenshot({path:path.join(dir,'inss-search-mobile.png')});
-  await inssResult.click();await searchPopup.waitFor();
+  assert.ok(
+    searchBounds.x >= 0 && searchBounds.x + searchBounds.width <= 321,
+    "A busca INSS deve caber em 320px.",
+  );
+  await page.screenshot({ path: path.join(dir, "inss-search-mobile.png") });
+  await inssResult.click();
+  await searchPopup.waitFor();
   // A separate navigation clears the query cache, allowing a deterministic API failure scenario.
   inssFailure = true;
   await page.goto(url);
@@ -431,7 +591,7 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log(
-    `PASS: busca INSS azul por nome/código, camada desligada, foco/card e cache; AG conjunto/isolado; Escape; estilo; busca e card em 320px; falha isolada e recuperação. Mapbox/WebGL real; INSS ${useSql ? "API autenticada e SQL reais" : "API simulada"}; ${expectedCount} pontos.`,
+    `PASS: busca INSS azul por nome/código, camada desligada, foco/card e cache; 1.544 pontos sem agrupamentos em zoom nacional; menus AG/equipe/lojas padronizados com hover, teclado e toque; AG conjunto/isolado; Escape; estilo; busca e card em 320px; falha isolada e recuperação. Mapbox/WebGL real; INSS ${useSql ? "API autenticada e SQL reais" : "API simulada"}; ${expectedCount} pontos.`,
   );
 } catch (error) {
   if (page) {

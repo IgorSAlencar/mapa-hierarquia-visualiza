@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AgencyLayersControl from '@/components/AgencyLayersControl';
+import MapLayerMenu, { MapLayerOption } from '@/components/MapLayerMenu';
 import { useInssMap, INSS_LAYERS } from '@/hooks/useInssMap';
 import { filterInssSearchOptions, type InssSearchOption } from '@/lib/inssSearch';
 import { createPortal } from 'react-dom';
 import { useTeamNowMap, TEAM_NOW_LAYERS } from '@/hooks/useTeamNowMap';
 import type { TeamNowMapView } from '@/lib/teamNow';
 import { MANAGER_MARKER_RADIUS } from '@/lib/managerMarkerStyle';
+import { buildAgencyCirclePaint } from '@/lib/agencyMarkerStyle';
 import mapboxgl, { type FilterSpecification } from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import {
@@ -3118,8 +3120,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
     Record<CommercialTeamLevel, boolean>
   >({
     supervisor: true,
-    coordenador: true,
-    gerente_area: true,
+    coordenador: false,
+    gerente_area: false,
   });
   const [overlayLojas, setOverlayLojas] = useState(false);
   const [tutorialMapDemoMode, setTutorialMapDemoMode] = useState<TutorialMapDemo>('clear');
@@ -3146,11 +3148,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
   );
   const compareSupervisionAreasRef = useRef(false);
   const [storeSegmentMenuOpen, setStoreSegmentMenuOpen] = useState(false);
-  const [storeSegmentVisibility, setStoreSegmentVisibility] = useState<Record<StoreSegmentKey, boolean>>({
-    varejo: true,
-    grandes_redes: true,
-    exclusivo: true,
-    casas_bahia: true,
+  const [storeSegmentVisibility, setStoreSegmentVisibility] = useState<Record<StoreSegmentKey, boolean>>(() => {
+    const varejoOnly = initialTerritoryRole === 'gerente_area' || initialTerritoryRole === 'coordenador' || initialTerritoryRole === 'supervisor';
+    return { varejo: true, grandes_redes: !varejoOnly, exclusivo: !varejoOnly, casas_bahia: !varejoOnly };
   });
   const [sqlAgencyPoints, setSqlAgencyPoints] = useState<SqlMapPoint[]>([]);
   const [sqlSeatPoints, setSqlSeatPoints] = useState<SqlMapPoint[]>([]);
@@ -3394,8 +3394,6 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const mapTransitionStartRef = useRef<number>(Date.now());
   const [mapReadyVersion, setMapReadyVersion] = useState(0);
   const inssSearchEnabled = searchOpen && normalizeText(searchQuery).length >= 2;
-  const inssMap = useInssMap({ mapRef: map, version: mapReadyVersion, enabled: overlayInss,
-    searchEnabled: inssSearchEnabled, selection: inssSearchSelection });
   useTeamRouteMap({ mapRef: map, version: mapReadyVersion, state: teamRouteMapState, onError: onTeamRouteMapError });
   const padePortfolioRef = useRef(padePortfolioState);
   padePortfolioRef.current = padePortfolioState;
@@ -3437,8 +3435,6 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const [mapLayoutFlyoutHover, setMapLayoutFlyoutHover] = useState(false);
   const layoutFlyoutHoverTimerRef = useRef<number | null>(null);
   const mapLayoutPickerRef = useRef<HTMLDivElement>(null);
-  const commercialTeamPickerRef = useRef<HTMLDivElement>(null);
-  const storeSegmentPickerRef = useRef<HTMLDivElement>(null);
 
   const selectedCommercialTeamLevels = useMemo(
     () =>
@@ -3483,6 +3479,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const municipalityMeshVisibleRef = useRef(municipalityMeshVisible);
   const [outsideMaskColor, setOutsideMaskColor] = useState<string>(MAPBOX_CONFIG.outsideBrazilMaskColor);
   const activeBaseStyle = MAP_STYLE_URL[mapStyleMode];
+  const inssMap = useInssMap({ mapRef: map, version: mapReadyVersion, enabled: overlayInss,
+    styleUrl: activeBaseStyle, searchEnabled: inssSearchEnabled, selection: inssSearchSelection });
   const activeStandardTheme: 'warm' | 'cool' | null =
     mapStyleMode === 'standardCool' ? 'cool' : mapStyleMode === 'standardWarm' ? 'warm' : null;
 
@@ -3505,30 +3503,6 @@ const MapComponent: React.FC<MapComponentProps> = ({
     document.addEventListener('pointerdown', onPointerDown, true);
     return () => document.removeEventListener('pointerdown', onPointerDown, true);
   }, [mapLayoutMenuPinned, clearLayoutHoverTimer]);
-
-  useEffect(() => {
-    if (!commercialTeamMenuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const root = commercialTeamPickerRef.current;
-      if (root && !root.contains(e.target as Node)) {
-        setCommercialTeamMenuOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    return () => document.removeEventListener('pointerdown', onPointerDown, true);
-  }, [commercialTeamMenuOpen]);
-
-  useEffect(() => {
-    if (!storeSegmentMenuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const root = storeSegmentPickerRef.current;
-      if (root && !root.contains(e.target as Node)) {
-        setStoreSegmentMenuOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    return () => document.removeEventListener('pointerdown', onPointerDown, true);
-  }, [storeSegmentMenuOpen]);
 
   const fallbackExpressoMetrics = useMemo(
     () => buildExpressoRegionMetrics(mapMarkers, selectedStateFeature),
@@ -5687,31 +5661,22 @@ const MapComponent: React.FC<MapComponentProps> = ({
       setCommercialTeamMenuOpen(false);
       return;
     }
-    setCommercialTeamLevelVisibility({
-      supervisor: true,
-      coordenador: false,
-      gerente_area: false,
-    });
     setOverlaySupervisores(true);
     setCommercialTeamMenuOpen(true);
   };
 
   const handleToggleCommercialLevel = (level: CommercialTeamLevel) => {
-    setCommercialTeamLevelVisibility((prev) => {
-      const next = { ...prev, [level]: !prev[level] };
-      const hasAnySelected = Object.values(next).some(Boolean);
-      if (!hasAnySelected) return prev;
-      return next;
-    });
+    const next = { ...commercialTeamLevelVisibility, [level]: !commercialTeamLevelVisibility[level] };
+    if (!Object.values(next).some(Boolean)) return;
+    setCommercialTeamLevelVisibility(next);
+    setOverlaySupervisores(true);
   };
 
   const handleToggleStoreSegment = (segment: StoreSegmentKey) => {
-    setStoreSegmentVisibility((prev) => {
-      const next = { ...prev, [segment]: !prev[segment] };
-      const hasAnySelected = Object.values(next).some(Boolean);
-      if (!hasAnySelected) return prev;
-      return next;
-    });
+    const next = { ...storeSegmentVisibility, [segment]: !storeSegmentVisibility[segment] };
+    if (!Object.values(next).some(Boolean)) return;
+    setStoreSegmentVisibility(next);
+    if (!storesOverlayVisible) void handleToggleLojas();
   };
 
   const handleToggleLojas = async () => {
@@ -5737,19 +5702,6 @@ const MapComponent: React.FC<MapComponentProps> = ({
       setOverlayLojas(false);
       setStoreSegmentMenuOpen(false);
       return;
-    }
-
-    const shouldDefaultToVarejoOnly =
-      initialTerritoryRole === 'gerente_area' ||
-      initialTerritoryRole === 'coordenador' ||
-      initialTerritoryRole === 'supervisor';
-    if (shouldDefaultToVarejoOnly) {
-      setStoreSegmentVisibility({
-        varejo: true,
-        grandes_redes: false,
-        exclusivo: false,
-        casas_bahia: false,
-      });
     }
 
     setStoreFilterCodAg(null);
@@ -7541,13 +7493,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
             visibility: 'none',
             'circle-sort-key': MARKER_CIRCLE_SORT_KEY,
           },
-          paint: circlePaintForStandard(activeBaseStyle, {
-            'circle-radius': MARKER_CIRCLE_RADIUS,
-            'circle-color': '#b91c1c',
-            'circle-stroke-width': 2,
-            'circle-stroke-color': '#ffffff',
-            'circle-opacity': 0.95,
-          }),
+          paint: buildAgencyCirclePaint(activeBaseStyle),
         });
 
         if (agencyMarkerBadgeReady) {
@@ -7779,13 +7725,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           layout: {
             'circle-sort-key': MARKER_CIRCLE_SORT_KEY,
           },
-          paint: circlePaintForStandard(activeBaseStyle, {
-            'circle-radius': MARKER_CIRCLE_RADIUS,
-            'circle-color': '#b91c1c',
-            'circle-stroke-width': 2,
-            'circle-stroke-color': '#fff',
-            'circle-opacity': 0.95,
-          }),
+          paint: buildAgencyCirclePaint(activeBaseStyle),
         });
         if (agencyMarkerBadgeReady) {
           m.addLayer({
@@ -9769,11 +9709,13 @@ const MapComponent: React.FC<MapComponentProps> = ({
               inssVisible={overlayInss} inssLoading={inssMap.loading} onInssChange={setOverlayInss}
               metadata={inssMap.data?.metadata} error={inssMap.error} onRetry={inssMap.retry} />
             {canShowCommercialTeamOverlay ? (
-            <div ref={commercialTeamPickerRef} className="relative">
+              <MapLayerMenu open={commercialTeamMenuOpen} onOpenChange={setCommercialTeamMenuOpen}
+                label="Níveis da equipe comercial" hint="Selecione pelo menos um nível." trigger={(
               <button
                 type="button"
                 title="Mostrar Equipe Comercial"
                 aria-label="Mostrar Equipe Comercial"
+                aria-haspopup="true"
                 aria-expanded={commercialTeamMenuOpen}
                 aria-pressed={overlaySupervisores}
                 disabled={loadingSeatPoints}
@@ -9786,49 +9728,21 @@ const MapComponent: React.FC<MapComponentProps> = ({
               >
                 {loadingSeatPoints ? <span className="text-xs">…</span> : <Users className="h-4 w-4" />}
               </button>
-              {overlaySupervisores && commercialTeamMenuOpen && (
-                <div className="absolute left-0 top-[calc(100%+0.4rem)] z-30 min-w-[220px] rounded-xl border border-slate-200 bg-white p-2 shadow-lg shadow-slate-900/10">
-                  <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                    Mostrar no mapa
-                  </p>
-                  <div className="space-y-1">
-                    {COMMERCIAL_TEAM_LEVEL_OPTIONS.map((option) => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => handleToggleCommercialLevel(option.id)}
-                        className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
-                          commercialTeamLevelVisibility[option.id]
-                            ? 'bg-slate-100 text-slate-900'
-                            : 'text-slate-600 hover:bg-slate-50'
-                        }`}
-                      >
-                        <span>{option.label}</span>
-                        <span
-                          className={`h-4 w-4 rounded border text-[10px] leading-[14px] text-center ${
-                            commercialTeamLevelVisibility[option.id]
-                              ? 'border-slate-700 bg-slate-700 text-white'
-                              : 'border-slate-300 bg-white text-transparent'
-                          }`}
-                        >
-                          ✓
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                  <p className="pt-2 text-[11px] text-slate-500">
-                    Selecione pelo menos um nível.
-                  </p>
-                </div>
-              )}
-            </div>
+                )}>
+                {COMMERCIAL_TEAM_LEVEL_OPTIONS.map(option => (
+                  <MapLayerOption key={option.id} label={option.label} checked={commercialTeamLevelVisibility[option.id]}
+                    onChange={() => handleToggleCommercialLevel(option.id)} />
+                ))}
+              </MapLayerMenu>
             ) : null}
-            <div ref={storeSegmentPickerRef} className="relative">
+            <MapLayerMenu open={storeSegmentMenuOpen} onOpenChange={setStoreSegmentMenuOpen}
+              label="Tipos de lojas" hint="Selecione pelo menos um tipo." trigger={(
               <button
                 data-tutorial="map-stores-toggle"
                 type="button"
                 title="Mostrar lojas no mapa"
                 aria-label="Mostrar lojas no mapa"
+                aria-haspopup="true"
                 aria-expanded={storeSegmentMenuOpen}
                 aria-pressed={storesOverlayVisible}
                 disabled={territoryPanelActive ? !territoryPoints.pointsVisible : loadingStorePoints}
@@ -9841,42 +9755,12 @@ const MapComponent: React.FC<MapComponentProps> = ({
               >
                 <Store className="h-4 w-4" />
               </button>
-              {storesOverlayVisible && storeSegmentMenuOpen && (
-                <div className="absolute left-0 top-[calc(100%+0.4rem)] z-30 min-w-[220px] rounded-xl border border-slate-200 bg-white p-2 shadow-lg shadow-slate-900/10">
-                  <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                    Mostrar no mapa
-                  </p>
-                  <div className="space-y-1">
-                    {STORE_SEGMENT_OPTIONS.map((option) => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => handleToggleStoreSegment(option.id)}
-                        className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
-                          storeSegmentVisibility[option.id]
-                            ? 'bg-slate-100 text-slate-900'
-                            : 'text-slate-600 hover:bg-slate-50'
-                        }`}
-                      >
-                        <span>{option.label}</span>
-                        <span
-                          className={`h-4 w-4 rounded border text-[10px] leading-[14px] text-center ${
-                            storeSegmentVisibility[option.id]
-                              ? 'border-slate-700 bg-slate-700 text-white'
-                              : 'border-slate-300 bg-white text-transparent'
-                          }`}
-                        >
-                          ✓
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                  <p className="pt-2 text-[11px] text-slate-500">
-                    Selecione pelo menos um tipo.
-                  </p>
-                </div>
-              )}
-            </div>
+              )}>
+              {STORE_SEGMENT_OPTIONS.map(option => (
+                <MapLayerOption key={option.id} label={option.label} checked={storeSegmentVisibility[option.id]}
+                  onChange={() => handleToggleStoreSegment(option.id)} />
+              ))}
+            </MapLayerMenu>
             {showCompareSupervisionAreasButton ? (
             <button
               type="button"

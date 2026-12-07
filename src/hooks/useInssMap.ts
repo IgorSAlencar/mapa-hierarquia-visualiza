@@ -2,17 +2,13 @@ import { useEffect, useRef, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import mapboxgl from "mapbox-gl";
 import { fetchInssMap, type InssAgencyPoint } from "@/lib/inssApi";
+import { buildAgencyCirclePaint } from "@/lib/agencyMarkerStyle";
 import {
   agencyMapPopupClickOptions,
   buildAgencyPopupHtml,
 } from "@/components/AgencyInfoPopup";
 
-export const INSS_LAYERS = [
-  "inss-clusters",
-  "inss-cluster-count",
-  "inss-points",
-  "inss-point-label",
-];
+export const INSS_LAYERS = ["inss-points", "inss-point-label"];
 const SOURCE = "inss-agencies";
 
 function popupContent(point: InssAgencyPoint): HTMLElement {
@@ -63,12 +59,14 @@ export function useInssMap({
   mapRef,
   version,
   enabled,
+  styleUrl,
   searchEnabled = false,
   selection,
 }: {
   mapRef: RefObject<mapboxgl.Map | null>;
   version: number;
   enabled: boolean;
+  styleUrl: string;
   searchEnabled?: boolean;
   selection?: { id: string; tick: number } | null;
 }) {
@@ -114,64 +112,14 @@ export function useInssMap({
         map.addSource(SOURCE, {
           type: "geojson",
           data: geojson,
-          cluster: true,
-          clusterRadius: 44,
-          clusterMaxZoom: 10,
-        });
-      if (!map.getLayer("inss-clusters"))
-        map.addLayer({
-          id: "inss-clusters",
-          type: "circle",
-          source: SOURCE,
-          filter: ["has", "point_count"],
-          paint: {
-            "circle-color": "#2563eb",
-            "circle-radius": [
-              "step",
-              ["get", "point_count"],
-              17,
-              20,
-              21,
-              100,
-              25,
-            ],
-            "circle-stroke-width": 2,
-            "circle-stroke-color": "#ffffff",
-          },
-        });
-      if (!map.getLayer("inss-cluster-count"))
-        map.addLayer({
-          id: "inss-cluster-count",
-          type: "symbol",
-          source: SOURCE,
-          filter: ["has", "point_count"],
-          layout: {
-            "text-field": ["get", "point_count_abbreviated"],
-            "text-size": 11,
-            "text-allow-overlap": true,
-          },
-          paint: { "text-color": "#ffffff" },
+          cluster: false,
         });
       if (!map.getLayer("inss-points"))
         map.addLayer({
           id: "inss-points",
           type: "circle",
           source: SOURCE,
-          filter: ["!", ["has", "point_count"]],
-          paint: {
-            "circle-color": "#2563eb",
-            "circle-radius": [
-              "interpolate",
-              ["linear"],
-              ["zoom"],
-              3,
-              5,
-              12,
-              10,
-            ],
-            "circle-stroke-width": 2,
-            "circle-stroke-color": "#ffffff",
-          },
+          paint: buildAgencyCirclePaint(styleUrl, "#2563eb"),
         });
       if (!map.getLayer("inss-point-label"))
         map.addLayer({
@@ -179,7 +127,6 @@ export function useInssMap({
           type: "symbol",
           source: SOURCE,
           minzoom: 10,
-          filter: ["!", ["has", "point_count"]],
           layout: {
             "text-field": "INSS",
             "text-size": 9,
@@ -192,7 +139,11 @@ export function useInssMap({
             "text-halo-width": 1.5,
           },
         });
-      if (selection && handledSelection.current !== selection.tick && !pendingSelection) {
+      if (
+        selection &&
+        handledSelection.current !== selection.tick &&
+        !pendingSelection
+      ) {
         const point = byId.get(selection.id);
         if (point) {
           const showSelection = () => {
@@ -212,23 +163,6 @@ export function useInssMap({
       if (!point) return;
       openPopup(point);
     };
-    const clusterClick = (event: mapboxgl.MapLayerMouseEvent) => {
-      const feature = event.features?.[0];
-      if (!feature || feature.geometry.type !== "Point") return;
-      const coordinates = feature.geometry.coordinates as [number, number];
-      try {
-        const source = map.getSource(SOURCE) as mapboxgl.GeoJSONSource;
-        source.getClusterExpansionZoom(
-          Number(feature.properties?.cluster_id),
-          (error, zoom) => {
-            if (!disposed && !error && typeof zoom === "number")
-              map.easeTo({ center: coordinates, zoom });
-          },
-        );
-      } catch {
-        /* Style changes can remove the source during this asynchronous lookup. */
-      }
-    };
     const enter = () => {
       map.getCanvas().style.cursor = "pointer";
     };
@@ -240,11 +174,8 @@ export function useInssMap({
     map.on("style.load", styleLoaded);
     map.on("idle", idle);
     map.on("click", "inss-points", pointClick);
-    map.on("click", "inss-clusters", clusterClick);
-    for (const id of ["inss-points", "inss-clusters"]) {
-      map.on("mouseenter", id, enter);
-      map.on("mouseleave", id, leave);
-    }
+    map.on("mouseenter", "inss-points", enter);
+    map.on("mouseleave", "inss-points", leave);
     draw();
     return () => {
       disposed = true;
@@ -255,16 +186,13 @@ export function useInssMap({
       map.off("style.load", styleLoaded);
       map.off("idle", idle);
       map.off("click", "inss-points", pointClick);
-      map.off("click", "inss-clusters", clusterClick);
-      for (const id of ["inss-points", "inss-clusters"]) {
-        map.off("mouseenter", id, enter);
-        map.off("mouseleave", id, leave);
-      }
+      map.off("mouseenter", "inss-points", enter);
+      map.off("mouseleave", "inss-points", leave);
       for (const id of [...INSS_LAYERS].reverse())
         if (map.getLayer(id)) map.removeLayer(id);
       if (map.getSource(SOURCE)) map.removeSource(SOURCE);
     };
-  }, [mapRef, version, enabled, query.data, selection]);
+  }, [mapRef, version, enabled, styleUrl, query.data, selection]);
   return {
     data: query.data,
     loading: enabled && query.isFetching,
