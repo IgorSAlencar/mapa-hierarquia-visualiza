@@ -1,0 +1,8 @@
+.territory-store-balance{margin-top:24px;padding:18px;border:1px solid #dce4ee;border-radius:14px;background:#f8fafc}
+.territory-store-balance>p{margin:8px 0 14px;font-size:12px;line-height:1.7;color:#64748b}
+.territory-store-balance__table{overflow:auto;border:1px solid #e2e8f0;border-radius:10px;background:#fff}
+:is(.territory-simulation,.territory-summary-dialog) .territory-simulation-summary .territory-store-balance table{min-width:480px;font-size:12px}
+:is(.territory-simulation,.territory-summary-dialog) .territory-simulation-summary .territory-store-balance :is(th,td){padding:9px 12px}
+.territory-store-balance summary{margin-top:14px;cursor:pointer;font-size:12px;font-weight:600;color:#475569}
+.territory-store-balance summary:focus-visible{outline:2px solid #64748b;outline-offset:4px}
+.territory-store-balance ul{margin:10px 0 0;padding-left:20px;font-size:12px;line-height:1.9;color:#475569;overflow-wrap:anywhere}

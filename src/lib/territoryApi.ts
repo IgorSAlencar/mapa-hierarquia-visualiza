@@ -44,9 +44,10 @@ export interface TerritorySimulationComparison {
   showLinks: boolean;
   showAreas?: boolean;
   seatRoutes?: GeoJSON.FeatureCollection;
+  indicatorLinks?: GeoJSON.FeatureCollection;
 }
 export interface TerritoryPointFilter { stores: string[]; agencies: string[] }
-export interface TerritoryMapState { data: TerritoryData | null; selectedKeys: number[]; pointFilter?: TerritoryPointFilter; cameraKey?: string; showAllPoints?: boolean; presentation?: 'performance' | 'simulation'; filterKey?: string; simulationLinks?: GeoJSON.FeatureCollection; simulationComparison?: TerritorySimulationComparison }
+export interface TerritoryMapState { data: TerritoryData | null; selectedKeys: number[]; pointFilter?: TerritoryPointFilter; markerVisibility?: { agencies: boolean; stores: boolean }; cameraKey?: string; showAllPoints?: boolean; presentation?: 'performance' | 'simulation'; filterKey?: string; simulationLinks?: GeoJSON.FeatureCollection; simulationComparison?: TerritorySimulationComparison }
 export interface TerritoryFocus { key: number; tick: number }
 export interface SharedTerritory { municipalityCode: string; managerKeys: number[] }
 

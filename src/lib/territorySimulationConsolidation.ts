@@ -1,6 +1,7 @@
 import type { SimulationData, SimulationManager, SimulationOptions, SimulationResult, Position } from './territorySimulation';
 import { SimulationDistances } from './territorySimulationDistances.ts';
 import { seatMoveWithinLimit } from './territorySimulationCoordinates.ts';
+import { storeBalancePenalty } from './territorySimulationStoreBalance.ts';
 
 export const managerGroup = (manager: SimulationManager) => String(manager.areaManagerKey ?? manager.areaManager ?? 'Escopo selecionado');
 
@@ -31,6 +32,7 @@ export function consolidationPlans(data: SimulationData, options: SimulationOpti
   const distances = cache ?? new SimulationDistances(data, options, current.excludedDistanceStoreIds);
   const eligible = data.agencies.filter(agency => !options.flexibleConsolidation || !agency.locked && options.managerKeys.includes(agency.owner));
   const portfolios = new Map(active.map(key => [key, eligible.filter(agency => (current.assignments[agency.id] ?? agency.owner) === key)]));
+  const currentStoreCounts = new Map(current.after.map(row => [row.key, row.stores]));
   // The retained portfolio is shared across removal alternatives; only the incoming agencies differ.
   const portfolioDistances = new Map<number, Map<string, { sum: number; max: number }>>();
   const baseDistance = (key: number, seat: Position) => {
@@ -56,10 +58,12 @@ export function consolidationPlans(data: SimulationData, options: SimulationOpti
     const assignments = { ...current.assignments }, seats = structuredClone(current.seats), seatAgencies = { ...current.seatAgencies };
     const additions = new Map<number, SimulationData['agencies']>();
     const moving = data.agencies.filter(agency => assignments[agency.id] === key).sort((a, b) => b.stores.length - a.stores.length || a.id.localeCompare(b.id));
+    const averageStores = participatingStores.length / retained.length;
+    const storeCounts = new Map(currentStoreCounts);
     let possible = true, cost = 0;
     for (const agency of moving) {
       if (!options.flexibleConsolidation && distances.metadata(agency).missing) { possible = false; break; }
-      let best: { key: number; seat: Position; agencyId?: string; score: number } | null = null;
+      let best: { key: number; seat: Position; agencyId?: string; score: number; baseScore: number } | null = null;
       for (const to of receivers) {
         const incoming = [...(additions.get(to) ?? []), agency];
         const portfolio = [...portfolios.get(to)!, ...incoming];
@@ -70,6 +74,8 @@ export function consolidationPlans(data: SimulationData, options: SimulationOpti
         const missing = metadata.some(row => row.missing);
         const weights = metadata.reduce((sum, row) => sum + row.weight, 0);
         const load = metadata.reduce((sum, row) => sum + row.load, 0);
+        const storeDelta = storeBalancePenalty(storeCounts.get(to)! + agency.stores.length, averageStores, retained.length)
+          - storeBalancePenalty(storeCounts.get(to)!, averageStores, retained.length);
         const candidates = [{ position: seats[to], id: seatAgencies[to] }, ...(options.relocate && (!missing || options.flexibleConsolidation)
           ? portfolio.flatMap(other => other.position ? [{ position: other.position, id: other.id }] : []) : [])];
         for (const candidate of candidates) {
@@ -81,20 +87,25 @@ export function consolidationPlans(data: SimulationData, options: SimulationOpti
             weightedKm += distance.sum; maximum = Math.max(maximum, distance.max);
           }
           if (maximum > radiusLimit + 1e-7) continue;
-          const score = options.productiveProximity
+          const baseScore = options.productiveProximity
             ? options.priority / 100 * load / Math.max(1, capacity.get(to)!.targetStores)
               + (1 - options.priority / 100) * weightedKm / Math.max(1, weights * Math.max(1, current.radiusKm))
             : count / Math.max(1, capacity.get(to)!.targetStores) + weightedKm / Math.max(1, weights * Math.max(1, current.radiusKm));
-          if (!best || score < best.score) best = { key: to, seat: candidate.position, agencyId: candidate.id, score };
+          const score = baseScore + storeDelta;
+          if (!best || score < best.score) best = { key: to, seat: candidate.position, agencyId: candidate.id, score, baseScore };
         }
       }
       if (!best) { possible = false; break; }
       assignments[agency.id] = best.key; seats[best.key] = best.seat;
+      storeCounts.set(best.key, storeCounts.get(best.key)! + agency.stores.length);
       additions.set(best.key, [...(additions.get(best.key) ?? []), agency]);
       if (best.agencyId) seatAgencies[best.key] = best.agencyId;
-      cost += best.score;
+      cost += best.baseScore;
     }
     if (possible) {
+      // Rank complete plans with the final whole-team penalty exactly once,
+      // independent of the removed load or the number of incoming agencies.
+      cost += retained.reduce((sum, other) => sum + storeBalancePenalty(storeCounts.get(other)!, averageStores, retained.length), 0);
       delete seats[key]; delete seatAgencies[key];
       plans.push({ removedKey: key, assignments, seats, seatAgencies, cost });
     }

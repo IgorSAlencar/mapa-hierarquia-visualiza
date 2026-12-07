@@ -1,10 +1,11 @@
 import type { useTerritorySimulationManagementState } from '@/hooks/useTerritorySimulationManagementState';
-import { useEffect, useMemo, useRef } from 'react';
+import { useSimulationSeatDistances } from '@/hooks/useSimulationSeatDistances';
+import { useEffect, useId, useMemo, useRef } from 'react';
 import { ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, Building2, ChevronRight, Compass, MapPin, Search, Store, Users } from 'lucide-react';
 import { SelectField } from '@/components/ui/select-field';
 import type { TerritoryData } from '@/lib/territoryApi';
 import { simulationMetricLabels, type SimulationData, type SimulationResult, type SimulationMetric } from '@/lib/territorySimulation';
-import { agencyComparison, goodStoreMetrics, managerAgencies, storeDistance, type AgencyMovement } from '@/lib/territorySimulationManagement';
+import { agencyComparison, goodStoreMetrics, managerAgencies, managerSeatMovement, storeDistance, type AgencyMovement } from '@/lib/territorySimulationManagement';
 import './TerritorySimulationManagement.css';
 
 interface Props {
@@ -44,6 +45,7 @@ export function ComparisonValue({ before, after, kind = '', label, tabular = fal
 export default function TerritorySimulationManagement({ state, input, result, base, focusedKey, onFocus, onMap, onReturnToStates, onReturnToExecutive }: Props) {
   const { search, setSearch, filter, setFilter, sort, setSort, agencyId, setAgencyId, storeId, setStoreId, agencySearch, setAgencySearch, agencyFilter, setAgencyFilter, storeSearch, setStoreSearch, onlyGood, setOnlyGood, page, setPage } = state;
   const mainRef = useRef<HTMLDivElement>(null);
+  const seatMovementId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const wasFocused = useRef(false);
   useEffect(() => {
@@ -52,13 +54,17 @@ export default function TerritorySimulationManagement({ state, input, result, ba
     wasFocused.current = focusedKey != null;
   }, [focusedKey, agencyId, storeId]);
   const agencyRows = useMemo(() => input.agencies.filter(agency => result.assignments[agency.id] != null).map(agency => agencyComparison(agency, input, result)), [input, result]);
+  const seatRoutes = useSimulationSeatDistances(input, result, focusedKey == null);
   const managerRows = useMemo(() => result.after.map(after => {
     const before = result.before.find(row => row.key === after.key)!;
     const manager = input.managers.find(row => row.key === after.key)!;
     const agencies = managerAgencies(agencyRows, manager.key);
     return { manager, before, after, agencies, received: agencies.filter(row => row.movement === 'received').length,
-      ceded: agencies.filter(row => row.movement === 'ceded').length, seatChanged: result.seatAgencies[manager.key] != null };
-  }), [input, result, agencyRows]);
+      ceded: agencies.filter(row => row.movement === 'ceded').length, seatChanged: result.seatAgencies[manager.key] != null,
+      seatMovement: managerSeatMovement(manager, result, seatRoutes.distances.get(manager.key)),
+      seatDistancePending: seatRoutes.candidateKeys.has(manager.key) && !seatRoutes.completed.has(manager.key),
+      seatDistanceSource: seatRoutes.sources.get(manager.key) === 'driving' ? 'driving' : 'fallback' };
+  }), [input, result, agencyRows, seatRoutes.distances, seatRoutes.sources, seatRoutes.candidateKeys, seatRoutes.completed]);
   const name = (key: number) => input.managers.find(manager => manager.key === key)?.name ?? String(key);
   const hasBreakEven = result.before.some(row => row.breakEven != null);
   const productionMetrics: ('credit' | 'business' | 'accounting' | 'breakEven')[] = ['credit', 'business', 'accounting', ...(hasBreakEven ? ['breakEven' as const] : [])];
@@ -88,7 +94,15 @@ export default function TerritorySimulationManagement({ state, input, result, ba
     <div className="tm-filters" role="group" aria-label="Filtrar impacto por gerência">{[['all', 'Todas'], ['changed', 'Com mudanças'], ['received', 'Recebem agências'], ['ceded', 'Cedem agências'], ['seat', 'Nova sede'], ...(result.options.reduceManagers ? [['absorbed', 'Absorvidas']] : [])].map(([value, label]) => <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div>
     <div className="tm-table-wrap"><table className="tm-table tm-manager-table"><thead><tr><th rowSpan={2} className="tm-identity-cell">Gerência e responsável</th><th colSpan={2}>Carteira</th><th colSpan={productionMetrics.length}>Produção média mensal</th><th colSpan={2}>Distância sede → lojas</th></tr><tr><th>Agências</th><th>Lojas ativas</th><th>Crédito</th><th>Trx. negócios</th><th>Trx. contábeis</th>{hasBreakEven && <th>Ativos no equilíbrio</th>}<th>Média</th><th>Máxima</th></tr></thead>
       <tbody>{filtered.map(row => <tr key={row.manager.key}>
-        <th scope="row" className="tm-identity-cell"><button type="button" className="tm-manager-button" aria-label={`Focar gerência ${row.manager.name}`} onClick={() => openManager(row.manager.key)}><span className="tm-avatar" style={{ background: color(row.manager.key) }}>{initials(row.manager.name)}</span><span><strong>{row.manager.name}</strong><small>{row.manager.person || 'Responsável não informado'}</small><span className="tm-movement-line">{result.removedManagerKeys.includes(row.manager.key) ? 'Absorvida na proposta · ' : ''}+{row.received} recebidas · −{row.ceded} cedidas</span></span><ChevronRight size={15} /></button></th>
+        <th scope="row" className="tm-identity-cell"><button type="button" className="tm-manager-button" aria-label={`Focar gerência ${row.manager.name}`} aria-describedby={`${seatMovementId}-${row.manager.key}`} onClick={() => openManager(row.manager.key)}><span className="tm-avatar" style={{ background: color(row.manager.key) }}>{initials(row.manager.name)}</span><span><strong>{row.manager.name}</strong><small>{row.manager.person || 'Responsável não informado'}</small><span className="tm-movement-line">{result.removedManagerKeys.includes(row.manager.key) ? 'Absorvida na proposta · ' : ''}+{row.received} recebidas · −{row.ceded} cedidas</span>
+          <span id={`${seatMovementId}-${row.manager.key}`} className="tm-seat-movement" data-seat-movement={row.seatMovement.status}
+            data-distance-source={row.seatDistancePending ? 'loading' : row.seatDistanceSource}
+            title={row.seatMovement.status === 'absorbed' ? 'Gerência absorvida, sem sede proposta.' : row.seatDistancePending ? 'Calculando a distância entre a sede atual e a proposta.' : row.seatMovement.distanceKm == null ? 'Coordenadas das sedes insuficientes para calcular o deslocamento.' : 'Deslocamento entre a sede atual e a proposta.'}>
+            <MapPin size={12} aria-hidden="true" /><span>{row.seatMovement.status === 'absorbed' ? 'Sem sede na proposta' : row.seatMovement.status === 'maintained' ? 'Sede mantida' : row.seatMovement.status === 'unknown' ? 'Deslocamento indisponível' : <>
+              Nova sede · <b>{row.seatDistancePending ? 'Calculando…' : row.seatMovement.distanceKm == null ? 'km indisponível' : row.seatMovement.distanceKm > 0 && row.seatMovement.distanceKm < .1 ? '< 0,1 km' : valueText(row.seatMovement.distanceKm, 'km')}</b>{!row.seatDistancePending && row.seatMovement.distanceKm != null && <span> · {row.seatDistanceSource === 'driving' ? 'de carro' : 'linha reta'}</span>}
+            </>}</span>
+          </span>
+        </span><ChevronRight size={15} /></button></th>
         <td><ComparisonValue tabular label="Agências" before={row.before.agencies} after={row.after.agencies} /></td><td><ComparisonValue tabular label="Lojas ativas" before={row.before.stores} after={row.after.stores} /></td>
         {productionMetrics.map(metric => <td key={metric} className={metric === 'credit' ? 'tm-column-group-start' : undefined}><ComparisonValue tabular label={simulationMetricLabels[metric]} before={row.before[metric]} after={row.after[metric]} kind={metric === 'credit' ? 'currency' : 'quantity'} />{result.thresholds[metric] != null && <span className="tm-good"><span>Lojas boas</span><span>{row.before.good[metric]} <ArrowRight size={10} aria-hidden="true" /> <b>{row.after.good[metric]}</b></span></span>}</td>)}
         <td className="tm-column-group-start"><ComparisonValue tabular label="Km médio" before={row.before.averageKm} after={row.after.averageKm} kind="km" /></td><td><ComparisonValue tabular label="Km máximo" before={row.before.maximumKm} after={row.after.maximumKm} kind="km" /></td>
@@ -145,8 +159,10 @@ export default function TerritorySimulationManagement({ state, input, result, ba
       </>}
       {agency && !store && <>
         <div className="tm-focus-status"><span className="tm-status" data-movement={agency.movement}>{movementLabels[agency.movement]}</span><span>As lojas acompanham a agência na proposta.</span></div>
+        <div className="tm-focus-metrics">
         <div className="tm-kpis tm-kpis--agency"><div><Store size={17} /><span className="tm-stat-label">Lojas ativas</span><strong className="tm-stat-value">{agency.agency.stores.length}</strong><small>{agency.after.mapped} com coordenadas</small></div><div><Compass size={17} /><ComparisonValue label="Distância média" before={agency.before.averageKm} after={agency.after.averageKm} kind="km" /></div><div><MapPin size={17} /><ComparisonValue label="Distância máxima" before={agency.before.maximumKm} after={agency.after.maximumKm} kind="km" /></div></div>
         <div className="tm-production-cards">{productionMetrics.map(metric => <div key={metric}><span className="tm-stat-label">{simulationMetricLabels[metric]} · média mensal</span><strong className="tm-stat-value">{valueText(agency[metric], metric === 'credit' ? 'currency' : 'quantity')}</strong>{result.thresholds[metric] != null && <span className="tm-good">{agency.good[metric]} lojas boas</span>}</div>)}</div>
+        </div>
         <div className="tm-section-heading"><div><h4>Lojas desta agência</h4><p>Abra uma loja para consultar produção, distância e classificação.</p></div><span className="tm-count">{shops.length} lojas</span></div>
         <div className="tm-toolbar"><label className="tm-search"><Search size={15} /><input aria-label="Buscar loja da agência" placeholder="Buscar loja, código ou município…" value={storeSearch} onChange={e => { setStoreSearch(e.target.value); setPage(1); }} /></label><button type="button" className="tm-filter-good" disabled={!Object.keys(result.thresholds).length} aria-pressed={onlyGood} onClick={() => { setOnlyGood(!onlyGood); setPage(1); }}>Lojas boas nos critérios</button></div>
         <div className="tm-store-list">{shops.slice((pageIndex - 1) * 25, pageIndex * 25).map(shop => <button type="button" className="tm-store-card" key={shop.id} aria-label={`Detalhar loja ${shop.id}`} onClick={() => openStore(shop.id)}>

@@ -1,6 +1,8 @@
 import type { ManagerSimulationStats, Position, SimulationData, SimulationResult } from './territorySimulation';
 import { straightLineKm, simulationMetricLabels } from './territorySimulation.ts';
 import { simulationStateDistribution } from './territorySimulationStates.ts';
+import { balancedExecutiveGroups } from './territoryExecutiveGrouping.ts';
+import { assignTerritoryColors } from '../../shared/territoryColors.js';
 
 export type ExecutiveLevel = 'area' | 'coordination';
 export const executiveLevelLabels = { area: 'Ger. Gestão', coordination: 'Ger. Comercial III' } as const;
@@ -15,11 +17,11 @@ export interface ExecutivePortfolio {
   meanSeatDistanceKm: number | null; originNames: string[]; warnings: string[];
 }
 export interface ExecutiveProposal {
-  algorithm: 'geographic-neighbours-v1'; options: ExecutiveOptions; groups: ExecutivePortfolio[]; assignments: Record<number, string>;
+  algorithm: 'balanced-geographic-states-v2'; options: ExecutiveOptions; groups: ExecutivePortfolio[]; assignments: Record<number, string>;
   originalGroupCount: number; balanceBefore: number | null; balanceAfter: number | null;
+  minimumManagers: number; maximumManagers: number;
   naturalClusters: number; separationThresholdKm: number; warnings: string[]; criteria: string[];
 }
-const colors = ['#2563eb', '#0f766e', '#9333ea', '#ea580c', '#be185d', '#0284c7', '#65a30d', '#a16207'];
 const usable = (point: Position | null | undefined): point is Position => !!point && point.every(Number.isFinite) && Math.abs(point[0]) <= 180 && Math.abs(point[1]) <= 90;
 export function executiveTotals(rows: readonly ManagerSimulationStats[]): ExecutiveTotals {
   const sum = (key: 'agencies' | 'stores' | 'credit' | 'business' | 'accounting') => rows.reduce((total, row) => total + row[key], 0);
@@ -58,12 +60,10 @@ export function organizeExecutivePortfolios(input: SimulationData, result: Simul
     const [metric, good] = dimension.split(':'); return good ? row.good[metric] ?? 0 : Number(row[metric as 'stores']) || 0;
   });
   const vectors = units.map(unit => vector(unit.row));
-  const total = dimensions.map((_, d) => vectors.reduce((sum, values) => sum + values[d], 0));
   const scales = dimensions.map((_, d) => vectors.reduce((sum, values) => sum + Math.abs(values[d]), 0) / options.count);
   const usableDimensions = dimensions.map((_, index) => scales[index] > 1e-9 ? index : -1).filter(index => index >= 0);
   const distances = units.map(a => units.map(b => a.seat && b.seat ? straightLineKm(a.seat, b.seat) : 0));
   const located = units.flatMap((unit, index) => unit.seat ? [index] : []), unknown = units.flatMap((unit, index) => !unit.seat ? [index] : []);
-  const diameter = Math.max(1, ...distances.map(row => Math.max(...row)));
   type Edge = { a: number; b: number; km: number };
   const edges: Edge[] = [], visited = new Set<number>();
   if (located.length) {
@@ -80,84 +80,23 @@ export function organizeExecutivePortfolios(input: SimulationData, result: Simul
   const major = edges.map((edge, index) => ({ ...edge, index })).filter(edge => edge.km > separationThresholdKm)
     .sort((a, b) => b.km - a.km || a.a - b.a || a.b - b.b);
   const naturalClusters = located.length ? major.length + 1 : 0;
-  const cuts = new Set(major.slice(0, Math.max(0, Math.min(options.count, located.length) - 1)).map(edge => edge.index));
-  const protectedCuts = new Set(cuts);
-  const components = (blocked: Set<number>) => {
-    const adjacency = new Map(located.map(index => [index, [] as number[]]));
-    edges.forEach((edge, index) => { if (!blocked.has(index)) { adjacency.get(edge.a)!.push(edge.b); adjacency.get(edge.b)!.push(edge.a); } });
-    const remaining = new Set(located), groups: number[][] = [];
-    while (remaining.size) {
-      const first = remaining.values().next().value!, group: number[] = [], queue = [first]; remaining.delete(first);
-      for (let at = 0; at < queue.length; at++) { const key = queue[at]; group.push(key); for (const next of adjacency.get(key)!) if (remaining.delete(next)) queue.push(next); }
-      groups.push(group.sort((a, b) => a - b));
-    }
-    return groups;
-  };
-  const objective = (groups: number[][]) => {
-    let load = 0, geography = 0;
-    for (const group of groups) {
-      load += .25 * ((group.length - units.length / options.count) / Math.max(1, units.length / options.count)) ** 2;
-      for (const d of usableDimensions) load += ((group.reduce((sum, index) => sum + vectors[index][d], 0) - total[d] / options.count) / scales[d]) ** 2 / Math.max(1, usableDimensions.length);
-      let pairs = 0, span = 0;
-      for (let a = 0; a < group.length; a++) for (let b = a + 1; b < group.length; b++) { const km = distances[group[a]][group[b]]; pairs += km ** 2; span = Math.max(span, km); }
-      geography += pairs / Math.max(1, group.length) / diameter ** 2 + .25 * (span / diameter) ** 2;
-      if (options.maximumSpanKm != null && span > options.maximumSpanKm) load += 1_000_000 * ((span - options.maximumSpanKm) / options.maximumSpanKm) ** 2;
-    }
-    return .65 * load / options.count + .35 * geography / Math.max(1, located.length);
-  };
-  const locatedTarget = Math.min(options.count, located.length);
-  while (cuts.size < locatedTarget - 1) {
-    let best: number | null = null, cost = Infinity;
-    edges.forEach((_, index) => {
-      if (cuts.has(index)) return;
-      const next = new Set(cuts); next.add(index); const score = objective(components(next));
-      if (score < cost - 1e-10) { cost = score; best = index; }
-    });
-    if (best == null) break; cuts.add(best);
-  }
-  let groups = components(cuts);
-  for (const index of unknown) {
-    if (groups.length < options.count) { groups.push([index]); continue; }
-    let best = 0, cost = Infinity;
-    groups.forEach((_, group) => { const next = groups.map((items, at) => at === group ? [...items, index] : items); const score = objective(next); if (score < cost) { best = group; cost = score; } });
-    groups[best].push(index);
-  }
-  // Only adjacent boundary managers may move. A group cannot jump across a geographic gap to chase equal totals.
-  const adjacency = new Map(units.map((_, index) => [index, [] as number[]]));
-  edges.forEach((edge, index) => { if (!protectedCuts.has(index)) { adjacency.get(edge.a)!.push(edge.b); adjacency.get(edge.b)!.push(edge.a); } });
-  const connected = (items: number[]) => {
-    const mapped = items.filter(index => units[index].seat);
-    if (mapped.length < 2) return true;
-    const allowed = new Set(mapped), seen = new Set([mapped[0]]), queue = [mapped[0]];
-    for (let at = 0; at < queue.length; at++) for (const next of adjacency.get(queue[at])!) if (allowed.has(next) && !seen.has(next)) { seen.add(next); queue.push(next); }
-    return seen.size === mapped.length;
-  };
-  for (let pass = 0; pass < 12; pass++) {
-    let changed = false, cost = objective(groups);
-    for (let index = 0; index < units.length; index++) {
-      const from = groups.findIndex(group => group.includes(index));
-      if (groups[from].length <= 1) continue;
-      const receivers = units[index].seat ? [...new Set(adjacency.get(index)!.map(neighbor => groups.findIndex(group => group.includes(neighbor))))] : groups.map((_, i) => i);
-      for (const to of receivers) {
-        if (to === from) continue;
-        const next = groups.map((group, at) => at === from ? group.filter(value => value !== index) : at === to ? [...group, index] : group);
-        if (!connected(next[from]) || !connected(next[to])) continue;
-        const score = objective(next);
-        if (score < cost - 1e-9) { groups = next; cost = score; changed = true; break; }
-      }
-    }
-    if (!changed) break;
-  }
   const stateRows = new Map(simulationStateDistribution(input, result).members.map(row => [row.key, row]));
+  const { groups, minimum, maximum, cluster } = balancedExecutiveGroups({ distances, seats: units.map(unit => unit.seat),
+    states: units.map(unit => stateRows.get(unit.key)?.proposedUf ?? null), vectors, stores: units.map(unit => unit.row.stores),
+    count: options.count, separationThresholdKm, edges, maximumSpanKm: options.maximumSpanKm });
   groups.sort((a, b) => Math.min(...a.map(index => units[index].seat?.[0] ?? Infinity)) - Math.min(...b.map(index => units[index].seat?.[0] ?? Infinity)) || units[Math.min(...a)].key - units[Math.min(...b)].key);
+  const colors = assignTerritoryColors(groups.map((indices, index) => {
+    const seats = indices.flatMap(at => units[at].seat ? [units[at].seat!] : []);
+    return { key: index + 1, position: seats.length ? [0, 1].map(axis => seats.reduce((sum, seat) => sum + seat[axis], 0) / seats.length) : null };
+  }));
   const output = groups.map((indices, number): ExecutivePortfolio => {
     const members = indices.map(index => units[index]), mapped = indices.filter(index => units[index].seat);
     let reference: number | null = null, sum = Infinity, span = 0;
     for (const index of mapped) { const distance = mapped.reduce((total, other) => total + distances[index][other], 0); if (distance < sum) { reference = index; sum = distance; }
       for (const other of mapped) span = Math.max(span, distances[index][other]); }
     const groupWarnings: string[] = [];
-    const hasGap = edges.some(edge => major.some(gap => gap.a === edge.a && gap.b === edge.b) && indices.includes(edge.a) && indices.includes(edge.b));
-    if (hasGap) groupWarnings.push('Reúne núcleos geográficos separados; considere aumentar o número de carteiras.');
+    const hasGap = new Set(mapped.map(index => cluster[index])).size > 1;
+    if (hasGap) groupWarnings.push('Reúne núcleos geográficos separados para compor a equipe; revise a carga e os deslocamentos.');
     if (span > Math.max(500, separationThresholdKm * 2)) groupWarnings.push('Grande dispersão entre as sedes dos gerentes desta carteira.');
     const unknownSeats = members.filter(member => !member.seat).length;
     if (unknownSeats) groupWarnings.push(`${unknownSeats} gerente(s) sem sede válida: proximidade não verificável.`);
@@ -169,7 +108,7 @@ export function organizeExecutivePortfolios(input: SimulationData, result: Simul
     });
     if (overload.length) groupWarnings.push(`Produtos acima da média das carteiras (${overload.join('; ')}). A coerência geográfica pode limitar o equilíbrio.`);
     return { id: `executive:${options.level}:${number + 1}`, name: `${executiveLevelLabels[options.level]} · Carteira ${String(number + 1).padStart(2, '0')}`,
-      color: colors[number % colors.length], managerKeys: members.map(member => member.key).sort((a, b) => a - b), totals: executiveTotals(members.map(member => member.row)),
+      color: colors.get(number + 1)!, managerKeys: members.map(member => member.key).sort((a, b) => a - b), totals: executiveTotals(members.map(member => member.row)),
       states, unknownSeats, unknownStates: members.filter(member => !stateRows.get(member.key)?.proposedUf).length,
       referenceKey: reference == null ? null : units[reference].key, spanKm: mapped.length ? span : null,
       meanSeatDistanceKm: reference == null ? null : sum / mapped.length,
@@ -190,9 +129,10 @@ export function organizeExecutivePortfolios(input: SimulationData, result: Simul
   const balanceBefore = balance([...originalGroups.values()]), balanceAfter = balance(groups);
   if (balanceBefore != null && balanceAfter != null && balanceAfter < balanceBefore - .1) warnings.push('O equilíbrio dos critérios selecionados ficou menor que o agrupamento atual dos mesmos gerentes. Revise as cargas: a coerência geográfica não comprova equilíbrio de produção.');
   if (naturalClusters > options.count) warnings.push(`Foram identificados ${naturalClusters} núcleos separados por grandes distâncias. Com ${options.count} carteiras, ao menos uma reúne núcleos distantes; revise as carteiras sinalizadas.`);
+  if (minimum === 1 && options.count > 1) warnings.push('A quantidade solicitada pode exigir carteiras com apenas um gerente comercial. Reduza o número de carteiras para formar equipes maiores.');
   if (unknown.length) warnings.push(`${unknown.length} gerente(s) sem sede proposta válida foram distribuídos pela carga; a coerência geográfica desses casos precisa de revisão.`);
   if (output.some(group => group.totals.stores > units.reduce((sum, unit) => sum + unit.row.stores, 0) / options.count * 1.5)) warnings.push('Há carteira com mais de 50% acima da média de lojas. A coerência geográfica e a indivisibilidade dos gerentes podem limitar o equilíbrio.');
-  return { algorithm: 'geographic-neighbours-v1', options: { ...options }, groups: output,
+  return { algorithm: 'balanced-geographic-states-v2', options: { ...options }, groups: output, minimumManagers: minimum, maximumManagers: maximum,
     assignments: Object.fromEntries(output.flatMap(group => group.managerKeys.map(key => [key, group.id]))), originalGroupCount: originalGroups.size,
     balanceBefore, balanceAfter, naturalClusters, separationThresholdKm, warnings,
     criteria: result.options.metrics.map(metric => simulationMetricLabels[metric]) };

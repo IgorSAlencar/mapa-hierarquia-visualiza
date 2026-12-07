@@ -48,6 +48,42 @@ export interface TeamPage {
   items: TeamMember[];
   generatedAt: string;
 }
+export interface TeamNetworkCounts {
+  id: string;
+  agencies: number | null;
+  pas: number | null;
+  stores: number | null;
+}
+export interface TeamNetwork {
+  period: number;
+  snapshot: string | null;
+  storesAvailable: boolean;
+  items: TeamNetworkCounts[];
+}
+export type TeamNetworkKind = "AG" | "PA" | "BE";
+export interface TeamNetworkLeader {
+  key: number | null;
+  region: string | null;
+  name: string | null;
+  employeeId: number | null;
+}
+export interface TeamNetworkRow {
+  code: string;
+  name: string;
+  agencyCode: string;
+  agencyName: string | null;
+  storeCounts?: { total: number | null; traditional: number | null; island: number | null };
+  storeType?: "Tradicional" | "Ilha";
+  hierarchy: Record<"area" | "coordination" | "commercial", TeamNetworkLeader>;
+}
+export interface TeamNetworkDetails {
+  kind: TeamNetworkKind;
+  period: number;
+  snapshot: string | null;
+  available: boolean;
+  total: number;
+  items: TeamNetworkRow[];
+}
 export interface TeamExportData extends TeamPage {
   events: TeamEvent[];
 }
@@ -82,6 +118,10 @@ export const fetchTeam = (former: boolean, signal?: AbortSignal) =>
   }));
 export const fetchTeamMember = (id: string, signal?: AbortSignal) =>
   request<TeamDetail>(`/${id}`, { signal }).then(formatDetailLabels);
+export const fetchTeamNetwork = (signal?: AbortSignal) =>
+  request<TeamNetwork>("/organograma/rede", { signal });
+export const fetchTeamNetworkDetails = (id: string, kind: TeamNetworkKind, signal?: AbortSignal) =>
+  request<TeamNetworkDetails>(`/organograma/rede/${encodeURIComponent(id)}/${kind}`, { signal });
 export const fetchTeamReturnDate = (end: string, signal?: AbortSignal) =>
   request<{ end: string; returnDate: string }>(
     `/retorno-previsto?fim=${encodeURIComponent(end)}`,

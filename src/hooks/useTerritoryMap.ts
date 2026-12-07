@@ -5,11 +5,11 @@ import type { SharedTerritory, TerritoryFocus, TerritoryMapState } from '@/lib/t
 import { territoryKeyAtClick } from '@/lib/territorySelection';
 import { simulationComparisonPoints, simulationPresentationFeatures } from '@/lib/territorySimulationPresentation';
 import { comparisonColors } from '@/lib/territorySimulationComparison';
-import { commercialSeatLabel } from '@/lib/commercialSeatLabel';
+import { createTerritorySeatPopup } from '@/lib/territorySeatPopup';
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 const SEAT_ROUTE_LAYERS = ['territory-seat-routes-casing', 'territory-seat-routes-line', 'territory-seat-routes-label'];
-const LAYERS = ['territory-fill', 'territory-shared-fill', 'territory-line', 'territory-focus-line', 'territory-performance-label', 'territory-simulation-links', 'territory-simulation-links-current', 'territory-simulation-seats', 'territory-simulation-seat-badge', 'territory-simulation-current-halo', 'territory-simulation-proposed-halo', 'territory-simulation-proposed-fill', 'territory-simulation-proposed-outline', 'territory-simulation-proposed-focus', ...SEAT_ROUTE_LAYERS];
+const LAYERS = ['territory-fill', 'territory-shared-fill', 'territory-line', 'territory-focus-line', 'territory-performance-label', 'territory-simulation-links', 'territory-simulation-links-current', 'territory-simulation-seats', 'territory-simulation-seat-badge', 'territory-simulation-proposed-fill', 'territory-simulation-proposed-outline', 'territory-simulation-proposed-focus', ...SEAT_ROUTE_LAYERS];
 
 function seatPin(color: string) {
   const width = 64, height = 80, data = new Uint8Array(width * height * 4);
@@ -60,6 +60,11 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
     const map = mapRef.current;
     if (!map) return;
     const sync = () => {
+    // Remove comparison rings retained by an already-mounted map after an update.
+    for (const view of ['current', 'proposed']) {
+      const id = `territory-simulation-${view}-halo`;
+      if (map.getLayer(id)) map.removeLayer(id);
+    }
     const write = (id: string, data: GeoJSON.FeatureCollection) => (map.getSource(id) as mapboxgl.GeoJSONSource | undefined)?.setData(data);
     if (!state) {
       write('territory-areas', EMPTY); write('territory-shared', EMPTY);
@@ -111,12 +116,6 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
         paint: { 'fill-color': comparisonColors.proposed, 'fill-opacity': .02 } }, 'territory-simulation-proposed-outline');
       if (!map.getLayer('territory-simulation-proposed-focus')) map.addLayer({ id: 'territory-simulation-proposed-focus', type: 'line', source: 'territory-simulation-proposed-areas',
         filter: ['==', ['get', 'chave_supervisao'], -1], paint: { 'line-color': comparisonColors.proposed, 'line-width': 3.5 } }, before);
-      for (const [view, color, agencyRadius, storeRadius] of [['current', comparisonColors.current, 14, 10], ['proposed', comparisonColors.proposed, 11, 7]] as const) {
-        if (!map.getLayer(`territory-simulation-${view}-halo`)) map.addLayer({ id: `territory-simulation-${view}-halo`, type: 'circle', source: 'territory-simulation-changes', paint: {
-          'circle-radius': ['case', ['==', ['get', 'kind'], 'agency'], agencyRadius, storeRadius], 'circle-color': 'rgba(0,0,0,0)',
-          'circle-stroke-color': color, 'circle-stroke-width': 2, 'circle-stroke-opacity': .9,
-        } }, before);
-      }
       if (state.presentation === 'performance' && !map.getLayer('territory-performance-label')) map.addLayer({
         id: 'territory-performance-label', type: 'symbol', source: 'territory-areas',
         layout: { 'text-field': ['format',
@@ -133,19 +132,18 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       write('territory-seat-routes', state.simulationComparison?.seatRoutes ?? EMPTY);
       const comparison = state.simulationComparison;
       const comparing = comparison?.mode === 'compare';
-      map.setPaintProperty('territory-fill', 'fill-opacity', state.presentation === 'performance' ? .52 : comparing ? .08 : .18);
+      map.setPaintProperty('territory-fill', 'fill-opacity', state.presentation === 'performance' ? .52 : comparing ? .08 : .30);
       map.setPaintProperty('territory-line', 'line-color', comparing ? comparisonColors.current : ['get', 'compare_color']);
       map.setPaintProperty('territory-line', 'line-dasharray', comparing ? [2, 2] : null);
       map.setPaintProperty('territory-focus-line', 'line-color', comparing ? comparisonColors.current : ['get', 'compare_color']);
       map.setPaintProperty('territory-simulation-seats', 'circle-color', comparing ? ['match', ['get', 'view'], 'current', comparisonColors.current, 'proposed', comparisonColors.proposed, comparisonColors.both] : ['get', 'color']);
       map.setLayoutProperty('territory-simulation-seat-badge', 'icon-image', ['coalesce', ['get', 'seatIcon'], ['match', ['get', 'view'], 'current', 'simulation-seat-current', 'both', 'simulation-seat-both', 'simulation-seat-proposed']]);
-      map.setPaintProperty('territory-simulation-links', 'line-color', comparison ? comparisonColors.proposed : ['get', 'color']);
+      map.setPaintProperty('territory-simulation-links', 'line-color', comparing ? comparisonColors.proposed : ['get', 'color']);
+      map.setPaintProperty('territory-simulation-links-current', 'line-color', comparing ? comparisonColors.current : ['get', 'color']);
       for (const id of LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', id === 'territory-performance-label' && state.presentation !== 'performance' ? 'none' : 'visible');
       map.setLayoutProperty('territory-simulation-seats', 'visibility', state.presentation === 'simulation' && !comparison ? 'visible' : 'none');
       map.setLayoutProperty('territory-simulation-seat-badge', 'visibility', comparison ? 'visible' : 'none');
-      for (const id of ['territory-simulation-links', 'territory-simulation-links-current']) map.setLayoutProperty(id, 'visibility', state.presentation === 'simulation' && (!comparison || comparison.showLinks) ? 'visible' : 'none');
-      map.setLayoutProperty('territory-simulation-current-halo', 'visibility', comparison && comparison.mode !== 'proposed' ? 'visible' : 'none');
-      map.setLayoutProperty('territory-simulation-proposed-halo', 'visibility', comparison && comparison.mode !== 'current' ? 'visible' : 'none');
+      for (const id of ['territory-simulation-links', 'territory-simulation-links-current']) map.setLayoutProperty(id, 'visibility', state.presentation === 'simulation' && (!comparison || comparison.showLinks || comparison.indicatorLinks?.features.length) ? 'visible' : 'none');
       map.setLayoutProperty('territory-simulation-proposed-outline', 'visibility', comparing ? 'visible' : 'none');
       map.setLayoutProperty('territory-simulation-proposed-fill', 'visibility', comparing ? 'visible' : 'none');
       map.setLayoutProperty('territory-simulation-proposed-focus', 'visibility', comparing ? 'visible' : 'none');
@@ -172,15 +170,17 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       const feature = event.features?.[0];
       if (!feature || feature.geometry.type !== 'Point') return;
       const properties = feature.properties ?? {};
-      const content = document.createElement('div');
-      content.style.cssText = 'font:11px/1.6 Arial,sans-serif;padding:3px;color:#334155';
-      const title = document.createElement('div');
-      title.textContent = properties.view === 'both' ? 'Sede atual e proposta' : properties.view === 'current' ? 'Sede atual' : 'Sede proposta';
-      title.style.color = properties.seatIcon ? String(properties.color) : properties.view === 'current' ? comparisonColors.current : properties.view === 'both' ? comparisonColors.both : comparisonColors.proposed;
-      const name = document.createElement('strong'); name.textContent = commercialSeatLabel(String(properties.name ?? 'Gerência'), properties.seatUf);
-      const person = document.createElement('div'); person.textContent = String(properties.person ?? '');
-      content.append(title, name, person);
-      popup?.remove(); popup = new mapboxgl.Popup({ offset: 12, maxWidth: '260px' }).setLngLat(feature.geometry.coordinates as [number, number]).setDOMContent(content).addTo(map);
+      const key = territoryKeyAtClick([Number(properties.chave_supervisao)], callbacks.current.focus);
+      const onFocus = key != null && state.selectedKeys.includes(key) && callbacks.current.onSelect ? () => {
+        callbacks.current.onShared?.(null);
+        if (callbacks.current.focus?.key !== key) callbacks.current.onSelect?.(key);
+        popup?.remove(); popup = undefined;
+      } : undefined;
+      popup?.remove(); popup = new mapboxgl.Popup({ offset: 18, maxWidth: '280px', className: 'territory-seat-map-popup' })
+        .setLngLat(feature.geometry.coordinates as [number, number]).setDOMContent(createTerritorySeatPopup(properties, onFocus)).addTo(map);
+      const close = popup.getElement().querySelector<HTMLButtonElement>('.mapboxgl-popup-close-button');
+      close?.setAttribute('aria-label', 'Fechar informações da sede');
+      close?.setAttribute('title', 'Fechar');
     };
     const enter = () => { map.getCanvas().style.cursor = 'pointer'; };
     const leave = () => { map.getCanvas().style.cursor = ''; };
@@ -251,6 +251,25 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       left,
       right: performance ? legend && besideLegend ? Math.ceil(rect.right - legend.left) + 16 : 84 : 64,
     };
+    const simulation = state.presentation === 'simulation';
+    if (simulation && focus) {
+      const dock = root?.querySelector<HTMLElement>('.tm-map-focus-dock')?.getBoundingClientRect();
+      const controls = root?.querySelector<HTMLElement>('[data-territory-preview-stack]')?.getBoundingClientRect();
+      const search = root?.querySelector<HTMLElement>('[data-map-search-controls]')?.getBoundingClientRect();
+      // Fit into the unobstructed map above the focus card, beside the preview controls.
+      if (dock?.height) padding.bottom = Math.max(48, Math.ceil(rect.bottom - dock.top) + 24);
+      if (controls?.height) {
+        const right = Math.max(64, Math.ceil(rect.right - controls.left) + 24);
+        if (width - padding.left - right >= 240) padding.right = right;
+        else padding.top = Math.max(padding.top, Math.ceil(controls.bottom - rect.top) + 24);
+      }
+      if (search?.height) padding.top = Math.max(padding.top, Math.ceil(search.bottom - rect.top) + 24);
+      // Keep a valid camera viewport even on short or narrow screens.
+      padding.left = Math.min(padding.left, Math.max(16, width - padding.right - 64));
+      padding.right = Math.min(padding.right, Math.max(16, width - padding.left - 64));
+      padding.bottom = Math.min(padding.bottom, Math.max(16, height - padding.top - 64));
+      padding.top = Math.min(padding.top, Math.max(16, height - padding.bottom - 64));
+    }
     const layout = `${width}:${height}:${padding.top}:${padding.bottom}:${padding.left}:${padding.right}`;
     const fitScope = `${version}:${state.simulationComparison?.current.generatedAt ?? state.data?.generatedAt}:${state.filterKey ?? 'all'}:${state.cameraKey ?? ''}:`;
     const fitKey = `${fitScope}${focus?.tick ?? 0}:${layout}`;
@@ -269,6 +288,7 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       else value.forEach(extend);
     };
     if (state.pointFilter) {
+      state.simulationComparison?.indicatorLinks?.features.forEach(feature => { if ('coordinates' in feature.geometry) extend(feature.geometry.coordinates); });
       const stores = new Set(state.pointFilter.stores), agencies = new Set(state.pointFilter.agencies);
       const collections = state.simulationComparison
         ? [simulationComparisonPoints(state.simulationComparison, state.selectedKeys, 'store'), simulationComparisonPoints(state.simulationComparison, state.selectedKeys, 'agency')]
@@ -297,19 +317,24 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
     }
     if (bounds.isEmpty()) return;
     lastFit.current = { key: fitKey, scope: fitScope, layout };
-    if (performance && Object.values(map.getPadding()).some((value) => value !== 0)) {
+    if ((performance || simulation) && Object.values(map.getPadding()).some((value) => value !== 0)) {
       map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
     }
-    map.fitBounds(bounds, { padding, ...(performance ? { retainPadding: false } : {}), maxZoom: state.pointFilter ? 12 : 10, duration });
+    map.fitBounds(bounds, { padding, ...((performance || simulation) ? { retainPadding: false } : {}), maxZoom: state.pointFilter && !simulation ? 12 : 10, duration });
     };
     const fitOnIdle = () => fit();
     if (map.getLayer('territory-focus-line')) fit();
     else map.once('idle', fitOnIdle);
-    const observer = state.presentation === 'performance' ? new ResizeObserver(() => { map.resize(); fit(0); }) : null;
+    const observer = state.presentation === 'performance' || state.presentation === 'simulation'
+      ? new ResizeObserver(() => { map.resize(); fit(0); }) : null;
     if (observer) {
       observer.observe(map.getContainer());
       const legend = map.getContainer().parentElement?.querySelector('.pade-territories');
       if (legend) observer.observe(legend);
+      if (state.presentation === 'simulation') {
+        map.getContainer().parentElement?.querySelectorAll('.tm-map-focus-dock, [data-territory-preview-stack], [data-map-search-controls]')
+          .forEach(element => observer.observe(element));
+      }
     }
     return () => { observer?.disconnect(); map.off('idle', fitOnIdle); };
   }, [mapRef, version, state, focus, visible, expanded, markerVisibility?.stores, markerVisibility?.agencies]);

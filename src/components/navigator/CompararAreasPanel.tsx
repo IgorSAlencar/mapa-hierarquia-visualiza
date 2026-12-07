@@ -29,12 +29,14 @@ import { territorySimulationChanges, territorySimulationCurrent, territorySimula
 import type { TerritorySimulationView } from '@/lib/territoryApi';
 import { useTerritorySeatRoutes } from '@/hooks/useTerritorySeatRoutes';
 import type { SimulationData, SimulationResult } from '@/lib/territorySimulation';
-import { simulationMapManagerSummary } from '@/lib/territorySimulationManagement';
+import { managerSeatMovement, simulationMapManagerSummary } from '@/lib/territorySimulationManagement';
 import TerritorySimulationManagerList from './TerritorySimulationManagerList';
 import TerritoryExecutiveMapSummary from './TerritoryExecutiveMapSummary';
 import type { ExecutiveMapNavigation } from '@/lib/territoryExecutiveView';
-import { executiveMapKeys, type ExecutiveStateBasis } from '@/lib/territoryExecutiveStates';
-import { executiveMapColors, executiveOperationPointFilter } from '@/lib/territoryExecutiveMap';
+import { executiveMapKeys } from '@/lib/territoryExecutiveStates';
+import { executiveCurrentMapColors, executiveCurrentMapGroups, executiveMapColors } from '@/lib/territoryExecutiveMap';
+import type { ExecutiveLevel } from '@/lib/territoryExecutivePortfolios';
+import { simulationIndicatorMapFilter, type MapIndicatorSelection } from '@/lib/territorySimulationMapIndicators';
 
 interface Props {
   onBack: () => void;
@@ -67,10 +69,11 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
   const [simulationMapOpen, setSimulationMapOpen] = useState(false);
   const [simulationShowAreas, setSimulationShowAreas] = useState(true);
   const [simulationView, setSimulationView] = useState<TerritorySimulationView>('proposed');
+  const [simulationColorLevel, setSimulationColorLevel] = useState<ExecutiveLevel | 'default'>('default');
   const [simulationShowLinks, setSimulationShowLinks] = useState(false);
   const [simulationShowSeatRoutes, setSimulationShowSeatRoutes] = useState(false);
+  const [indicatorSelection, setIndicatorSelection] = useState<(MapIndicatorSelection & { managerKey: number; focusTick: number }) | null>(null);
   const [executiveMapGroup, setExecutiveMapGroup] = useState('all'), [executiveMapUf, setExecutiveMapUf] = useState('all');
-  const [executiveMapBasis, setExecutiveMapBasis] = useState<ExecutiveStateBasis>('seat');
   const [simulationNavigation, setSimulationNavigation] = useState<ExecutiveMapNavigation | null>(null);
   const [calendar, setCalendar] = useState(territoryCalendarKey);
   const forceRefresh = useRef(false);
@@ -90,16 +93,28 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
   const sourceData = query.isError ? undefined : query.data;
   // A preview belongs to its scope and frozen baseline, not a background query's object identity.
   const previewActive = simulationPreview !== null && simulationPreview.scopeKey === scopeKey;
-  const executivePointFilter = useMemo(() => previewActive && executiveMapBasis === 'operation' && executiveMapUf !== 'all'
-    ? executiveOperationPointFilter(simulationPreview.input, executiveMapUf, simulationPreview.result) : undefined, [previewActive, executiveMapBasis, executiveMapUf, simulationPreview]);
-  const data = previewActive ? simulationView === 'proposed' ? simulationPreview.data : simulationPreview.current : sourceData;
+  const currentPreview = useMemo(() => !previewActive ? null : simulationColorLevel === 'default' ? simulationPreview.current
+    : executiveCurrentMapColors(simulationPreview.current, simulationPreview.input, simulationPreview.result, simulationColorLevel), [previewActive, simulationPreview, simulationColorLevel]);
+  const currentColorGroups = useMemo(() => {
+    if (!previewActive || simulationColorLevel === 'default') return [];
+    const keys = new Set(selected);
+    return executiveCurrentMapGroups(simulationPreview.input, simulationColorLevel).map(group => ({ ...group, managerKeys: group.managerKeys.filter(key => keys.has(key)) })).filter(group => group.managerKeys.length);
+  }, [previewActive, simulationPreview, simulationColorLevel, selected]);
+  const data = previewActive ? simulationView === 'proposed' ? simulationPreview.data : currentPreview : sourceData;
   const focusedSummary = useMemo(() => previewActive && simulationPreview && focus && selected.includes(focus.key)
     ? simulationMapManagerSummary(simulationPreview.input, simulationPreview.result, focus.key) : null,
     [previewActive, simulationPreview, focus, selected]);
+  const activeIndicator = focusedSummary && indicatorSelection && focus && indicatorSelection.managerKey === focus.key && indicatorSelection.focusTick === focus.tick
+    && indicatorSelection.view === simulationView ? indicatorSelection : null;
+  const indicatorMap = useMemo(() => activeIndicator && simulationPreview
+    ? simulationIndicatorMapFilter(simulationPreview.input, simulationPreview.result, activeIndicator.managerKey, activeIndicator) : null,
+  [activeIndicator, simulationPreview]);
   const seatRoutes = useTerritorySeatRoutes(simulationPreview?.currentLinks, simulationPreview?.links, selected, focus?.key,
     previewActive && (simulationShowSeatRoutes || focusedSummary?.seatChanged === true));
   const visibleSeatRoutes = simulationShowSeatRoutes ? seatRoutes.data : EMPTY_SEAT_ROUTES;
-  const focusedSeatDistance = seatRoutes.data.features.find(feature => feature.properties?.chave_supervisao === focusedSummary?.manager.key)?.properties?.distanceKm;
+  const focusedSeatRoute = seatRoutes.data.features.find(feature => feature.properties?.chave_supervisao === focusedSummary?.manager.key);
+  const focusedSeatDistance = focusedSeatRoute?.properties?.distanceKm ?? (focusedSummary && simulationPreview
+    ? managerSeatMovement(focusedSummary.manager, simulationPreview.result).distanceKm : null);
   if (data) optionsRef.current = data.options;
   const options = data?.options ?? optionsRef.current;
 
@@ -119,17 +134,18 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
       setSelected(data.items.map((item) => item.chaveSupervisao));
       return;
     }
-    onMapChange({ data, selectedKeys: selected, pointFilter: executivePointFilter, cameraKey: previewActive ? JSON.stringify([executiveMapGroup, executiveMapUf, executiveMapBasis]) : undefined, showAllPoints, filterKey: scopeKey + (previewActive ? ':simulation' : ''),
+    onMapChange({ data, selectedKeys: selected, pointFilter: indicatorMap?.pointFilter, markerVisibility: indicatorMap?.markerVisibility,
+      cameraKey: previewActive ? JSON.stringify([executiveMapGroup, executiveMapUf, 'seat', simulationColorLevel, activeIndicator]) : undefined, showAllPoints, filterKey: scopeKey + (previewActive ? ':simulation' : ''),
       ...(previewActive ? { presentation: 'simulation', simulationLinks: simulationView === 'current' ? simulationPreview.currentLinks : simulationPreview.links,
-        simulationComparison: { mode: simulationView, current: simulationPreview.current, proposed: simulationPreview.data,
+        simulationComparison: { mode: simulationView, current: currentPreview!, proposed: simulationPreview.data,
           currentLinks: simulationPreview.currentLinks, proposedLinks: simulationPreview.links, changes: simulationPreview.changes,
-          showLinks: simulationShowLinks, showAreas: simulationShowAreas, seatRoutes: visibleSeatRoutes } } : {}) });
+          showLinks: simulationShowLinks, showAreas: simulationShowAreas, seatRoutes: visibleSeatRoutes, indicatorLinks: indicatorMap?.links.features.length ? indicatorMap.links : undefined } } : {}) });
     // Apply the requested focus once, after the map receives the new preview baseline.
     if (previewActive && simulationPreview.focusKey != null && simulationFocusApplied.current !== simulationPreview) {
       simulationFocusApplied.current = simulationPreview;
       onSelect(simulationPreview.focusKey);
     }
-  }, [data, scopeKey, selected, executiveMapGroup, executiveMapUf, executiveMapBasis, executivePointFilter, showAllPoints, previewActive, simulationPreview, simulationView, simulationShowLinks, simulationShowAreas, visibleSeatRoutes, onMapChange, onSelect]);
+  }, [data, currentPreview, scopeKey, selected, executiveMapGroup, executiveMapUf, activeIndicator, indicatorMap, showAllPoints, previewActive, simulationPreview, simulationView, simulationColorLevel, simulationShowLinks, simulationShowAreas, visibleSeatRoutes, onMapChange, onSelect]);
   useEffect(() => () => onMapChange(null), [onMapChange]);
 
   const rows = useMemo(() => {
@@ -161,23 +177,42 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
   const refresh = () => { forceRefresh.current = true; void query.refetch(); };
   const endPreview = (keepSession = false) => {
     if (!simulationPreview) return;
+    setIndicatorSelection(null);
     setSelected(simulationPreview.previousSelected); setShowAllPoints(simulationPreview.previousPoints); setSimulationPreview(null); setMinimized(false);
     setSimulationMapOpen(false);
     if (!keepSession) { setSimulationSession(null); setSimulationNavigation(null); }
   };
-  const applyExecutiveScope = (groupId: string, uf: string, basis: ExecutiveStateBasis, mode = simulationView, clearFocus = true) => {
+  const applyExecutiveScope = (groupId: string, uf: string, basis: 'seat', mode = simulationView, clearFocus = true) => {
     if (!simulationPreview) return;
-    setExecutiveMapGroup(groupId); setExecutiveMapUf(uf); setExecutiveMapBasis(basis);
+    setIndicatorSelection(null);
+    setExecutiveMapGroup(groupId); setExecutiveMapUf(uf);
     const keys = executiveMapKeys(simulationPreview.input, simulationPreview.result, mode, groupId, uf, basis); setSelected(keys);
     if (focus && (clearFocus || !keys.includes(focus.key))) onSelect(focus.key);
   };
   const previewControls = (inline = false) => previewActive && <TerritorySimulationPreviewControls inline={inline} mode={simulationView} showLinks={simulationShowLinks} showAreas={simulationShowAreas} onAreas={setSimulationShowAreas} onReturn={() => endPreview(true)}
+    colorLevel={simulationColorLevel} colorGroups={currentColorGroups} onColorLevel={level => {
+      setIndicatorSelection(null);
+      setSimulationColorLevel(level);
+      if (level === 'default') return;
+      setSimulationView('current'); setExecutiveMapGroup('all'); setExecutiveMapUf('all');
+      setSelected(simulationPreview.result.options.managerKeys); setShowAllPoints(true);
+      if (focus) onSelect(focus.key);
+    }}
     showSeatRoutes={simulationShowSeatRoutes} seatRoutesLoading={seatRoutes.loading} seatRouteCount={seatRoutes.total} seatRouteFailures={seatRoutes.failed}
     onSeatRoutes={setSimulationShowSeatRoutes} onRetrySeatRoutes={seatRoutes.retry}
     focusedSummary={focusedSummary} onClearFocus={() => { if (focus) onSelect(focus.key); }}
+    activeIndicator={activeIndicator} onIndicator={selection => {
+      if (!selection) { setIndicatorSelection(null); return; }
+      if (!focus || !focusedSummary) return;
+      setExecutiveMapGroup('all'); setExecutiveMapUf('all');
+      setSimulationView(selection.view);
+      setIndicatorSelection(activeIndicator?.metric === selection.metric && activeIndicator.view === selection.view && !!activeIndicator.goodOnly === !!selection.goodOnly
+        ? null : { ...selection, managerKey: focus.key, focusTick: focus.tick });
+    }}
     focusedSeatDistanceKm={typeof focusedSeatDistance === 'number' && Number.isFinite(focusedSeatDistance) ? focusedSeatDistance : null}
-    onMode={mode => { setSimulationView(mode); if (executiveMapGroup !== 'all' || executiveMapUf !== 'all') applyExecutiveScope(executiveMapGroup, executiveMapUf, executiveMapBasis, mode, false); }} onLinks={setSimulationShowLinks} onEnd={() => endPreview()} onExpand={inline ? undefined : () => setMinimized(current => !current)}
-    executiveContent={<TerritoryExecutiveMapSummary input={simulationPreview.input} result={simulationPreview.result} groupId={executiveMapGroup} uf={executiveMapUf} basis={executiveMapBasis}
+    focusedSeatDistanceSource={focusedSeatRoute?.properties?.distanceSource === 'driving' ? 'driving' : 'straight-line'}
+    onMode={mode => { setIndicatorSelection(null); setSimulationView(mode); if (executiveMapGroup !== 'all' || executiveMapUf !== 'all') applyExecutiveScope(executiveMapGroup, executiveMapUf, 'seat', mode, false); }} onLinks={setSimulationShowLinks} onEnd={() => endPreview()} onExpand={inline ? undefined : () => setMinimized(current => !current)}
+    executiveContent={<TerritoryExecutiveMapSummary input={simulationPreview.input} result={simulationPreview.result} groupId={executiveMapGroup} uf={executiveMapUf}
       onScope={applyExecutiveScope} onDetails={request => { setSimulationNavigation(request); setSimulationMapOpen(false); }} />} />;
   const periodLabel = data ? new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
     .format(new Date(Date.UTC(Math.floor(data.period / 100), data.period % 100 - 1, 1))) : 'mês anterior';
@@ -195,12 +230,14 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
         if (previewActive) { setSimulationMapOpen(true); return; }
         setSimulationSession(null); setSimulationMapOpen(false);
       }} onPreview={(preview, input, result, managerKey, view, executiveGroupId) => {
+        setIndicatorSelection(null);
         const base = simulationSession.base;
         setSimulationMapOpen(true);
-        setSimulationPreview({ scopeKey, input, result, current: territorySimulationCurrent(input.territory ?? base, input, result), data: executiveMapColors(preview, result), links: territorySimulationLinks(input, result, base),
+        setSimulationPreview({ scopeKey, input, result, current: executiveCurrentMapColors(territorySimulationCurrent(input.territory ?? base, input, result), input, result), data: executiveMapColors(preview, result), links: territorySimulationLinks(input, result, base),
           currentLinks: territorySimulationLinks(input, result, base, false), changes: territorySimulationChanges(input, result), previousSelected: simulationPreview?.previousSelected ?? selected, previousPoints: simulationPreview?.previousPoints ?? showAllPoints, focusKey: managerKey });
         setSimulationView(view ?? (managerKey != null && result.removedManagerKeys.includes(managerKey) ? 'compare' : 'proposed')); setSimulationShowLinks(false); setSimulationShowSeatRoutes(false); setSimulationShowAreas(true);
-        setExecutiveMapGroup(executiveGroupId ?? 'all'); setExecutiveMapUf('all'); setExecutiveMapBasis('seat');
+        setSimulationColorLevel('default');
+        setExecutiveMapGroup(executiveGroupId ?? 'all'); setExecutiveMapUf('all');
         setSelected(managerKey != null ? [managerKey] : executiveGroupId ? executiveMapKeys(input, result, view ?? 'proposed', executiveGroupId) : result.options.managerKeys); setShowAllPoints(true); setMinimized(true);
       }} />;
 
@@ -298,7 +335,7 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-red-50 text-[#CC092F]"><Eye aria-hidden="true" className="h-3.5 w-3.5" /></span>
               <div className="min-w-0 flex-1">
                 <label htmlFor="territory-all-points" className="cursor-pointer text-xs font-semibold text-slate-900">Exibir todos os pontos</label>
-                <p id="territory-all-points-description" className="text-[10px] leading-4 text-slate-500">Lojas e agências das supervisões marcadas</p>
+                <p id="territory-all-points-description" className="text-[10px] leading-4 text-slate-500">Lojas, agências e sedes das supervisões marcadas</p>
               </div>
               <Switch id="territory-all-points" aria-describedby="territory-all-points-description" checked={showAllPoints} onCheckedChange={setShowAllPoints} className="h-[18px] w-8 data-[state=checked]:bg-[#CC092F] [&>span]:h-3.5 [&>span]:w-3.5 [&>span[data-state=checked]]:translate-x-3.5" />
             </div>

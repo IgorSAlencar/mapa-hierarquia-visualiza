@@ -3168,6 +3168,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     ? territoryPoints.pointsVisible && territoryMarkerVisibility.agencies : overlayAgencias;
   const storesOverlayVisible = padePortfolioActive ? padeMarkerVisibility.stores : territoryPanelActive
     ? territoryPoints.pointsVisible && territoryMarkerVisibility.stores : overlayLojas;
+  const supervisorsOverlayVisible = territoryPanelActive ? territoryPoints.seats.length > 0 : overlaySupervisores;
   useEffect(() => {
     if (padePortfolioActive) setPadeMarkerVisibility({ agencies: true, stores: true });
   }, [padePortfolioActive]);
@@ -3405,6 +3406,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
     onSelect: onTerritorySelect, onShared: onTerritorySharedSelect, onError: onTerritoryMapError,
     markerVisibility: { stores: storesOverlayVisible, agencies: agenciesOverlayVisible } });
   const territoryPanelActiveRef = useRef(territoryPanelActive);
+  const territorySeatSelectionRef = useRef({ active: territoryPanelActive, onSelect: onTerritorySelect });
+  territorySeatSelectionRef.current = { active: territoryPanelActive, onSelect: onTerritorySelect };
   territoryPanelActiveRef.current = territoryPanelActive || padePortfolioState !== null || teamRouteMapState !== null;
   const mapStyleSwapPreserveRef = useRef(false);
   const preservedCameraForStyleSwapRef = useRef<SavedMapCamera | null>(null);
@@ -3605,6 +3608,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
   const filteredRegionSupervisores = useMemo(
     () => {
+      if (territoryPanelActive) return territoryPoints.seats;
       const visibleLevels = new Set(selectedCommercialTeamLevels);
       const { ga: scopeGa, coord: scopeCoord, sup: scopeSup } = activeSeatScope;
 
@@ -3680,6 +3684,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
       return filterRegionMapPoints(filteredByLevel, selectedMunicipalityFeature, selectedStateFeature);
     },
     [
+      territoryPanelActive,
+      territoryPoints.seats,
       sqlSeatPoints,
       teamNowView,
       selectedMunicipalityFeature,
@@ -4255,9 +4261,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
     setSelectedStoreHighlightPoint(null);
     setSelectedAgencyHighlightPoint(null);
     setSearchFocusedPoint(null);
-    setTerritoryMarkerVisibility({ agencies: false, stores: true });
+    setTerritoryMarkerVisibility(territoryState?.markerVisibility ?? { agencies: false, stores: true });
     agencyHoverPopupRef.current?.remove();
-  }, [territoryPanelActive, territoryPoints.managerKey, territoryState?.showAllPoints, territoryState?.selectedKeys]);
+  }, [territoryPanelActive, territoryPoints.managerKey, territoryState?.showAllPoints, territoryState?.selectedKeys, territoryState?.markerVisibility]);
 
   useEffect(() => {
     if (!territoryPoints.error) return;
@@ -6521,6 +6527,12 @@ const MapComponent: React.FC<MapComponentProps> = ({
         const handleCommercialSeatClick = async (feature: GeoJSON.Feature, lngLat: mapboxgl.LngLatLike) => {
           if (!map.current) return;
           markOverlayPointerClick();
+          if (territorySeatSelectionRef.current.active) {
+            pinOverlayMarkerSelection(feature);
+            const key = Number(feature.properties?.chave_entidade);
+            if (Number.isSafeInteger(key) && key > 0) territorySeatSelectionRef.current.onSelect?.(key);
+            return;
+          }
           const hierarchy = readHierarchyFilterFromSeatFeature(feature, hierarchyFilterRef.current);
           // O supervisor usa os limites do território para o zoom, sem inclinar o mapa.
           if (hierarchy?.chaveSupervisao == null) {
@@ -8580,7 +8592,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
       syncOverlayGeoJsonSource(
         'region-overlay-supervisores',
         'region-overlay-supervisores-cir',
-        overlaySupervisores,
+        supervisorsOverlayVisible,
         filteredRegionSupervisores
       );
       syncOverlayGeoJsonSource(
@@ -8597,7 +8609,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   }, [
     mapReadyVersion,
     agenciesOverlayVisible,
-    overlaySupervisores,
+    supervisorsOverlayVisible,
     storesOverlayVisible,
     territoryPanelActive,
     padePortfolioState,
@@ -10273,7 +10285,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
             </div>
           </div>
         ) : null}
-        {territoryState?.presentation !== 'performance' && <div className="shrink-0 rounded-3xl border border-slate-200 bg-white p-2 shadow-lg shadow-slate-900/10">
+        {territoryState?.presentation !== 'performance' && <div data-map-view-controls style={{ transform: 'translateY(var(--territory-view-controls-offset, 0px))' }} className="shrink-0 rounded-3xl border border-slate-200 bg-white p-2 shadow-lg shadow-slate-900/10">
           <div className="flex flex-col items-center gap-2">
             <Button
               type="button"

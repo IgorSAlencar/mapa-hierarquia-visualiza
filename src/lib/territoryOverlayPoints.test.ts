@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { territoryOverlayPoints } from './territoryOverlayPoints.ts';
+import { territoryOverlayPoints, territoryOverlaySeats } from './territoryOverlayPoints.ts';
+import type { TerritoryItem } from './territoryApi';
 import { regionPointsToFeatureCollection } from '../data/regionMapPointsMock.ts';
 import { readStorePopupInfoFromProperties } from '../components/StoreInfoPopup.ts';
 import type { SqlMapPoint } from './mapDataApi';
@@ -13,6 +14,28 @@ const point = (manager: number, id: string): GeoJSON.Feature => ({
 const collection: GeoJSON.FeatureCollection = {
   type: 'FeatureCollection', features: [point(100, '7'), point(100, '7'), point(200, '8')],
 };
+
+test('commercial seats follow territory selection and colors while retaining the standard supervisor marker', () => {
+  const items = [{ chaveSupervisao: 100, color: '#ea580c' }, { chaveSupervisao: 200, color: '#2563eb' }] as TerritoryItem[];
+  const seat = (key: number, level: SqlMapPoint['commercialLevel'] = 'supervisor'): SqlMapPoint => ({
+    id: `seat-${level}-${key}`, nome: `Sede ${key}`, kind: 'supervisor', commercialLevel: level,
+    chaveEntidade: key, lngLat: [-48, -25], seatColor: '#7c3aed', personName: 'Maria',
+  });
+  const seats = [seat(100), seat(200), seat(300), seat(100, 'coordenador'), seat(100, 'gerente_area'),
+    { ...seat(100), lngLat: [NaN, -25] as [number, number] }];
+  const visible = territoryOverlaySeats(items, [100, 200], seats);
+  assert.deepEqual(visible.map(point => [point.chaveEntidade, point.seatColor]), [[100, '#ea580c'], [200, '#2563eb']]);
+  const props = regionPointsToFeatureCollection(visible).features[0].properties;
+  assert.equal(props?.kind, 'supervisor');
+  assert.equal(props?.commercial_level, 'supervisor');
+  assert.equal(props?.chave_entidade, 100);
+  assert.equal(props?.seat_color, '#ea580c');
+  assert.equal(visible[0].personName, 'Maria');
+  assert.equal(seats[0].seatColor, '#7c3aed');
+  assert.deepEqual(territoryOverlaySeats(items, [200], seats).map(point => point.chaveEntidade), [200]);
+  assert.deepEqual(territoryOverlaySeats(items, [], seats), []);
+  assert.equal(territoryOverlaySeats([{ ...items[0], color: '#ca8a04' }], [100], seats)[0].seatColor, '#ca8a04');
+});
 
 test('territory markers keep only the focused snapshot points, without duplicates or extra current stores', () => {
   const details: SqlMapPoint[] = [

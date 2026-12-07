@@ -1,6 +1,6 @@
 # Simulador de carteiras: regras, cálculos e manutenção
 
-Referência técnica e funcional do **Território de Atuação**, revisada em **02/12/2026** a partir do código do projeto. Destina-se a desenvolvedores, analistas de negócio e assistentes de IA. Descreve o comportamento implementado, inclusive limitações; não define metas de negócio ainda não aprovadas.
+Referência técnica e funcional do **Território de Atuação**, revisada em **06/12/2026** a partir do código do projeto. Destina-se a desenvolvedores, analistas de negócio e assistentes de IA. Descreve o comportamento implementado, inclusive limitações; não define metas de negócio ainda não aprovadas.
 
 O código é a fonte executável. Ao modificar uma regra, atualizar este documento, a ajuda da aplicação, os testes e os parâmetros exportados. As validações locais com dados sintéticos não substituem a conferência das fontes e dos resultados no SQL Server do ambiente do usuário.
 
@@ -277,6 +277,7 @@ escala[d] = soma_agências abs(V[agência,d]) / número_original_de_gerentes
 Δtotal = (priority/100) × Δequilíbrio
   + (1-priority/100) × Δdistância_ponderada / max(1, soma_ponderada_original)
   + (preserve/100) × 0,5 × Δquantidade_agências_fora_do_dono_original / quantidade_agências
+  + 0,15 × ΔB_lojas
 ```
 
 Dimensões sem carga útil são ignoradas nessa comparação. Cada parcela é normalizada para não deixar reais dominarem contagens só por escala.
@@ -303,6 +304,26 @@ Uma sede original pode continuar como referência mesmo que não haja uma nova s
 - É uma busca local com limites de custo. **Não prova ótimo global nem inviabilidade matemática de todas as combinações possíveis.** Uma mensagem de falha significa que a busca implementada não encontrou uma proposta que atendesse às regras.
 
 A validação final verifica raio, sede sugerida pertencente à carteira e limite original → proposta. As quantidades e produções dos participantes são conservadas; agências não são divididas para fabricar uma solução.
+
+### 9.5 Preferência suave pela quantidade de lojas
+
+Toda simulação adiciona uma preferência automática por carteiras entre 80% e 120% da média global, inclusive sem selecionar `stores`. A pontuação existente de produção, lojas boas, proximidade produtiva e preservação mantém seus pesos. A nova parcela é aditiva, não tem precedência absoluta e não muda o índice de Jain exibido.
+
+```text
+N = quantidade de gerentes mantidos na etapa
+média = total de lojas elegíveis dos participantes / N
+excesso[g] = max(0, 0,8 - lojas[g]/média, lojas[g]/média - 1,2)
+B_lojas = soma_g excesso[g]² / N
+penalização = 0,15 × B_lojas
+```
+
+O total inclui apenas agências elegíveis dos gerentes selecionados; agências compartilhadas e gerentes não participantes ficam fora. Lojas sem coordenadas ou desconsideradas nas distâncias continuam nas quantidades. A referência é global mesmo com várias Gestões, e é recalculada a cada redução. A faixa usa valores não arredondados; a apresentação arredonda apenas para leitura.
+
+Transferências e trocas comparam a variação da pontuação completa. Podem aumentar o desvio da faixa se compensarem em produção ou proximidade. Dentro da faixa, essa parcela é zero; o critério `stores`, quando selecionado, continua equilibrando quantidades pelo cálculo existente. A escolha de sede permanece baseada nas distâncias ponderadas e restrições atuais.
+
+A faixa não é capacidade obrigatória: não cria erro, veto de redução, novas rodadas ou repetição até convergir. Os limites da busca e os bloqueios obrigatórios existentes são preservados. O modo estrito legado continua com sua capacidade separada (§10.2). Um resultado fora da faixa é apresentado com observação, sem alegar inviabilidade matemática.
+
+`SimulationResult.storeBalance` é um diagnóstico opcional por compatibilidade, preenchido em novas simulações: tolerância de 20%, coeficiente 0,15 e retratos antes/depois com média, limites, menor/maior carteira e chaves abaixo/acima da faixa. O retrato proposto exclui gerentes absorvidos. Resumo e Excel compartilham os indicadores; o resumo permite consultar as gerências propostas fora da faixa e o Excel identifica a situação de cada gerência.
 
 ## 10. Redução da equipe: lógica e compatibilidade
 
@@ -332,11 +353,12 @@ W = soma desses pesos apenas nos pontos que têm coordenada medida
 D = soma das distâncias medidas × pesos até a sede candidata
 score_receptora = (priority/100) × L / max(1, alvo_lojas_receptora)
   + (1-priority/100) × D / max(1, W × max(1, current.radiusKm))
+  + 0,15 × Δexcesso_receptora² / quantidade_gerentes_mantidos
 ```
 
 Sem `productiveProximity`, a referência da primeira parcela é a quantidade distinta de lojas, sem o peso de prioridade dessa fórmula produtiva. `current.radiusKm` fornece uma escala finita do cenário, mesmo quando o raio é orientativo; não o transformar em limite obrigatório por engano. A carga `L` pode incluir lojas sem posição, enquanto `W` e `D` usam apenas pontos medidos. Os pontos suspeitos excluídos são retirados desses agregados de distância/carga auxiliar. Os volumes comerciais completos continuam conservados e entram na otimização principal seguinte.
 
-Escolhe-se a receptora/candidata de menor score para cada agência de saída; o custo do plano é a soma dos scores escolhidos. Isso é uma aproximação sequencial com a ordem das agências, não uma solução simultânea exata para todos os receptores.
+Escolhe-se a receptora/candidata de menor score para cada agência de saída. A nova parcela usa a quantidade completa de lojas elegíveis da receptora, inclusive as excluídas das distâncias. O custo do plano soma os componentes originais dos scores e, uma única vez, a penalização final de toda a equipe mantida (§9.5). Evita favorecer uma remoção apenas por seu ponto de partida ou pela quantidade de agências recebidas. Isso é uma aproximação sequencial com a ordem das agências, não uma solução simultânea exata para todos os receptores.
 
 Os planos são ordenados por custo, com desempate pela chave da gerência removida. No modo flexível, tenta os planos produzidos; no estrito, considera até oito. Se um plano é inviável, tenta outro. Erros inesperados devem ser propagados, não disfarçados como inviabilidade.
 
@@ -400,46 +422,55 @@ Escolhe-se **Ger. Gestão ou Ger. Comercial III** e uma quantidade inteira `K` e
 
 Cada gerente comercial é um bloco indivisível. O resultado é anexado como `executiveProposal`, sem modificar atribuições de agências, lojas, produção ou sedes da simulação principal. Remover essa organização não elimina o cenário principal.
 
-### 13.2 Construção geográfica
+### 13.2 Equipe mínima e construção geográfica
 
-1. Calcula as distâncias Haversine entre sedes propostas conhecidas.
-2. Constrói uma árvore geradora mínima por Prim, conectando os pontos com ligações curtas.
-3. Mede as ligações da árvore e define:
+A versão `balanced-geographic-states-v2` usa `territoryExecutiveGrouping.ts`. A árvore geográfica identifica separações, mas seus cortes não ficam congelados: um núcleo isolado com um gerente não deve virar uma carteira de Gestão quando há equipe para formar grupos maiores.
+
+Para `N` gerentes e `K` carteiras:
 
 ```text
-limiar_separação = max(150, min(600, 4 × mediana_das_ligações)) km
+média_equipe = N/K
+mínimo_equipe = max(N >= 2K ? 2 : 1, floor(média_equipe × 0,5))
+máximo_equipe = min(N, ceil(média_equipe × 1,5))
 ```
 
-A implementação usa o elemento central do vetor ordenado para essa mediana. Ligações acima do limiar representam separações relevantes. Corta primeiro as maiores, até onde o número de grupos permite; esses cortes ficam protegidos contra movimentos posteriores entre os núcleos separados.
+Com 48 gerentes e quatro carteiras, a referência é 12 e a faixa obrigatória vai de seis a 18 por carteira. O mínimo é um piso de viabilidade, não a meta de equilíbrio. Se `N < 2K`, a quantidade solicitada pode exigir equipes unitárias e o resultado traz um alerta explícito.
 
-4. Se ainda faltam grupos para chegar a `K`, experimenta cortes adicionais e escolhe os de melhor custo.
-5. Gerentes sem sede proposta válida entram pela carga, com alerta de que a coerência geográfica não foi verificada.
-6. Faz até 12 passadas de ajustes de gerentes nas fronteiras entre grupos vizinhos, preservando conectividade na rede. Nenhuma carteira fica vazia.
+1. Calcula distâncias Haversine entre sedes propostas e constrói uma árvore geradora mínima por Prim.
+2. Usa `max(150, min(600, 4 × mediana_das_ligações)) km` para identificar núcleos separados. A mediana é o elemento central do vetor ordenado.
+3. A rede de vizinhança contém a árvore, as quatro sedes mais próximas de cada gerente e ligações dentro desse limiar.
+4. Experimenta oito direções de ordenação espacial, versões que mantêm UFs próximas juntas e dois percursos por vizinho mais próximo. Gerentes sem coordenadas entram ao final de cada ordem e são avaliados pela carga.
+5. Para cada ordem, programação dinâmica escolhe conjuntamente os `K` grupos, respeitando a faixa de equipe, conectividade na rede e o teto opcional entre sedes. Assim, cortes iniciais não prendem grupos muito pequenos.
+6. Faz até 12 melhorias por movimentos e trocas entre gerentes vizinhos, mantendo as mesmas restrições.
 
-Conectividade nessa árvore é um critério de vizinhança entre sedes; não garante contiguidade de municípios, deslocamento rodoviário curto ou ausência de barreiras físicas.
+UF é a da **sede proposta**, usando a mesma regra da distribuição por estado. O custo favorece UFs inteiras, mas permite dividir estados maiores em porções geográficas para equilibrar a carga. A hierarquia atual não limita a busca. O Worker preserva os metadados de sede/UF mesmo sem as listas de lojas.
+
+Conectividade nessa rede não garante contiguidade municipal, distância rodoviária ou ausência de barreiras físicas. A busca é determinística, mas não garante o ótimo global nem encontrar toda solução viável.
 
 ### 13.3 Função de custo executiva
 
-As dimensões são as mesmas selecionadas na primeira etapa, inclusive volume/boas dos produtos. Usa totais dos gerentes da **proposta**, e não refaz produção por loja.
+As dimensões de produção continuam sendo as selecionadas na primeira etapa, inclusive volume e lojas boas. **Quantidade de gerentes e carga de lojas entram sempre**, mesmo sem selecionar Lojas ativas. O índice Jain exibido continua usando apenas os critérios selecionados, sem misturar a pontuação interna da busca.
 
-Para cada grupo, a parcela de carga considera os desvios normalizados das dimensões para `total/K` e adiciona uma penalização de quantidade de gerentes:
+Para cada grupo, com `r = qtd_gerentes/(N/K)`:
 
 ```text
-carga_grupo = 0,25 × ((qtd_gerentes - N/K) / max(1,N/K))²
-  + média_dimensões((carga_grupo[d] - total[d]/K) / escala[d])²
+equipe = 0,55 × (r - 1)² + 2 × max(0, 0,65-r, r-1,5)²
+produtos = média_dimensões((carga[d] - total[d]/K) / escala[d])²
+lojas = (lojas_grupo / média_lojas - 1)²
+geografia = 0,9 × média_pares(distância²) / diâmetro_global²
+  + 0,6 × (maior_distância_do_grupo / diâmetro_global)²
+mistura_UF = 0,65 × (1 - maior_equipe_UF / equipe_com_UF)
+  + 0,12 × (quantidade_UFs - 1)
 
-geografia_grupo = soma_pares(distância²) / max(1,qtd_gerentes) / diâmetro_global²
-  + 0,25 × (maior_distância_do_grupo / diâmetro_global)²
-
-custo = 0,65 × soma(carga_grupo) / K
-  + 0,35 × soma(geografia_grupo) / max(1,gerentes_com_sede)
+custo_grupo = equipe + 0,65 × produtos + 0,6 × lojas + geografia + mistura_UF
+  + 4 × max(0, núcleos_distintos - 1)
+  + 0,5 × max(0, componentes_na_árvore - 1)
+custo_total = soma(custo_grupo)
 ```
 
-`escala[d]` usa soma dos valores absolutos da dimensão dividida por `K`. Dimensões sem escala útil são ignoradas. O diâmetro global é a maior distância entre os participantes, com piso 1 km. Os coeficientes são fixos e as parcelas normalizadas: **não interpretar 65/35 como uma porcentagem operacional garantida**, especialmente porque os cortes protegidos já impõem uma estrutura geográfica antes dessa função.
+`escala[d]` é a soma dos valores absolutos dividida por `K`; dimensões sem escala útil são ignoradas. Sem lojas, a parcela de lojas é zero. Sem UF conhecida, a mistura de UF é zero. Pares sem coordenadas não entram no custo geográfico. O diâmetro tem piso de 1 km. Esses coeficientes são preferências internas fixas; não representam porcentagens operacionais nem dependem do controle `priority` da primeira etapa.
 
-Não confundir essa regra com o controle `priority` da primeira etapa. A barra de prioridade/preservação não configura a função executiva. Se Lojas ativas não foi selecionado, quantidade de lojas não é uma dimensão independente de carga. Contagem de agências é exibida, mas não entra como dimensão independente da função.
-
-O limite opcional `maximumSpanKm` dessa etapa é a maior distância **entre duas sedes de gerentes do mesmo grupo**. É outro parâmetro, diferente de raio até lojas e de limite de mudança de sede. Recebe forte penalização durante a busca e é validado ao final; se a busca não o atende, rejeita o redesenho e preserva a organização anterior.
+O limite opcional `maximumSpanKm` é a maior distância **entre duas sedes conhecidas do mesmo grupo**. É obrigatório durante toda a busca e na validação final. Se o teto não puder ser combinado com a equipe mínima na busca, o redesenho é recusado, com mensagem para revisar limite/quantidade; a organização anterior fica preservada. Não há relaxamento silencioso para gerar equipes unitárias.
 
 ### 13.4 Resultado, índice e alertas executivos
 
@@ -447,7 +478,7 @@ Cada grupo contém membros, totais, estados, origens organizacionais, maior dist
 
 O índice executivo é Jain sobre as cargas agregadas dos grupos. O antes agrupa os mesmos gerentes e a mesma produção simulada pela hierarquia atual; o depois agrupa pelos novos grupos. Não é o mesmo antes/depois da distribuição de agências.
 
-São sinalizados, entre outros: equilíbrio menor que o agrupamento anterior, mais núcleos que carteiras, grande dispersão, sede sem posição, produto mais de 50% acima da média e carteira mais de 50% acima da média de lojas. Esses alertas, em geral, não bloqueiam o resultado. Não existe faixa obrigatória de igualdade de lojas/produção no agrupamento atual.
+São sinalizados, entre outros: equilíbrio menor que o agrupamento anterior, mais núcleos que carteiras, grande dispersão, sede sem posição, produto mais de 50% acima da média e carteira mais de 50% acima da média de lojas. Esses alertas, em geral, não bloqueiam o resultado. A faixa de equipe é obrigatória; lojas e produção recebem preferências de equilíbrio, sem garantia de uma faixa rígida. Os limites aplicados ficam registrados na interface e no Excel.
 
 ## 14. Estados: sede e operação são duas leituras diferentes
 
@@ -482,9 +513,9 @@ Reduzir a equipe a um gerente não é, por si só, evidência de equilíbrio mel
 
 O botão de ocultar áreas remove contornos e mantém marcadores. Agências começam desabilitadas nessa jornada; lojas são a camada de pontos habilitada por padrão quando a ação pede exibir pontos. Selecionar uma gerência deve restringir seus pontos, não ativar a listagem inteira. Seleções gerais e foco individual são estados diferentes.
 
-`territorySeatRoutes.ts` compara posições originais e propostas e solicita Directions driving pelo caminho existente em `mapboxDirections.ts`, com cache por coordenadas ordenadas e concorrência limitada a três na carga de rotas. Converte metros para km, preserva falhas como indisponíveis e desenha geometria real de carro. O sentido importa: origem → destino; não trocar os pontos para aproveitar um cache reverso.
+`territorySeatRoutes.ts` compara posições originais e propostas e solicita Directions driving pelo caminho existente em `mapboxDirections.ts`, com cache por coordenadas ordenadas e concorrência limitada a três na carga de rotas. Converte metros para km e desenha a geometria real de carro. Se a consulta falhar ou devolver dados inválidos, calcula a distância em linha reta e usa o segmento entre as sedes. A propriedade `distanceSource` identifica `driving` ou `straight-line`; rótulos, listas, totais regionais e Excel informam o método usado. Sem coordenadas válidas, a distância permanece não calculável. O sentido importa: origem → destino; não trocar os pontos para aproveitar um cache reverso.
 
-Essas rotas são usadas na visualização/relatórios. Não participam da função de otimização nem da validação de `maximumSeatMoveKm`. Não usar uma linha reta como se fosse uma rota de carro quando o Mapbox falhar.
+Essas distâncias são usadas na visualização e nos relatórios. Não participam da função de otimização nem da validação de `maximumSeatMoveKm`. A alternativa em linha reta é identificada explicitamente e pode ser substituída pela distância de carro em uma nova tentativa bem-sucedida.
 
 ## 17. Exportações Excel
 
@@ -495,7 +526,7 @@ Essas rotas são usadas na visualização/relatórios. Não participam da funç�
 - **Resumo**: indicadores antes/depois, parâmetros, períodos, limites e observações, inclusive limite de troca de sede em linha reta.
 - **Gerentes**: identificação e métricas atuais/simuladas lado a lado; gerências absorvidas permanecem identificadas.
 - **Movimentações**: agência, origem/destino, hierarquia e lojas que a acompanham.
-- **Sedes**: sede mantida/trocada/absorvida, códigos/nomes das agências, coordenadas analíticas e distância de carro disponível.
+- **Sedes**: sede mantida/trocada/absorvida, códigos/nomes das agências, coordenadas analíticas e distância de carro ou em linha reta, com o método na situação da rota.
 - **Lojas**: identificação, agência, donos antes/depois, produtos, classificações e uso nas distâncias.
 - **Coordenadas**, quando aplicável: revisão dos pontos sinalizados.
 - Abas executivas adicionais quando existe organização de gerentes.
@@ -602,6 +633,7 @@ Para um fluxo desktop isolado com Playwright disponível:
 
 ```powershell
 rtk proxy node scripts/test-territory-ui.mjs CAMINHO_PLAYWRIGHT CAMINHO_CHROMIUM executive-portfolios-only
+rtk proxy node --experimental-strip-types scripts/test-territory-executive-balance-ui.mjs CAMINHO_PLAYWRIGHT CAMINHO_CHROMIUM
 rtk proxy node scripts/test-territory-ui.mjs CAMINHO_PLAYWRIGHT CAMINHO_CHROMIUM seat-move-limit-only
 ```
 

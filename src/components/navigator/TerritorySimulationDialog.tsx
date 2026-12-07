@@ -1,12 +1,14 @@
 import { SelectField } from '@/components/ui/select-field';
 import { reductionTarget } from '@/lib/territorySimulationPriority';
 import TerritorySimulationSummary from './TerritorySimulationSummary';
+import TerritorySimulationSummaryDetails from './TerritorySimulationSummaryDetails';
+import { simulationSummaryDetail } from '@/lib/territorySimulationSummary';
 import type { SimulationStateView } from '@/lib/territorySimulationStates';
 import { useTerritorySimulationComparisonState } from '@/hooks/useTerritorySimulationComparisonState';
 import { useTerritorySimulationManagementState } from '@/hooks/useTerritorySimulationManagementState';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { BarChart3, Building2, Download, Loader2, Map, MapPin, Play, Scale, Shuffle, Users } from 'lucide-react';
+import { BarChart3, Building2, Download, Loader2, Map, MapPin, PanelLeftClose, PanelLeftOpen, Play, Scale, Shuffle, Users } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Switch } from '@/components/ui/switch';
 import { fetchTerritorySimulation, type TerritoryData, type TerritorySimulationView } from '@/lib/territoryApi';
@@ -32,7 +34,7 @@ interface Props {
 const number = (value: number | null | undefined, decimals = 0) => value == null ? '—' : value.toLocaleString('pt-BR', { maximumFractionDigits: decimals, minimumFractionDigits: decimals });
 const km = (value: number | null) => value == null ? '—' : `${number(value, 1)} km`;
 const period = (value: number) => `${String(value % 100).padStart(2, '0')}/${Math.floor(value / 100)}`;
-const tabs = ['Resumo', 'Gerentes', 'Carteiras executivas', 'Movimentações', 'Mapa'] as const;
+const tabs = ['Resumo', 'Gerentes', 'Carteiras executivas', 'Mapa'] as const;
 const TerritoryRegionalImpactDialog = lazy(() => import('./TerritoryRegionalImpactDialog'));
 
 export default function TerritorySimulationDialog({ open = true, base, scopeKey, ga, coord, initialSelected, onClose, onPreview, navigation }: Props) {
@@ -52,6 +54,11 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
   const [ignoreOutliers, setIgnoreOutliers] = useState(true);
   const [coordinateReviewOpen, setCoordinateReviewOpen] = useState(false);
   const [busy, setBusy] = useState(false), [exporting, setExporting] = useState(false);
+  const [configCollapsed, setConfigCollapsed] = useState(false);
+  const configId = useId();
+  const configToggleRef = useRef<HTMLButtonElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const resultsRef = useRef<HTMLElement>(null);
   const [progress, setProgress] = useState<SimulationProgress | null>(null);
   const [exportRoutesProgress, setExportRoutesProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -60,6 +67,8 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
   const [managerFocus, setManagerFocus] = useState<number | null>(null);
   const [regionalImpactOpen, setRegionalImpactOpen] = useState(false);
   const [summaryView, setSummaryView] = useState<SimulationStateView>(null);
+  const [summaryIndicator, setSummaryIndicator] = useState<string | null>(null);
+  const summaryTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [executiveView, setExecutiveView] = useState(initialExecutivePortfolioView);
   const [returnToExecutive, setReturnToExecutive] = useState(false);
   const comparisonState = useTerritorySimulationComparisonState();
@@ -68,8 +77,8 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
   useEffect(() => {
     if (!navigation) return;
     setManagerFocus(null); setReturnToExecutive(false);
-    if (navigation.type === 'states') { setSummaryView({ uf: navigation.uf, basis: navigation.basis }); setTab('Resumo'); }
-    else { setExecutiveView(current => ({ ...current, focused: navigation.groupId ?? null })); setTab('Carteiras executivas'); }
+    if (navigation.type === 'states') { setSummaryIndicator('Estados com sede'); setSummaryView({ uf: navigation.uf, basis: navigation.basis }); setTab('Resumo'); }
+    else { setSummaryIndicator(null); setExecutiveView(current => ({ ...current, focused: navigation.groupId ?? null })); setTab('Carteiras executivas'); }
   }, [navigation]);
   useEffect(() => () => worker.current?.terminate(), []);
   useEffect(() => {
@@ -80,13 +89,15 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
       && snapshot.agencies.some(agency => agency.owner === key && !agency.locked)));
     if (!snapshot.productionAvailable) setMetrics(['stores']);
   }, [input, query.data]);
-  const reset = () => { setSummaryView(null); setExecutiveView(initialExecutivePortfolioView); setReturnToExecutive(false); managementState.reset(); comparisonState.reset(); worker.current?.terminate(); worker.current = null; setBusy(false); setProgress(null); setOutput(null); setError(null); setManagerFocus(null); setRegionalImpactOpen(false); };
+  const reset = () => { setConfigCollapsed(false); setSummaryIndicator(null); setSummaryView(null); setExecutiveView(initialExecutivePortfolioView); setReturnToExecutive(false); managementState.reset(); comparisonState.reset(); worker.current?.terminate(); worker.current = null; setBusy(false); setProgress(null); setOutput(null); setError(null); setManagerFocus(null); setRegionalImpactOpen(false); };
   const eligible = input?.managers.filter(manager => manager.seat && input.agencies.some(a => a.owner === manager.key && !a.locked)) ?? [];
   const run = () => {
     if (!input) return;
     reset();
     if (reduceManagers && !(reductionMode === 'percent' ? reductionPercent : maximumManagers).trim()) { setError('Informe o máximo de gerentes ou a redução percentual desejada.'); return; }
-    setCoordinateReviewOpen(false); setBusy(true);
+    setCoordinateReviewOpen(false); setBusy(true); setConfigCollapsed(true);
+    configToggleRef.current?.focus({ preventScroll: true });
+    bodyRef.current?.scrollTo({ top: 0 }); resultsRef.current?.scrollTo({ top: 0 });
     try {
       const task = new Worker(new URL('../../lib/territorySimulation.worker.ts', import.meta.url), { type: 'module' });
       worker.current = task;
@@ -99,7 +110,7 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
         if (worker.current !== task) return;
         if (data.progress) { setProgress(data.progress); return; }
         setBusy(false); setProgress(null); task.terminate(); worker.current = null;
-        if (data.error) setError(data.error); else { setOutput(data); setTab('Resumo'); }
+        if (data.error) { setError(data.error); setConfigCollapsed(false); } else { setOutput(data); setTab('Resumo'); }
       };
       task.onerror = () => { if (worker.current !== task) return; reset(); setError('O cálculo foi interrompido. Tente novamente.'); };
       task.postMessage({ input, options, base: input.territory ?? base });
@@ -118,7 +129,8 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
   const coordinateReview = useMemo(() => input ? simulationCoordinateOutliers(input, selected) : [], [input, selected]);
   const breakEvenAvailable = useMemo(() => input ? simulationBreakEvenAvailable(input) : false, [input]);
   const focusedManager = result && input && managerFocus != null ? input.managers.find(manager => manager.key === managerFocus) : null;
-  const mapExpanded = Boolean(result && tab === 'Mapa' && !focusedManager);
+  const mapExpanded = Boolean(result && tab === 'Mapa' && !focusedManager && configCollapsed);
+  const loading = !input && !query.isError;
   const managerName = (key: number) => input?.managers.find(m => m.key === key)?.name ?? String(key);
   const moves = input?.agencies.filter(a => result?.assignments[a.id] != null && result.assignments[a.id] !== a.owner) ?? [];
   return <Dialog open={open} onOpenChange={open => { if (!open) onClose(); }}>
@@ -130,9 +142,17 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
           maximumManagers: reductionMode === 'maximum' && maximumManagers.trim() ? Number(maximumManagers) : null,
           reductionPercent: reductionMode === 'percent' && reductionPercent.trim() ? Number(reductionPercent.replace(',', '.')) : null, ignoreOutliers }} />
       </header>
-      <div className="territory-simulation__body">
-        {!focusedManager && !mapExpanded && <aside className="territory-simulation__config" aria-label="Configuração da simulação">
-          {query.isPending && <SimulationLoadingConfiguration />}
+      {!focusedManager && input && <div className="territory-simulation__toolbar">
+        <button ref={configToggleRef} type="button" className="territory-simulation__config-toggle"
+          aria-label={configCollapsed ? 'Mostrar configurações da simulação' : 'Recolher configurações da simulação'}
+          aria-expanded={!configCollapsed} aria-controls={configId} onClick={() => setConfigCollapsed(current => !current)}>
+          <span className="territory-simulation__config-toggle-icon" aria-hidden="true">{configCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</span>
+          {configCollapsed ? 'Configurações' : 'Recolher configurações'}
+        </button>
+        {busy && <button type="button" className="territory-simulation__cancel" onClick={reset}>Cancelar cálculo</button>}
+      </div>}
+      <div ref={bodyRef} className={`territory-simulation__body${loading ? ' territory-simulation__body--loading' : ''}`}>
+        {!focusedManager && !loading && <aside id={configId} hidden={configCollapsed} className="territory-simulation__config" aria-label="Configuração da simulação">
           {query.isError && <div role="alert"><p>{query.error.message}</p><button type="button" onClick={() => void query.refetch()}>Tentar novamente</button></div>}
           {input && <>
             <p className="territory-simulation__basis">Produção: média mensal de {input.productionPeriods.map(period).join(' e ')}, na mesma base do Mapa de Produção.<br />{number(input.managers.length)} gerentes · {number(input.agencies.length)} agências · {number(input.agencies.reduce((n, a) => n + a.stores.length, 0))} lojas ativas.</p>
@@ -154,8 +174,8 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
               <button key={metric} type="button" aria-pressed={metrics.includes(metric)} className={metric === 'breakEven' ? 'territory-simulation__criterion-wide' : undefined} disabled={metric !== 'stores' && !input.productionAvailable || metric === 'breakEven' && !breakEvenAvailable}
                 onClick={() => { reset(); setMetrics(current => current.includes(metric) ? current.filter(value => value !== metric) : [...current, metric]); }}>{simulationMetricLabels[metric]}</button>)}</div>
               <small>Crédito e transações equilibram volume e lojas boas (P75). Lojas ativas e ponto de equilíbrio equilibram quantidades.</small>
-              <small className="block">Ponto de equilíbrio: {ACCOUNTING_BREAK_EVEN_TARGET} transações contábeis ou {BUSINESS_BREAK_EVEN_TARGET} de negócio por mês. Usa a média mensal de lojas que atingiram a regra nos dois meses.</small>
-              {!breakEvenAvailable && input.productionAvailable && <small className="block">Atualize os dados da simulação para habilitar o ponto de equilíbrio.</small>}
+              <small>A quantidade de lojas recebe um reforço automático fora de 80% a 120% da média dos participantes. É uma preferência suave: produção e proximidade continuam pesando, sem exigir que todas as carteiras fiquem na faixa.</small>
+
             </fieldset>
             <label className="territory-simulation__range">Prioridade<input aria-label="Prioridade de equilíbrio" type="range" min="0" max="100" step="5" value={priority} onChange={e => { reset(); setPriority(Number(e.target.value)); }} /><span><small>Proximidade</small><b>{priority}% equilíbrio</b><small>Equilíbrio</small></span></label>
             <label className="territory-simulation__range">Preservar carteira atual<input aria-label="Preservar carteira atual" type="range" min="0" max="100" step="5" value={preserve} onChange={e => { reset(); setPreserve(Number(e.target.value)); }} /><span><small>Livre</small><b>{preserve}%</b><small>Menos mudanças</small></span></label>
@@ -175,13 +195,12 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
               <small>Agências podem mudar de Ger. Gestão. Quantidade de lojas e distância são referências de otimização. O raio e o limite de troca de sede, quando preenchidos, são obrigatórios. Redução da equipe não é uma medida de ganho de produtividade.</small>
             </fieldset>}
             <button className="territory-simulation__run" type="button" disabled={busy || selected.length < 2 || !metrics.length || !input.available} onClick={run}>{busy ? <SimulationSpinner size={17} /> : <Play size={17} />}{busy ? 'Simulando…' : 'Simular'}</button>
-            {busy && <button type="button" className="territory-simulation__cancel" onClick={reset}>Cancelar cálculo</button>}
           </>}
         </aside>}
-        <section className="territory-simulation__results" aria-label={coordinateReviewOpen ? 'Revisão das coordenadas' : 'Resultado da simulação'} aria-live="polite">
+        <section ref={resultsRef} className="territory-simulation__results" aria-label={coordinateReviewOpen ? 'Revisão das coordenadas' : 'Resultado da simulação'} aria-live="polite">
           {exporting && exportRoutesProgress && <p role="status" className="px-3 py-2 text-xs text-slate-500">Preparando Excel · {exportRoutesProgress}</p>}
           {error && <p role="alert" className="territory-simulation__warning">{error}</p>}
-          {query.isPending && <div className="territory-simulation__loading" role="status">
+          {loading && <div className="territory-simulation__loading" role="status">
             <div className="territory-simulation__loading-content">
               <span className="territory-simulation__loading-icon"><SimulationSpinner size={23} /></span>
               <span className="territory-simulation__loading-eyebrow">PREPARANDO A SIMULAÇÃO</span>
@@ -192,7 +211,7 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
             </div>
           </div>}
           {coordinateReviewOpen && input && <TerritoryCoordinateReview input={input} suspects={coordinateReview} ignored={ignoreOutliers} onBack={() => setCoordinateReviewOpen(false)} />}
-          {!coordinateReviewOpen && !result && !query.isPending && (busy ? <SimulationCalculationProgress progress={progress} /> : <div className="territory-simulation__empty"><Scale size={34} /><strong>{query.isError && !input ? 'Não foi possível preparar a simulação' : 'Configure os critérios e clique em Simular'}</strong><p>{query.isError && !input ? 'Use “Tentar novamente” para carregar os dados da carteira.' : 'As distâncias são em linha reta, da sede às lojas. Produtos selecionados priorizam a proximidade das lojas mais produtivas. Um raio preenchido é obrigatório.'}</p></div>)}
+          {!coordinateReviewOpen && !result && !loading && (busy ? <SimulationCalculationProgress progress={progress} /> : <div className="territory-simulation__empty"><Scale size={34} /><strong>{query.isError && !input ? 'Não foi possível preparar a simulação' : 'Configure os critérios e clique em Simular'}</strong><p>{query.isError && !input ? 'Use “Tentar novamente” para carregar os dados da carteira.' : 'As distâncias são em linha reta, da sede às lojas. Produtos selecionados priorizam a proximidade das lojas mais produtivas. Um raio preenchido é obrigatório.'}</p></div>)}
           {!coordinateReviewOpen && result && input && <>
             {!focusedManager && <>
             <div className="territory-simulation__actions"><span>Atual → Simulado</span><button type="button" onClick={() => setTab('Carteiras executivas')}><Users size={15} />Organizar gerentes</button><button type="button" onClick={() => setRegionalImpactOpen(true)}><BarChart3 size={15} />Análise regional</button><button type="button" disabled={exporting} onClick={() => void exportResult()}>{exporting ? <SimulationSpinner size={15} /> : <Download size={15} />}Exportar Excel</button><button type="button" onClick={() => { onPreview(output!.preview, input, result); }}><Map size={15} />Visualizar no mapa</button></div>
@@ -205,7 +224,11 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
             ].map(([label, value]) => <div key={label}><div className="territory-simulation__summary-label"><small>{label}</small>{label === 'Índice de equilíbrio' && <TerritoryBalanceHelp before={result.balanceBefore} after={result.balanceAfter} consolidated={Boolean(result.options.reduceManagers && !result.options.allowCrossGestao)} />}</div><strong>{value}</strong></div>)}</div>
             <nav aria-label="Visualização da simulação">{tabs.map(name => <button type="button" key={name} aria-pressed={tab === name} onClick={() => { setTab(name); setReturnToExecutive(false); }}>{name}</button>)}</nav>
             </>}
-            {!focusedManager && tab === 'Resumo' && <TerritorySimulationSummary input={input} result={result} view={summaryView} onNavigate={setSummaryView} onExecutive={() => setTab('Carteiras executivas')} onManager={key => { setReturnToExecutive(false); managementState.reset(); setManagerFocus(key); setTab('Gerentes'); }} />}
+            {!focusedManager && tab === 'Resumo' && <TerritorySimulationSummary input={input} result={result} onDetail={(row, trigger) => {
+              summaryTriggerRef.current = trigger;
+              const detail = simulationSummaryDetail(row.label);
+              setSummaryView(detail.type === 'states' ? detail.view : null); setSummaryIndicator(row.label);
+            }} />}
             {!focusedManager && tab === 'Carteiras executivas' && <TerritoryExecutivePortfolios input={input} result={result} view={executiveView} onView={setExecutiveView} onApply={applyExecutive}
               onManager={key => { setReturnToExecutive(true); managementState.reset(); setManagerFocus(key); setTab('Gerentes'); }}
               onMap={groupId => onPreview(output!.preview, input, result, undefined, 'proposed', groupId)} />}
@@ -219,12 +242,14 @@ export default function TerritorySimulationDialog({ open = true, base, scopeKey,
                 {result.removedManagerKeys.map(key => <p key={key}><strong>{managerName(key)}</strong> seria absorvida. Destino das agências: {Array.from(new Set(moves.filter(agency => agency.owner === key).map(agency => managerName(result.assignments[agency.id])))).join(', ')}.</p>)}</>}
               <TerritorySimulationQualityReview input={input} result={result} onManager={key => { setManagerFocus(key); setTab('Gerentes'); }} />
             </div>}
-            {!focusedManager && tab === 'Movimentações' && <div className="territory-simulation__notes"><h3>{moves.length} agências mudam de gerente</h3>{moves.length === 0 && <p>As agências permanecem com os gerentes atuais.</p>}{moves.map(agency => <div className="territory-simulation__move" key={agency.id}><strong>{agency.id} · {agency.name}</strong><p>{managerName(agency.owner)} → {managerName(result.assignments[agency.id])}</p><small>{agency.stores.length} lojas ativas acompanham a agência</small></div>)}<h3>Sedes sugeridas</h3>{Object.entries(result.seatAgencies).length === 0 ? <p>Sedes atuais mantidas.</p> : Object.entries(result.seatAgencies).map(([key, id]) => <p key={key}>{managerName(Number(key))}: sede atual → {id} · {input.agencies.find(a => a.id === id)?.name}</p>)}</div>}
             {!focusedManager && tab === 'Mapa' && <TerritorySimulationComparisonMap state={comparisonState} input={input} result={result} base={base} onManager={key => { setManagerFocus(key); setTab('Gerentes'); }} />}
           </>}
         </section>
       </div>
     </DialogContent>
+    {summaryIndicator && input && result && <TerritorySimulationSummaryDetails key={summaryIndicator} open={open} label={summaryIndicator} input={input} result={result} base={base}
+      view={summaryView} onNavigate={setSummaryView} onClose={() => { setSummaryIndicator(null); setSummaryView(null); }} onRestoreFocus={() => { if (open) summaryTriggerRef.current?.focus({ preventScroll: true }); }}
+      onMap={key => onPreview(output!.preview, input, result, key)} onExecutiveMap={id => onPreview(output!.preview, input, result, undefined, 'proposed', id)} onApply={applyExecutive} />}
     {regionalImpactOpen && input && result && <Suspense fallback={null}><TerritoryRegionalImpactDialog open={open} input={input} result={result} onClose={() => setRegionalImpactOpen(false)} onMap={key => { onPreview(output!.preview, input, result, key, 'compare'); }}
       onExecutive={() => { setRegionalImpactOpen(false); setTab('Carteiras executivas'); }} /></Suspense>}
   </Dialog>;
@@ -238,17 +263,6 @@ function SimulationOption({ id, icon, title, description, checked, onChange, onR
     {onReview ? <button type="button" className="territory-simulation__option-trigger" aria-label="Revisar lojas com coordenadas suspeitas" onClick={onReview}>{content}</button> : <label htmlFor={id}>{content}</label>}
     <Switch id={id} aria-label={title} aria-describedby={`${id}-description`} checked={checked} onCheckedChange={onChange}
       className="h-[18px] w-8 shrink-0 data-[state=checked]:bg-[#CC092F] focus-visible:ring-[#CC092F]/20 [&>span]:h-3.5 [&>span]:w-3.5 [&>span[data-state=checked]]:translate-x-3.5" />
-  </div>;
-}
-
-function SimulationLoadingConfiguration() {
-  return <div className="territory-simulation__loading-config" aria-hidden="true">
-    <div className="territory-simulation__loading-caption"><SimulationSpinner size={15} /><span>Preparando a carteira</span></div>
-    <div className="territory-simulation__skeleton-summary"><span className="territory-simulation__skeleton" /><span className="territory-simulation__skeleton" /></div>
-    <div className="territory-simulation__skeleton-group"><span className="territory-simulation__skeleton-label territory-simulation__skeleton" /><div className="territory-simulation__skeleton-participants">{[0, 1, 2, 3].map(row => <div key={row}><i className="territory-simulation__skeleton" /><span className="territory-simulation__skeleton" /></div>)}</div></div>
-    <div className="territory-simulation__skeleton-group"><span className="territory-simulation__skeleton-label territory-simulation__skeleton" /><div className="territory-simulation__skeleton-criteria">{[0, 1, 2, 3].map(row => <span className="territory-simulation__skeleton" key={row} />)}</div></div>
-    <div className="territory-simulation__skeleton-group"><span className="territory-simulation__skeleton-label territory-simulation__skeleton" /><span className="territory-simulation__skeleton-range territory-simulation__skeleton" /></div>
-    <div className="territory-simulation__skeleton-group"><span className="territory-simulation__skeleton-label territory-simulation__skeleton" /><span className="territory-simulation__skeleton-range territory-simulation__skeleton" /></div>
   </div>;
 }
 

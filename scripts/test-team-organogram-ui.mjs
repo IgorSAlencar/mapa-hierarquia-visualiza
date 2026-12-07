@@ -33,6 +33,7 @@ items[3].superiors = [
   { level: 4, employeeId: 200, name: "Ricardo Almeida", region: "Capital" },
 ];
 let browser, vite;
+let networkMode = "ready";
 try {
   vite = await createServer({
     server: { host: "127.0.0.1", port: 0, open: false },
@@ -58,6 +59,26 @@ try {
       return route.fulfill({ json: { user: { funcional: "100", nome: "Gabriela Santos", email: null,
         role: "admin", isAdmin: true, scope: null } } });
     if (url.pathname === "/api/gestao-equipe") return route.fulfill({ json: data });
+    if (url.pathname === "/api/gestao-equipe/organograma/rede") {
+      if (networkMode === "error") return route.fulfill({ status: 503, json: { message: "Rede indisponível" } });
+      return route.fulfill({ json: { period: 202611, snapshot: "2026-12-06 00:00:00", storesAvailable: networkMode !== "missing",
+        items: items.map((m) => ({ id: m.id, agencies: m.level === 5 ? 1985 : 12, pas: m.id === "301" ? 0 : 5,
+          stores: networkMode === "missing" ? null : m.level === 5 ? 12500 : 123 })) } });
+    }
+    const networkList = url.pathname.match(/^\/api\/gestao-equipe\/organograma\/rede\/([^/]+)\/(AG|PA|BE)$/);
+    if (networkList) {
+      const [, memberId, kind] = networkList;
+      const total = kind === "AG" ? 12 : kind === "PA" ? memberId === "301" ? 0 : 5 : 123;
+      const prefix = kind === "AG" ? "Agência" : kind === "PA" ? "PA" : "Loja";
+      return route.fulfill({ json: { kind, total, period: 202611, snapshot: "2026-12-06 00:00:00", available: true,
+        items: Array.from({ length: total }, (_, index) => ({ code: String(index + 1), name: `${prefix} Centro ${index + 1}`,
+          agencyCode: "1", agencyName: "Agência Principal", storeCounts: { total: 7, traditional: 5, island: 2 },
+          storeType: kind === "BE" ? index % 2 ? "Ilha" : "Tradicional" : undefined, hierarchy: {
+            area: { key: 1, region: "São Paulo", name: "Gabriela Santos", employeeId: 100 },
+            coordination: { key: 11, region: "Capital", name: "Ricardo Almeida", employeeId: 200 },
+            commercial: { key: 300, region: "Centro", name: "Ana Moura", employeeId: 300 },
+          } })) } });
+    }
     if (url.pathname.startsWith("/api/gestao-equipe/")) {
       const member = items.find((m) => m.id === url.pathname.split("/")[3]);
       if (member) return route.fulfill({ json: { date: data.date, member, events: [] } });
@@ -127,6 +148,104 @@ try {
   assert.equal(bounds.height, 1080);
   assert.equal(await page.locator(".tm-org-person").first().evaluate((e) => getComputedStyle(e).borderRadius), "999px");
   const ana = page.getByRole("button", { name: /^Abrir jornada de Ana Moura,/ });
+  const anaCard = ana.locator("..");
+  await anaCard.locator('.tm-org-network__badge--stores[aria-label*="123"]').waitFor();
+  assert.deepEqual(await anaCard.locator(".tm-org-network__label").allTextContents(), ["AG", "PA", "BE"]);
+  assert.deepEqual(await anaCard.locator(".tm-org-network__value").allTextContents(), ["12", "5", "123"]);
+  assert.match(await anaCard.locator(".tm-org-network__badge--stores").getAttribute("title"), /11\/2026/);
+  assert.match(await anaCard.locator(".tm-org-network__badge--agencies").getAttribute("title"), /06\/12\/2026/);
+  const pedroCard = page.getByRole("button", { name: /^Abrir jornada de Pedro Souza,/ }).locator("..");
+  assert.equal(await pedroCard.locator(".tm-org-network__badge--pas .tm-org-network__value").textContent(), "0");
+  assert.equal(await page.locator("button button").count(), 0, "count buttons are siblings of the journey button");
+  const networkDialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: /^Ver AG de Gabriela Santos:/ }).click();
+  await networkDialog.getByRole("heading", { name: "Agências (12)", exact: true }).waitFor();
+  for (const label of ["Ger. Gestão", "Ger. Comercial III", "Ger. Comercial"]) {
+    assert.equal(await networkDialog.getByRole("columnheader", { name: label, exact: true }).count(), 1);
+  }
+  assert.equal(await networkDialog.locator(".tm-network-summary").count(), 1);
+  assert.match(await networkDialog.locator("tbody tr").first().innerText(), /Gabriela Santos[\s\S]*Ricardo Almeida[\s\S]*Ana Moura/);
+  await networkDialog.getByLabel("Buscar por código, nome ou agência", { exact: true }).fill("gabriela santos");
+  assert.equal(await networkDialog.locator("tbody tr").count(), 12, "management search includes the agency's managers");
+  await page.screenshot({ path: "tmp/team-network-management-portfolio.png", animations: "disabled" });
+  await page.keyboard.press("Escape");
+  await networkDialog.waitFor({ state: "hidden" });
+  await anaCard.getByRole("button", { name: /^Ver AG de Ana Moura:/ }).click();
+  await networkDialog.getByRole("heading", { name: "Agências (12)", exact: true }).waitFor();
+  assert.equal(await networkDialog.locator("tbody tr").count(), 12);
+  for (const label of ["Ger. Gestão", "Ger. Comercial III", "Ger. Comercial"]) {
+    assert.equal(await networkDialog.getByRole("columnheader", { name: label, exact: true }).count(), 0, "commercial managers do not need the hierarchy columns");
+  }
+  assert.equal(await networkDialog.locator(".tm-network-summary").count(), 0);
+  for (const label of ["Lojas ativas (Varejo)", "Tradicional", "Ilha"]) {
+    assert.equal(await networkDialog.getByRole("columnheader", { name: label, exact: true }).count(), 1);
+  }
+  assert.deepEqual(await networkDialog.locator("tbody tr").first().locator(".tm-network-store-count").allTextContents(), ["7", "5", "2"]);
+  await page.screenshot({ path: "tmp/team-organogram-network-agencies-redesign.png", fullPage: false, animations: "disabled" });
+  assert.equal(Math.round((await networkDialog.boundingBox()).width), 1180, "portfolio modals use a consistent expanded desktop width");
+  assert.equal(await networkDialog.getByRole("heading", { name: "Jornada do funcionário" }).count(), 0);
+  await networkDialog.getByLabel("Buscar por código, nome ou agência", { exact: true }).fill("agencia centro 12");
+  assert.equal(await networkDialog.locator("tbody tr").count(), 1, "search ignores accents");
+  const agencyDownload = page.waitForEvent("download");
+  await networkDialog.getByRole("button", { name: "Baixar Excel", exact: true }).click();
+  const agencyExcel = await agencyDownload;
+  assert.equal(agencyExcel.suggestedFilename(), "Carteira de Agências - Centro.xlsx");
+  await agencyExcel.saveAs("tmp/team-network-agencies-filtered.xlsx");
+  const ExcelJS = (await import("exceljs")).default;
+  const agencyWorkbook = new ExcelJS.Workbook();
+  await agencyWorkbook.xlsx.load(await readFile("tmp/team-network-agencies-filtered.xlsx"));
+  assert.equal(agencyWorkbook.getWorksheet("Carteira").rowCount, 2, "Excel has only column headers and the filtered data");
+  assert.equal(agencyWorkbook.getWorksheet("Carteira").getCell("A1").value, "Cod. AG");
+  assert.equal(agencyWorkbook.getWorksheet("Carteira").getCell("A2").value, "12");
+  assert.deepEqual(agencyWorkbook.getWorksheet("Carteira").getRow(1).values.slice(1), ["Cod. AG", "Nome", "Lojas ativas (Varejo)", "Tradicional", "Ilha"]);
+  await page.keyboard.press("Escape");
+  await networkDialog.waitFor({ state: "hidden" });
+  assert.equal(await anaCard.getByRole("button", { name: /^Ver AG de Ana Moura:/ }).evaluate(e => e === document.activeElement), true, "closing restores focus to the count button");
+  await anaCard.getByRole("button", { name: /^Ver PA de Ana Moura:/ }).click();
+  await networkDialog.getByRole("heading", { name: "Postos de atendimento (5)", exact: true }).waitFor();
+  assert.equal(await networkDialog.getByRole("columnheader", { name: "Agência vinculada" }).count(), 1);
+  assert.match(await networkDialog.locator("tbody tr").first().innerText(), /Agência Principal/);
+  assert.equal(await networkDialog.locator("tbody tr").first().locator(".tm-network-linked-agency").innerText(), "1 - Agência Principal");
+  assert.equal(await networkDialog.locator(".tm-network-linked-code").count(), 0);
+  await page.keyboard.press("Escape");
+  await networkDialog.waitFor({ state: "hidden" });
+  await anaCard.getByRole("button", { name: /^Ver BE de Ana Moura:/ }).click();
+  await networkDialog.getByRole("heading", { name: "Bradesco Expresso (123)", exact: true }).waitFor();
+  assert.equal(await networkDialog.locator("tbody tr").count(), 50);
+  assert.equal(await networkDialog.getByRole("columnheader", { name: "Tipo de posto", exact: true }).count(), 1);
+  await networkDialog.getByRole("button", { name: "Próxima", exact: true }).click();
+  assert.equal(await networkDialog.locator("tbody tr").first().locator("td").first().textContent(), "51");
+  await page.screenshot({ path: "tmp/team-organogram-network-modal.png", fullPage: false });
+  const storeDownload = page.waitForEvent("download");
+  await networkDialog.getByRole("button", { name: "Baixar Excel", exact: true }).click();
+  const storeExcel = await storeDownload;
+  assert.equal(storeExcel.suggestedFilename(), "Carteira de BEs - Centro.xlsx");
+  await storeExcel.saveAs("tmp/team-network-stores-all-pages.xlsx");
+  const storesWorkbook = new ExcelJS.Workbook();
+  await storesWorkbook.xlsx.load(await readFile("tmp/team-network-stores-all-pages.xlsx"));
+  assert.equal(storesWorkbook.getWorksheet("Carteira").rowCount, 124, "Excel includes all 123 records, not just page 2");
+  assert.equal(storesWorkbook.getWorksheet("Carteira").getCell("A124").value, "123");
+  await networkDialog.getByLabel("Buscar por código, nome ou agência", { exact: true }).fill("Loja Centro 123");
+  assert.equal(await networkDialog.locator("tbody tr").count(), 1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: "tmp/team-organogram-network-modal-mobile.png", fullPage: false, animations: "disabled" });
+  const modalBounds = await networkDialog.boundingBox();
+  assert.ok(modalBounds.x >= 0 && modalBounds.x + modalBounds.width <= 390, `modal fits a mobile viewport: ${JSON.stringify(modalBounds)}`);
+  await page.keyboard.press("Escape");
+  await networkDialog.waitFor({ state: "hidden" });
+  await page.setViewportSize({ width: 1440, height: 1080 });
+  await pedroCard.getByRole("button", { name: /^Ver PA de Pedro Souza:/ }).focus();
+  await page.keyboard.press("Enter");
+  await networkDialog.getByText("Nenhum registro neste vínculo.", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await networkDialog.waitFor({ state: "hidden" });
+  const networkSpacing = await page.locator(".tm-org-person").evaluateAll((cards) => cards.map((card) => {
+    const status = card.querySelector(".tm-org-status").getBoundingClientRect();
+    const badges = card.querySelector(".tm-org-network").getBoundingClientRect();
+    const bounds = card.getBoundingClientRect();
+    return badges.left > status.right && badges.right <= bounds.right && badges.bottom <= bounds.bottom + 1;
+  }));
+  assert.ok(networkSpacing.every(Boolean), "the three circles fit to the right of status, inside every card");
   assert.equal(await ana.locator(".tm-org-role").textContent(), "Centro");
   const cardShape = await ana.evaluate((e) => {
     const avatar = e.querySelector(".tm-org-avatar").getBoundingClientRect();
@@ -147,6 +266,7 @@ try {
   await page.screenshot({ path: "tmp/team-organogram-desktop.png", fullPage: true });
   await page.getByRole("button", { name: "Ocultar situações", exact: true }).click();
   assert.equal(await page.locator(".tm-org-person__meta").count(), 0);
+  assert.equal(await page.locator(".tm-org-network__badge").count(), items.length * 3, "network counts remain visible when situations are hidden");
   assert.equal(await page.locator(".tm-org-person").count(), items.length);
   assert.doesNotMatch(await ana.getAttribute("aria-label"), /Férias/);
   await page.screenshot({ path: "tmp/team-organogram-grid-hidden-status.png", fullPage: true });
@@ -270,9 +390,11 @@ try {
   });
   await writeFile("tmp/team-organogram-export-scene.json", JSON.stringify(scene.scene));
   await writeFile("tmp/team-organogram-export-scene.svg", scene.svg);
+  assert.equal(scene.scene.elements.filter((e) => e.kind === "text" && ["AG", "PA", "BE"].includes(e.text)).length, items.length * 3,
+    "network labels and counts are included in the editable export scene");
   await page.keyboard.press("Escape");
   await page.locator(".tm-org-person").first().screenshot({ path: "tmp/team-organogram-rounded-card.png" });
-  await ana.screenshot({ path: "tmp/team-organogram-supervisor-card.png" });
+  await anaCard.screenshot({ path: "tmp/team-organogram-supervisor-card.png" });
   items = [
     person(100, "Gabriela Santos", 5, 1, 0, "São Paulo"),
     person(200, "Ricardo Almeida", 4, 1, 11, "Capital"),
@@ -374,6 +496,20 @@ try {
   assert.equal(await page.locator(".tm-org-placeholder").count(), 2);
   assert.match(await page.locator(".tm-org-person").innerText(), /Período indeterminado/);
   assert.match(await page.locator(".tm-org-person").innerText(), /Retorno: a definir/);
+  networkMode = "missing";
+  await page.reload();
+  await page.getByRole("button", { name: "Organograma", exact: true }).click();
+  await page.getByRole("button", { name: "Abrir organograma de São Paulo", exact: true }).click();
+  await page.locator('.tm-org-network__badge--stores[aria-label*="indisponível"]').waitFor();
+  assert.equal(await page.locator(".tm-org-network__badge--stores .tm-org-network__value").textContent(), "—", "missing monthly data is not presented as zero");
+  networkMode = "error";
+  await page.reload();
+  await page.getByRole("button", { name: "Organograma", exact: true }).click();
+  await page.getByRole("button", { name: "Ocultar carteira", exact: true }).click();
+  networkMode = "ready";
+  await page.getByRole("button", { name: "Mostrar carteira", exact: true }).click();
+  await page.getByRole("button", { name: "Abrir organograma de São Paulo", exact: true }).click();
+  await page.locator('.tm-org-network__badge--agencies[aria-label*="12"]').waitFor();
   items = [];
   await page.reload();
   await page.getByRole("button", { name: "Organograma", exact: true }).click();

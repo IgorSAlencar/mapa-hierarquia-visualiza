@@ -120,7 +120,7 @@ export default function Login() {
               </span>
             </h1>
             <p className="max-w-xl text-lg leading-relaxed text-slate-600">
-              Sua jornada começa com um mapa feito para você: equipes, agências, lojas e rotas conectadas à sua missão comercial.
+              Sua jornada começa com um mapa feito para você, lojas e rotas conectadas à sua missão comercial.
             </p>
           </div>
 
@@ -177,9 +177,7 @@ export default function Login() {
                   <p className="text-sm text-slate-500">Entre para abrir seu território.</p>
                 </div>
               </div>
-              <span className="hidden rounded-full border border-indigo-100 bg-indigo-50 px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-indigo-600 sm:block">
-                Fase 1
-              </span>
+
             </div>
 
             <form

@@ -149,6 +149,13 @@ export function regionalSeatDistance(region: ImpactRegion, routes: GeoJSON.Featu
   return { total: region.seatKeys.length, calculated: measured.length, km: measured.length ? measured.reduce((a, b) => a + b, 0) : null };
 }
 
+export function regionalSeatDistanceMethod(region: Pick<ImpactRegion, 'seatKeys'>, routes: GeoJSON.FeatureCollection) {
+  const keys = new Set(region.seatKeys);
+  const sources = new Set(routes.features.filter(feature => keys.has(Number(feature.properties?.chave_supervisao)))
+    .map(feature => feature.properties?.distanceSource === 'straight-line' ? 'linha reta' : 'de carro'));
+  return sources.size > 1 ? 'carro e linha reta' : sources.has('linha reta') ? 'linha reta' : 'de carro';
+}
+
 export type RegionalSeatFilter = 'all' | 'changed' | 'maintained' | 'absorbed';
 export type RegionalImpactSort = 'attention' | 'name' | 'distance' | 'stores' | 'seat-changes' | 'road-desc' | 'road-asc';
 const impactRank: Record<ImpactStatus, number> = { attention: 0, mixed: 1, insufficient: 2, redistributed: 3, improved: 4, unchanged: 5 };

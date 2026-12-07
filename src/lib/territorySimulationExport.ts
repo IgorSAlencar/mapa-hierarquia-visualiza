@@ -2,11 +2,14 @@ import type { ManagerSimulationStats, SimulationData, SimulationResult } from '.
 import { simulationMetricLabels, straightLineKm } from './territorySimulation.ts';
 import { simulationDistanceAudit } from './territorySimulationCoordinates.ts';
 import { ACCOUNTING_BREAK_EVEN_TARGET, BUSINESS_BREAK_EVEN_TARGET } from '../../shared/storeBreakEven.js';
-import { loadTerritorySeatRoutes, simulationSeatRouteCandidates } from './territorySeatRoutes.ts';
+import { loadTerritorySeatRoutes, simulationSeatRouteCandidates, withSeatRouteFallbacks } from './territorySeatRoutes.ts';
 import { simulationStateDistribution } from './territorySimulationStates.ts';
 import { appendExecutiveWorksheets, proposedExecutiveIdentity } from './territoryExecutiveExport.ts';
+import { goodStoreMetrics } from './territorySimulationManagement.ts';
+import { simulationStoreBalanceRows } from './territorySimulationSummary.ts';
 
 export async function buildTerritorySimulationWorkbook(input: SimulationData, result: SimulationResult, seatRoutes?: GeoJSON.FeatureCollection) {
+  seatRoutes = withSeatRouteFallbacks(simulationSeatRouteCandidates(input, result), seatRoutes);
   const module = await import('exceljs');
   const ExcelJS = module.default ?? module;
   const workbook = new ExcelJS.Workbook();
@@ -40,6 +43,12 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
     ['Sedes sem UF identificada', stateDistribution.unknownBefore, stateDistribution.unknownAfter],
     ['Agências participantes', result.before.reduce((sum, row) => sum + row.agencies, 0), result.after.reduce((sum, row) => sum + row.agencies, 0)],
     ['Lojas ativas participantes', result.before.reduce((sum, row) => sum + row.stores, 0), result.after.reduce((sum, row) => sum + row.stores, 0)],
+    ...simulationStoreBalanceRows(result).map(row => [row.label, row.before, row.after] as (string | number | null)[]),
+    ...(result.storeBalance ? [
+      ['Equilíbrio automático de lojas', 'Faixa orientativa de 80% a 120% da média global dos participantes; agências compartilhadas excluídas', 'Preferência suave; produção e proximidade preservadas; não bloqueia a proposta'],
+      ['Tolerância orientativa de lojas (%)', result.storeBalance.tolerancePercent, result.storeBalance.tolerancePercent],
+      ['Coeficiente da penalização suave de lojas', result.storeBalance.penaltyWeight, result.storeBalance.penaltyWeight],
+    ] as (string | number | null)[][] : []),
     ['Distância média (km)', result.averageBefore, result.averageAfter],
     ['Distância máxima (km)', result.maximumBefore, result.maximumAfter], ['Agências movidas', 0, result.movedAgencies], ['Sedes alteradas', 0, result.movedSeats],
     ['Produção: média dos períodos', input.productionPeriods.join(', '), input.productionPeriods.join(', ')],
@@ -70,6 +79,7 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
     ...result.warnings.map(warning => ['Observação', warning, null] as (string | number | null)[]),
   ]);
   const quantityIndicators = new Set(['Gerentes participantes', 'Estados com sede', 'Gerentes com mudança de estado da sede', 'Sedes sem UF identificada', 'Agências participantes', 'Lojas ativas participantes', 'Agências movidas', 'Sedes alteradas',
+    ...simulationStoreBalanceRows(result).filter(row => row.unit === 'count').map(row => row.label),
     'Mínimo de gerências solicitado (participantes)', 'Máximo de gerências solicitado (participantes)']);
   workbook.getWorksheet('Resumo')!.getColumn(1).width = 34;
   workbook.getWorksheet('Resumo')!.eachRow(row => {
@@ -95,13 +105,17 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
   const audit = simulationDistanceAudit(input, result), auditByKey = new Map(audit.map(row => [row.key, row]));
   const statusHeaders = result.options.reduceManagers ? ['Situação na proposta', ...(!result.options.flexibleConsolidation ? ['Média de lojas da Ger. Gestão', 'Limite de lojas com tolerância'] : [])] : [];
   const auditHeaders = result.coordinateOutliers.length ? ['Km médio atual com todos os pontos', 'Km máximo atual com todos os pontos', 'Km mínimo atual com todos os pontos', 'Km mínimo atual considerado', 'Km médio simulado com todos os pontos', 'Km máximo simulado com todos os pontos', 'Km mínimo simulado com todos os pontos', 'Km mínimo simulado considerado'] : [];
-  sheet('Gerentes', [...identityHeaders, ...comparisons.flatMap(comparison => comparison.headers), ...statusHeaders, ...auditHeaders],
+  sheet('Gerentes', [...identityHeaders, ...comparisons.flatMap(comparison => comparison.headers), ...statusHeaders, ...auditHeaders,
+    ...(result.storeBalance ? ['Faixa orientativa de lojas na proposta'] : [])],
     result.after.map(after => {
       const limits = result.capacity.find(row => row.key === after.key), distances = auditByKey.get(after.key)!;
       return [...identity(after.key), ...comparisons.flatMap(comparison => [comparison.value(beforeByKey.get(after.key)!), comparison.value(after)]),
         ...(result.options.reduceManagers ? [result.removedManagerKeys.includes(after.key) ? 'Absorvida' : 'Mantida', ...(!result.options.flexibleConsolidation ? [limits?.targetStores ?? null, limits?.maximumStores ?? null] : [])] : []),
         ...(result.coordinateOutliers.length ? [distances.currentRaw.averageKm, distances.currentRaw.maximumKm, distances.currentRaw.minimumKm, distances.currentUsed.minimumKm,
-          distances.proposedRaw.averageKm, distances.proposedRaw.maximumKm, distances.proposedRaw.minimumKm, distances.proposedUsed.minimumKm] : [])];
+          distances.proposedRaw.averageKm, distances.proposedRaw.maximumKm, distances.proposedRaw.minimumKm, distances.proposedUsed.minimumKm] : []),
+        ...(result.storeBalance ? [!result.activeManagerKeys.includes(after.key) ? 'Absorvida'
+          : result.storeBalance.after.belowManagerKeys.includes(after.key) ? 'Abaixo da faixa'
+          : result.storeBalance.after.aboveManagerKeys.includes(after.key) ? 'Acima da faixa' : 'Dentro da faixa'] : [])];
     }));
   const managersSheet = workbook.getWorksheet('Gerentes')!;
   identityHeaders.forEach((_, index) => { managersSheet.getColumn(index + 1).width = 34; });
@@ -122,14 +136,14 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
     && Number.isFinite(feature.properties.distanceKm) && feature.properties.distanceKm >= 0)
     .map(feature => [Number(feature.properties!.chave_supervisao), Number(feature.properties!.distanceKm)]));
   sheet('Sedes', [...identityHeaders, 'Situação da sede', 'Agência atual', 'Nome agência atual', 'Agência sugerida', 'Nome agência sugerida',
-    'Distância da troca de sede (km · carro)', 'Situação da rota', 'Longitude atual', 'Latitude atual', 'Longitude simulada', 'Latitude simulada'], result.after.map(row => {
+    'Distância da troca de sede (km)', 'Situação da rota', 'Longitude atual', 'Latitude atual', 'Longitude simulada', 'Latitude simulada'], result.after.map(row => {
     const manager = input.managers.find(m => m.key === row.key)!;
     const current = manager.seat, absorbed = result.removedManagerKeys.includes(row.key), changed = result.seatAgencies[row.key] != null && !absorbed;
     const suggested = input.agencies.find(agency => agency.id === result.seatAgencies[row.key]);
     const distance = changed ? drivingDistances.get(row.key) ?? null : null;
     return [...identity(row.key), absorbed ? 'Absorvida' : changed ? 'Trocada' : 'Mantida', manager.seatAgencyId ?? null, manager.seatAgencyName || null,
       absorbed ? null : result.seatAgencies[row.key] ?? manager.seatAgencyId ?? null, absorbed ? null : suggested?.name || manager.seatAgencyName || null,
-      distance, !changed ? 'Não se aplica' : distance == null ? 'Indisponível' : 'Calculada · carro (Mapbox)',
+      distance, !changed ? 'Não se aplica' : distance == null ? 'Sem coordenadas válidas' : seatRoutes.features.find(feature => Number(feature.properties?.chave_supervisao) === row.key)?.properties?.distanceSource === 'straight-line' ? 'Calculada · linha reta' : 'Calculada · carro (Mapbox)',
       current?.[0] ?? null, current?.[1] ?? null, ...(result.seats[row.key] ?? [null, null])];
   }));
   const seatsSheet = workbook.getWorksheet('Sedes')!;
@@ -142,15 +156,46 @@ export async function buildTerritorySimulationWorkbook(input: SimulationData, re
     status.alignment = { horizontal: 'center', vertical: 'middle' };
     row.getCell(10).numFmt = '#,##0.0';
   });
-  sheet('Lojas', ['Loja', 'Nome', 'Agência', 'Município', ...pairedIdentityHeaders, 'Crédito médio', 'Negócios médios', 'Contábeis médias', 'Ativo no ponto de equilíbrio (média mensal)', 'Meses com registro', 'Distância atual (km)', 'Distância simulada (km)', 'Qualidade da coordenada', 'Uso nos cálculos de distância'],
+  const storeHeaders = [...pairedIdentityHeaders, 'Agência', 'Nome da agência', 'Loja', 'Nome da loja', 'Município',
+    'Loja boa (P75)', 'Critérios de loja boa', 'Qualidade da coordenada', 'Uso nos cálculos de distância',
+    'Crédito médio', 'Negócios médios', 'Contábeis médias', 'Ativo no ponto de equilíbrio (média mensal)', 'Meses com registro', 'Distância atual (km)', 'Distância simulada (km)'];
+  const classificationAvailable = input.productionAvailable && Object.values(result.thresholds).some(Number.isFinite);
+  const currentSeats = new Map(input.managers.map(manager => [manager.key, manager.seat]));
+  const suspectStores = new Set(result.coordinateOutliers.map(row => row.storeId)), excludedStores = new Set(result.excludedDistanceStoreIds);
+  sheet('Lojas', storeHeaders,
     agencies.flatMap(a => a.stores.map(store => {
-      const current = input.managers.find(m => m.key === a.owner)?.seat;
+      const current = currentSeats.get(a.owner);
       const next = result.seats[result.assignments[a.id]];
-      return [store.id, store.name, a.id, store.municipalityCode, ...identity(a.owner), ...proposedExecutiveIdentity(input, result, result.assignments[a.id]), store.credit, store.business,
-        store.accounting, store.breakEven ?? null, store.months, store.position && current ? straightLineKm(current, store.position) : null, store.position ? straightLineKm(next, store.position) : null,
-        !store.position ? 'Sem coordenadas' : result.coordinateOutliers.some(row => row.storeId === store.id) ? 'Suspeita para revisão' : 'Sem sinal de isolamento',
-        !store.position || result.excludedDistanceStoreIds.includes(store.id) ? 'Fora das distâncias; lojas e produção mantidas' : 'Incluída'];
+      const good = classificationAvailable ? goodStoreMetrics(store, result) : [];
+      return [...identity(a.owner), ...proposedExecutiveIdentity(input, result, result.assignments[a.id]), a.id, a.name, store.id, store.name, store.municipalityCode,
+        !classificationAvailable ? 'Sem classificação' : good.length ? 'Sim' : 'Não',
+        good.length ? good.map(metric => simulationMetricLabels[metric as keyof typeof simulationMetricLabels]).join(' | ') : null,
+        !store.position ? 'Sem coordenadas' : suspectStores.has(store.id) ? 'Suspeita para revisão' : 'Sem sinal de isolamento',
+        !store.position || excludedStores.has(store.id) ? 'Fora das distâncias; lojas e produção mantidas' : 'Incluída',
+        store.credit, store.business, store.accounting, store.breakEven ?? null, store.months,
+        store.position && current ? straightLineKm(current, store.position) : null, store.position && next ? straightLineKm(next, store.position) : null];
     })));
+  const storesSheet = workbook.getWorksheet('Lojas')!;
+  const storeColumns = new Map(storeHeaders.map((header, index) => [header, index + 1]));
+  storesSheet.getRow(1).height = 44;
+  storesSheet.getRow(1).eachCell(cell => { cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; });
+  pairedIdentityHeaders.forEach((header, index) => {
+    const column = storeColumns.get(header)!;
+    storesSheet.getColumn(column).width = 34;
+    if (index < identityHeaders.length) storesSheet.getCell(1, column).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF475569' } };
+  });
+  for (const [header, width] of [['Agência', 14], ['Nome da agência', 38], ['Loja', 16], ['Nome da loja', 38], ['Município', 16], ['Critérios de loja boa', 36], ['Uso nos cálculos de distância', 48]] as const)
+    storesSheet.getColumn(storeColumns.get(header)!).width = width;
+  storesSheet.getColumn(storeColumns.get('Meses com registro')!).numFmt = '#,##0';
+  const classificationColumn = storeColumns.get('Loja boa (P75)')!;
+  storesSheet.getCell(1, classificationColumn).note = 'Sim: produção positiva igual ou superior ao P75 em pelo menos um dos critérios selecionados, como na aplicação. Os limiares originais da simulação estão na aba Resumo. Sem classificação: não há critério P75 com produção disponível.';
+  storesSheet.getColumn(classificationColumn).eachCell((cell, row) => {
+    if (row === 1) return;
+    const good = cell.value === 'Sim', unavailable = cell.value === 'Sem classificação';
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: good ? 'FFD1FAE5' : unavailable ? 'FFFEF3C7' : 'FFF1F5F9' } };
+    cell.font = { bold: true, color: { argb: good ? 'FF166534' : unavailable ? 'FF92400E' : 'FF475569' } };
+    cell.alignment = { horizontal: 'center', vertical: 'middle' };
+  });
   if (result.coordinateOutliers.length) sheet('Coordenadas', ['Loja', 'Nome', 'Agência', ...identityHeaders, 'Distância ao conjunto da carteira (km)', 'Distância à agência mais próxima (km)', 'Limiar de isolamento (km)', 'Longitude cadastrada', 'Latitude cadastrada', 'Tratamento na simulação'],
     result.coordinateOutliers.map(row => {
       const store = input.agencies.find(agency => agency.id === row.agencyId)?.stores.find(store => store.id === row.storeId);

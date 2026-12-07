@@ -40,6 +40,8 @@ export default function TerritorySimulationHelp({ settings }: Props) {
             <li><strong>Ativos no ponto de equilíbrio:</strong> conta as lojas que atingiram pelo menos {ACCOUNTING_BREAK_EVEN_TARGET} transações contábeis <strong>ou</strong> {BUSINESS_BREAK_EVEN_TARGET} de negócio em cada mês. Depois tira a média dos dois meses: uma loja que atingiu em um mês contribui com 0,5; nos dois, com 1.</li></ul>
           <p><strong>Loja boa (P75)</strong> tem produção positiva igual ou superior ao percentil 75 das lojas participantes com produção positiva. Empates entram. Esse corte não é usado no critério de ponto de equilíbrio.</p>
           <p>Baixa produção, sozinha, não comprova necessidade de atenção; é um indicador para apoiar a análise da carteira.</p>
+          <p><strong>Equilíbrio automático de lojas:</strong> todas as simulações recebem um reforço moderado para evitar carteiras muito pequenas ou grandes, mesmo sem selecionar Lojas ativas. A referência é o total de lojas elegíveis dos participantes dividido pelos gerentes mantidos, considerando todas as regiões selecionadas. A faixa orientativa vai de 80% a 120% dessa média; lojas sem coordenadas ou fora das distâncias continuam nas quantidades, e agências compartilhadas ficam fora.</p>
+          <p>Essa preferência soma uma penalização suave aos critérios existentes, preservando produção e proximidade das lojas importantes. Fora da faixa não significa erro: a busca apresenta a proposta válida encontrada e identifica os desvios no resumo e no Excel. Não exige igualdade perfeita nem comprova que um equilíbrio maior seja impossível.</p>
         </div></details>
 
         <details><summary>Como ajustar prioridade e preservação da carteira?</summary><div>
@@ -50,6 +52,7 @@ export default function TerritorySimulationHelp({ settings }: Props) {
 
         <details><summary>Como são calculados o raio e a mudança de sede?</summary><div>
           <p>As distâncias são <strong>em linha reta, da sede até cada loja</strong>. Não representam trajetos rodoviários. Média é a soma das distâncias consideradas dividida pelo número dessas lojas; máxima e mínima são os extremos desse mesmo conjunto.</p>
+          <p>Na troca de sede, o mapa, as listas e as exportações usam a distância de carro. Se a rota não estiver disponível, usam a distância em linha reta entre a sede atual e a proposta, identificada como “linha reta”.</p>
           <p>Raio em branco é orientativo: a maior distância pode aumentar. Um raio preenchido é obrigatório para todas as lojas com coordenadas consideradas, independentemente da produtividade.</p>
           <p><strong>Proximidade produtiva:</strong> para cada produto selecionado, divide a produção positiva da loja pelo total positivo daquele produto. Os produtos contribuem igualmente, sem misturar reais com transações diretamente. A distância recebe 95% desse peso normalizado e 5% de peso uniforme para que lojas de baixa produção continuem consideradas. Lojas ativas participa do equilíbrio de quantidades, mas não dilui o peso produtivo da distância. Se não houver produto com produção positiva, todas as lojas têm peso igual.</p>
           <p><strong>Permitir mudar a sede</strong> sugere uma agência da carteira resultante para aproximar o gerente das lojas mais produtivas. Os raios médios e máximos tradicionais continuam mostrando todas as distâncias consideradas; a média ponderada pela produção mostra a proximidade priorizada pela busca.</p>
@@ -65,7 +68,7 @@ export default function TerritorySimulationHelp({ settings }: Props) {
 
         <details><summary>Como funciona a redução de gerências?</summary><div>
           <p>Informe o máximo de gerentes ou a redução percentual da equipe. O percentual é convertido em um inteiro, arredondando a equipe restante para baixo e preservando pelo menos 1 gerente. Exemplo: 46 gerentes com redução de 10% gera alvo de 41, redução efetiva de 10,9%. Isso não significa ganho de produtividade.</p>
-          <p>A busca transfere agências inteiras entre Gestões e tenta atingir o tamanho solicitado. Não há mínimo por Gestão nem teto obrigatório de lojas. A quantidade de lojas e os produtos selecionados continuam sendo critérios de equilíbrio. Um raio explicitamente informado e as proteções de vínculos compartilhados continuam valendo.</p>
+          <p>A busca transfere agências inteiras entre Gestões e tenta atingir o tamanho solicitado. Não há mínimo por Gestão nem teto obrigatório de lojas. A quantidade de lojas e os produtos selecionados continuam sendo critérios de equilíbrio. A média global e a faixa orientativa são recalculadas a cada redução; ficar fora da faixa não bloqueia a redução. Um raio explicitamente informado e as proteções de vínculos compartilhados continuam valendo.</p>
           <p>Alguns cenários podem ser inviáveis com o raio informado ou com gerências que possuem vínculos compartilhados. Nesses casos, a aplicação informa o impedimento; não elimina lojas nem apresenta uma equipe maior como se tivesse atingido o alvo.</p>
         </div></details>
 

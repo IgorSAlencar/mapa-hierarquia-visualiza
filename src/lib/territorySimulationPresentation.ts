@@ -43,6 +43,7 @@ export function simulationPresentationFeatures(comparison: TerritorySimulationCo
   // Keep other selected regions clickable while one manager is in focus.
   const selected = new Set(keys);
   const areas = comparison.mode === 'compare' ? comparison.proposed.areas.features.filter(feature => selected.has(Number(feature.properties?.chave_supervisao))) : [];
-  return { links: { type: 'FeatureCollection' as const, features }, changes: { type: 'FeatureCollection' as const, features: changes },
+  const links: GeoJSON.Feature[] = comparison.indicatorLinks ? [...features.filter(feature => feature.geometry.type === 'Point'), ...comparison.indicatorLinks.features.filter(included)] : features;
+  return { links: { type: 'FeatureCollection' as const, features: links }, changes: { type: 'FeatureCollection' as const, features: changes },
     areas: { type: 'FeatureCollection' as const, features: areas } };
 }

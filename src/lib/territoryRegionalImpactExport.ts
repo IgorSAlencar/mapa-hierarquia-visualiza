@@ -1,9 +1,11 @@
 import type { SimulationData, SimulationResult } from './territorySimulation';
 import { appendExecutiveWorksheets } from './territoryExecutiveExport.ts';
 import { simulationMetricLabels } from './territorySimulation.ts';
-import { buildRegionalImpact, impactIndicators, impactStatusLabels, regionalSeatDistance, type ImpactRegion } from './territoryRegionalImpact.ts';
+import { buildRegionalImpact, impactIndicators, impactStatusLabels, regionalSeatDistance, regionalSeatDistanceMethod, type ImpactRegion } from './territoryRegionalImpact.ts';
+import { simulationSeatRouteCandidates, withSeatRouteFallbacks } from './territorySeatRoutes.ts';
 
 export async function buildRegionalImpactWorkbook(input: SimulationData, result: SimulationResult, routes: GeoJSON.FeatureCollection) {
+  routes = withSeatRouteFallbacks(simulationSeatRouteCandidates(input, result), routes);
   const module = await import('exceljs'), ExcelJS = module.default ?? module, workbook = new ExcelJS.Workbook();
   workbook.creator = 'Análise de impacto regional'; workbook.created = new Date();
   const report = buildRegionalImpact(input, result), indicators = impactIndicators(report);
@@ -25,6 +27,7 @@ export async function buildRegionalImpactWorkbook(input: SimulationData, result:
   const notes = [
     'Indicadores das gerências e agências participantes; gerências fora da simulação e vínculos compartilhados não entram nos volumes.',
     'A média regional de distância é ponderada pelo número de lojas consideradas. Distâncias sede → lojas são em linha reta.',
+    'Trocas de sede usam a distância de carro da Mapbox; quando indisponível, usam a distância em linha reta, identificada na situação da rota.',
     'Produção redistribuída não representa produção nova. Lojas boas usam o P75 original da simulação.',
     'O índice regional compara as gerências da região; índices não são somáveis. Gerências individuais não possuem índice comparativo.',
     'Um índice alto com apenas uma gerência não comprova capacidade de atendimento. O estudo não garante o ótimo global.',
@@ -41,7 +44,8 @@ export async function buildRegionalImpactWorkbook(input: SimulationData, result:
     }),
     ['Agências com mudança de responsável', 0, report.overall.movedAgencies, report.overall.movedAgencies],
     ['Sedes trocadas', 0, report.overall.seatKeys.length, report.overall.seatKeys.length],
-    ['Km de carro entre sedes · somente rotas calculadas', null, overallRoads.km, null],
+    ['Distância entre sedes (km · carro ou linha reta)', null, overallRoads.km, null],
+    ['Método das distâncias entre sedes', null, regionalSeatDistanceMethod(report.overall, routes), null],
     ['Rotas de sede calculadas / total', null, `${overallRoads.calculated} / ${overallRoads.total}`, null],
     ['Critérios da simulação', result.options.metrics.map(metric => simulationMetricLabels[metric]).join(', '), null, null],
     ['Produção: média dos períodos', input.productionPeriods.join(', '), null, null],
@@ -70,7 +74,7 @@ export async function buildRegionalImpactWorkbook(input: SimulationData, result:
     ...indicators.flatMap(indicator => [`${indicator.label} · atual`, `${indicator.label} · proposta`, `${indicator.label} · variação`]),
     'Agências recebidas de fora', 'Agências cedidas para fora', 'Agências com mudança de responsável', 'Gerências absorvidas', 'Sedes trocadas',
     'Gerências com distância média menor', 'Gerências com distância média maior', 'Carteiras acima do limite na proposta',
-    'Km de carro entre sedes · rotas calculadas', 'Rotas de sede calculadas', 'Rotas de sede solicitadas', 'Pontos de leitura'];
+    'Distância entre sedes (km)', 'Distâncias de sede calculadas', 'Trocas de sede solicitadas', 'Método das distâncias', 'Pontos de leitura'];
   for (const [level, title] of [['area', 'Ger. Gestão'], ['coordination', 'Comercial III'], ['manager', 'Ger. Comercial']] as const) {
     const nodes = report.regions.filter(region => region.level === level);
     const page = sheet(title, headers, nodes.map(node => {
@@ -78,20 +82,20 @@ export async function buildRegionalImpactWorkbook(input: SimulationData, result:
       return [node.area, node.coordination || null, level === 'manager' ? node.name : null, node.person || null, impactStatusLabels[node.status],
         node.universeCount, node.universeAfter, node.partial ? 'Parcial' : 'Completa', node.hierarchyIncomplete ? 'Não' : 'Sim',
         ...comparison(node), node.received, node.ceded, node.movedAgencies, node.absorbed, node.seatKeys.length,
-        node.improvedManagers, node.worsenedManagers, node.overCapacity, roads.km, roads.calculated, roads.total, node.reasons.join('; ') || 'Sem variação relevante nos indicadores comparáveis'];
+        node.improvedManagers, node.worsenedManagers, node.overCapacity, roads.km, roads.calculated, roads.total, roads.km == null ? null : regionalSeatDistanceMethod(node, routes), node.reasons.join('; ') || 'Sem variação relevante nos indicadores comparáveis'];
     }));
     for (let index = 1; index <= 4; index++) page.getColumn(index).width = 30;
     indicators.forEach((indicator, index) => { if (indicator.kind === 'count') for (const column of [10 + index * 3, 11 + index * 3, 12 + index * 3]) page.getColumn(column).eachCell((cell, row) => { if (row > 1) cell.numFmt = '#,##0'; }); });
   }
   const distanceByKey = new Map(routes.features.map(feature => [Number(feature.properties?.chave_supervisao), feature.properties?.distanceKm as number | undefined]));
-  sheet('Sedes', ['Ger. Gestão', 'Ger. Comercial III', 'Ger. Comercial', 'Gerente comercial', 'Sede atual', 'Sede proposta', 'Distância de carro (km)', 'Situação da rota'],
+  sheet('Sedes', ['Ger. Gestão', 'Ger. Comercial III', 'Ger. Comercial', 'Gerente comercial', 'Sede atual', 'Sede proposta', 'Distância da troca de sede (km)', 'Situação da rota'],
     report.overall.seatKeys.map(key => {
       const manager = input.managers.find(row => row.key === key)!, agency = input.agencies.find(row => row.id === result.seatAgencies[key]);
       const km = distanceByKey.get(key);
       return [manager.areaRegion || null, manager.coordinatorRegion || null, manager.name, manager.person,
         [manager.seatAgencyId, manager.seatAgencyName].filter(Boolean).join(' - ') || null,
         [result.seatAgencies[key], agency?.name].filter(Boolean).join(' - ') || null,
-        typeof km === 'number' && Number.isFinite(km) && km >= 0 ? km : null, typeof km === 'number' && Number.isFinite(km) && km >= 0 ? 'Calculada · Mapbox' : 'Indisponível'];
+        typeof km === 'number' && Number.isFinite(km) && km >= 0 ? km : null, typeof km === 'number' && Number.isFinite(km) && km >= 0 ? `Calculada · ${regionalSeatDistanceMethod({ seatKeys: [key] }, routes)}` : 'Sem coordenadas válidas'];
     }));
   if (result.executiveProposal) workbook.getWorksheet('Resumo')!.addRow(['Organização da análise regional', 'Regiões da estrutura atual como referência', 'Novas carteiras nas abas executivas', null]);
   appendExecutiveWorksheets(workbook, input, result);

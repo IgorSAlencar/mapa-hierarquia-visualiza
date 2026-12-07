@@ -6,11 +6,18 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'vite';
 import { executiveFlowFixture, executiveFixtureScope, runExecutiveFlow } from './test-territory-executive-flow.mjs';
+import { runUnitPortfolioFlow } from './test-territory-unit-portfolios-flow.mjs';
+import { runCurrentHierarchyColors } from './test-territory-current-colors-flow.mjs';
+import { buildTerritoryData } from '../server/domain/territory.js';
 
 const { chromium } = await import(process.argv[2] ? pathToFileURL(path.resolve(process.argv[2])).href : 'playwright');
 const directory = path.resolve('.territory-ui.local');
-const layoutWidths = ['summary-only', 'states-only', 'productive-reduction-only', 'manager-limits-only', 'calculation-progress-only', 'executive-portfolios-only', 'seat-move-limit-only'].includes(process.argv[4]) ? [1440] : [1440, 800, 390, 320];
-const executiveFixture = process.argv[4] === 'executive-portfolios-only' ? executiveFlowFixture() : null;
+const layoutWidths = ['summary-only', 'unit-portfolios-only', 'states-only', 'productive-reduction-only', 'manager-limits-only', 'calculation-progress-only', 'executive-portfolios-only', 'seat-move-limit-only', 'map-focus-only', 'seat-summary-only'].includes(process.argv[4]) ? [1440] : [1440, 800, 390, 320];
+const executiveFixture = ['executive-portfolios-only', 'simulation-region-colors-only', 'current-hierarchy-colors-only'].includes(process.argv[4]) ? executiveFlowFixture() : null;
+async function showSimulationConfiguration(dialog) {
+  const show = dialog.getByRole('button', { name: 'Mostrar configurações da simulação', exact: true });
+  if (await show.isVisible()) await show.click();
+}
 await mkdir(directory, { recursive: true });
 await mkdir('tmp', { recursive: true });
 const html = path.join(directory, 'index.html');
@@ -32,12 +39,28 @@ const geography = {
     storeRadius: key === 3 ? { averageKm: null, maximumKm: null, minimumKm: null, calculatedStoreCount: 0 }
       : { averageKm: key === 1 ? 276.6 : 100, maximumKm: key === 1 ? 1279.1 : 150, minimumKm: key === 1 ? 0.2 : 50, calculatedStoreCount: key === 1 ? 2 : 1 },
   })),
-  areas: fc([1, 2, 3].map((key, i) => ({ type: 'Feature', id: key, properties: { chave_supervisao: key, compare_color: '#2563eb' },
+  areas: fc([1, 2, 3].map((key, i) => ({ type: 'Feature', id: key, properties: { chave_supervisao: key, compare_color: ['#ea580c', '#ca8a04', '#2563eb'][i] },
     geometry: { type: 'Polygon', coordinates: [[[-49 + i, -24], [-48 + i, -24], [-48 + i, -23], [-49 + i, -23], [-49 + i, -24]]] } }))),
   sharedMunicipalities: fc(),
   storePoints: fc([point(1, '11', -48.7, -23.7, '101'), point(1, '12', -48.6, -23.6, '101'), point(2, '12', -48.6, -23.6, '101'), point(2, '13', -47.5, -23.5, '102')]),
   agencyPoints: fc([point(1, '101', -48.8, -23.8), point(2, '102', -47.8, -23.8)]),
 };
+const paletteSeats = [];
+if (process.argv[4] === 'territory-palette-only') {
+  const structure = [], stores = [], points = [], mesh = new Map();
+  for (let index = 0; index < 24; index++) {
+    const key = 100 + index * 13, code = String(3500000 + index), lng = -49 + index % 6 * .7, lat = -24 + Math.floor(index / 6) * .6;
+    structure.push({ chaveSupervisao: key, nomeSupervisao: `GERÊNCIA ${index + 1}`, nomeGerenteComercial: `Gerente ${index + 1}`,
+      codAg: index + 1, chaveGerenciaArea: 1, chaveCoordenacao: 1, seatLng: lng + .32, seatLat: lat + .27 });
+    stores.push({ chaveSupervisao: key, chaveLoja: index + 1, cdMunic: code });
+    points.push({ chaveSupervisao: key, chaveLoja: index + 1, codAg: index + 1, lng: lng + .2, lat: lat + .15 });
+    mesh.set(code, { type: 'Feature', properties: { codarea: code }, geometry: { type: 'Polygon',
+      coordinates: [[[lng, lat], [lng + .65, lat], [lng + .65, lat + .55], [lng, lat + .55], [lng, lat]]] } });
+    paletteSeats.push({ id: `sql-sede-${key}`, kind: 'supervisor', commercialLevel: 'supervisor', chaveEntidade: key,
+      nome: `Sede ${index + 1}`, lngLat: [lng + .32, lat + .27] });
+  }
+  Object.assign(geography, buildTerritoryData({ period: 202610, available: true, structure, stores, storePoints: points, mesh }));
+}
 const simulation = {
   period: 202610, productionPeriods: [202609, 202610], available: true, productionAvailable: true,
   managers: geography.items.map((item, i) => ({ key: item.chaveSupervisao, name: item.nome, person: item.gerenteComercial,
@@ -136,9 +159,10 @@ try {
   await vite.listen();
   browser = await chromium.launch({ headless: true, ...(process.argv[3] ? { executablePath: process.argv[3] } : {}), args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  if (process.argv[4] === 'calculation-progress-only') await page.addInitScript(() => {
+  if (['calculation-progress-only', 'configuration-collapse-only'].includes(process.argv[4])) await page.addInitScript(hold => {
     const OriginalWorker = window.Worker;
     window.testSimulationWorkers = [];
+    window.testHoldSimulation = hold;
     window.Worker = class extends OriginalWorker {
       constructor(url, options) {
         super(url, options);
@@ -150,9 +174,13 @@ try {
           if (event.data.result) this.testSession.completed = true;
         });
       }
+      postMessage(...args) {
+        if (this.testSession && window.testHoldSimulation) this.testSession.resume = () => super.postMessage(...args);
+        else super.postMessage(...args);
+      }
       terminate() { if (this.testSession) this.testSession.terminated = true; super.terminate(); }
     };
-  });
+  }, process.argv[4] === 'configuration-collapse-only');
   page.setDefaultTimeout(process.argv[4]?.startsWith('live-') ? 60000 : 20000);
   const errors = []; const detailRequests = []; let failSimulation = false; let largeAgency = false; let noisyCoordinates = false;
   let simulationGate = Promise.resolve();
@@ -182,6 +210,10 @@ try {
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { role: 'gerente_area', funcional: '123', nome: 'Teste', email: null, isAdmin: false, scope: null } } });
+    if (url.pathname === '/api/map/sedes') return route.fulfill({ json: { points: paletteSeats.length ? paletteSeats : [1, 2, 4].map(key => ({
+      id: `sql-sede-${key}`, kind: 'supervisor', commercialLevel: 'supervisor', chaveEntidade: key,
+      nome: `Sede ${key}`, personName: `Gerente ${key}`, lngLat: [-49.4 + key, -23.4],
+    })).concat([{ id: 'sql-sede-coord', kind: 'supervisor', commercialLevel: 'coordenador', chaveEntidade: 1, nome: 'Coordenação', lngLat: [-48, -23] }]) } });
     if (executiveFixture && url.pathname.endsWith('/territorios-atuacao/simulacao')) { simulationRequests++; return route.fulfill({ json: executiveFixture.input }); }
     if (executiveFixture && url.pathname.includes('territorios-atuacao')) return route.fulfill({ json: executiveFixtureScope(executiveFixture, url) });
     if (url.pathname.endsWith('/territorios-atuacao/simulacao')) { simulationRequests++; await simulationGate; return route.fulfill({ status: failSimulation ? 503 : 200,
@@ -193,15 +225,243 @@ try {
         : process.argv[4] === 'states-only' ? { ...simulation, managers: simulation.managers.map(manager => ({ ...manager, seatAgencyId: String(900 + manager.key), seatAgencyName: `Sede atual ${manager.key}`, seatUf: manager.key === 1 ? 'BA' : 'PE' })), agencies: simulation.agencies.map(agency => ({ ...agency, uf: agency.id === '101' ? 'CE' : 'PE' })) }
         : ['manager-list-only', 'regional-seat-overview-only'].includes(process.argv[4]) ? { ...simulation, managers: simulation.managers.map(manager => manager.key === 2 ? { ...manager, seat: [-47.8, -23.8] } : manager) } : simulation }); }
     if (url.pathname.includes('territorios-atuacao')) return route.fulfill({ status: failTerritories ? 503 : 200,
-      json: failTerritories ? { message: 'Atualização temporariamente indisponível' } : { ...filterGeography(url), generatedAt: `2026-11-30T12:00:${String(territoryRevision).padStart(2, '0')}Z` } });
+      json: failTerritories ? { message: 'Atualização temporariamente indisponível' } : { ...(paletteSeats.length ? geography : filterGeography(url)), generatedAt: `2026-11-30T12:00:${String(territoryRevision).padStart(2, '0')}Z` } });
     if (url.pathname === '/api/map/lojas' || url.pathname === '/api/map/agencias') detailRequests.push(url);
     return route.fulfill({ json: { points: [], items: [], data: [] } });
   });
-  await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/.territory-ui.local/index.html`);
+  await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/.territory-ui.local/index.html`, { timeout: 60_000 });
   const panel = page.getByRole('complementary', { name: 'Território de Atuação', exact: true });
   const toggle = panel.getByRole('switch', { name: 'Exibir todos os pontos', exact: true });
   // A cold Vite dependency optimization can outlast the interaction timeout.
   await toggle.waitFor({ timeout: 60_000 });
+  if (process.argv[4] === 'manager-seat-displacement-only') {
+    await panel.getByRole('button', { name: 'Simular redistribuição', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Simular redistribuição de carteira', exact: true });
+    await dialog.getByText('2 selecionados', { exact: true }).waitFor();
+    await dialog.getByRole('switch', { name: 'Permitir mudar a sede', exact: true }).click();
+    await dialog.getByRole('slider', { name: 'Preservar carteira atual', exact: true }).focus(); await page.keyboard.press('End');
+    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    let releaseRoutes; seatDirectionsGate = new Promise(resolve => { releaseRoutes = resolve; });
+    const routeRequest = page.waitForRequest(request => request.url().includes('/directions/v5/mapbox/driving/'));
+    await dialog.getByRole('button', { name: 'Gerentes', exact: true }).click();
+    await routeRequest;
+    const changed = dialog.locator('.tm-seat-movement[data-seat-movement=changed]');
+    await changed.first().waitFor();
+    assert.match(await changed.first().innerText(), /Nova sede · Calculando…/);
+    releaseRoutes(); seatDirectionsGate = Promise.resolve();
+    const driving = dialog.locator('.tm-seat-movement[data-seat-movement=changed][data-distance-source=driving]');
+    const fallback = dialog.locator('.tm-seat-movement[data-seat-movement=changed][data-distance-source=fallback]');
+    await driving.first().waitFor(); await fallback.first().waitFor();
+    assert.equal(await driving.first().innerText(), 'Nova sede · 123,5 km · de carro', 'distance comes from the mocked Mapbox driving response');
+    const fallbackKm = await page.evaluate(async positions => {
+      const { straightLineKm } = await import('/src/lib/territorySimulationCoordinates.ts');
+      return straightLineKm(positions[0], positions[1]).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+    }, [simulation.managers[1].seat, simulation.agencies[1].position]);
+    assert.equal(await fallback.first().innerText(), `Nova sede · ${fallbackKm} km · linha reta`, 'only the failed route uses direct distance');
+    assert.match(await fallback.first().innerText(), /linha reta/i);
+    assert.equal(await changed.count(), await dialog.locator('.tm-movement-line + .tm-seat-movement[data-seat-movement=changed]').count(), 'the seat metric appears directly below received/ceded agencies');
+    assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
+    const movementBox = await changed.first().boundingBox();
+    const countsBox = await changed.first().locator('..').locator('.tm-movement-line').boundingBox();
+    assert.ok(movementBox.y >= countsBox.y + countsBox.height, 'the distance is below the agency movement counts');
+    await page.screenshot({ path: 'tmp/territory-management-seat-distance-desktop.png', animations: 'disabled' });
+    await changed.first().locator('..').locator('..').screenshot({ path: 'tmp/territory-management-seat-distance-identity.png', animations: 'disabled' });
+    await dialog.getByRole('button', { name: /^Focar gerência/ }).first().click();
+    await page.getByRole('button', { name: 'Todas as gerências', exact: true }).click();
+    await driving.first().waitFor(); await fallback.first().waitFor();
+    const routeCalls = seatDirectionsCalls.length;
+    assert.equal(routeCalls, 2, 'returning reuses successful and failed route caches');
+    await showSimulationConfiguration(dialog);
+    await dialog.getByRole('switch', { name: 'Permitir mudar a sede', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Gerentes', exact: true }).click();
+    await dialog.locator('.tm-seat-movement[data-seat-movement=maintained]').first().waitFor();
+    assert.equal(await changed.count(), 0);
+    assert.equal(await dialog.locator('.tm-seat-movement[data-seat-movement=maintained]').count(), 2);
+    assert.equal(seatDirectionsCalls.length, routeCalls, 'maintained seats request no routes');
+    assert.deepEqual(errors, []);
+    console.log('PASS: desktop seat displacement uses Mapbox driving km, falls back only on route failure, omits the descriptive caption, preserves cached navigation and skips maintained seats.');
+    return;
+  }
+  if (process.argv[4] === 'current-hierarchy-colors-only') {
+    await runCurrentHierarchyColors({ page, panel, fixture: executiveFixture, errors, simulationRequests: () => simulationRequests });
+    return;
+  }
+  if (process.argv[4] === 'simulation-region-colors-only') {
+    await page.waitForFunction(() => window.testMap?.getLayer('region-overlay-lojas-cir')
+      && Array.isArray(window.testMap.getPaintProperty('region-overlay-lojas-cir', 'circle-color')));
+    const businessPaint = () => page.evaluate(() => ({
+      stores: window.testMap.getPaintProperty('region-overlay-lojas-cir', 'circle-color'),
+      agencies: window.testMap.getPaintProperty('region-overlay-agencias-cir', 'circle-color'),
+      storeRadius: window.testMap.getPaintProperty('region-overlay-lojas-cir', 'circle-radius'),
+      agencyIcon: window.testMap.getLayoutProperty('region-overlay-agencias-badge', 'icon-image'),
+    }));
+    const originalPaint = await businessPaint();
+    await panel.getByRole('button', { name: 'Simular redistribuição', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Simular redistribuição de carteira', exact: true });
+    await dialog.getByText('12 selecionados', { exact: true }).waitFor();
+    await dialog.getByRole('slider', { name: 'Preservar carteira atual', exact: true }).focus(); await page.keyboard.press('End');
+    await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).waitFor();
+    await dialog.getByRole('button', { name: 'Organizar gerentes', exact: true }).click();
+    const executive = dialog.getByRole('region', { name: 'Organização executiva das carteiras', exact: true });
+    await executive.getByRole('button', { name: 'Gerar carteiras', exact: true }).click();
+    await executive.locator('.executive-groups>article').nth(3).waitFor();
+    await dialog.getByRole('button', { name: 'Visualizar no mapa', exact: true }).click();
+    const controls = page.getByRole('region', { name: 'Visualização da redistribuição', exact: true });
+    for (const [label, count] of [['Atual', 2], ['Proposta', 4]]) {
+      await controls.getByRole('button', { name: label, exact: true }).click();
+      await page.waitForFunction(count => {
+        const m = window.testMap, areas = m.getSource('territory-areas')?.serialize().data.features;
+        const seats = m.getSource('territory-simulation')?.serialize().data.features.filter(feature => feature.geometry.type === 'Point');
+        return areas?.length && seats?.length && new Set(areas.map(feature => feature.properties.compare_color)).size === count
+          && seats.every(seat => areas.some(area => area.properties.chave_supervisao === seat.properties.chave_supervisao && area.properties.compare_color === seat.properties.color)
+            && m.hasImage(seat.properties.seatIcon));
+      }, count);
+      const agencies = page.getByRole('button', { name: 'Mostrar agências no mapa', exact: true });
+      if (await agencies.getAttribute('aria-pressed') === 'false') await agencies.click();
+      await page.waitForFunction(() => window.testMap.getSource('region-overlay-lojas').serialize().data.features.length === 72
+        && window.testMap.getSource('region-overlay-agencias').serialize().data.features.length === 24);
+      assert.deepEqual(await businessPaint(), originalPaint, 'agency/store colors, shapes and sizes remain unchanged');
+      for (const view of ['current', 'proposed']) {
+        assert.equal(await page.evaluate(view => !!window.testMap.getLayer(`territory-simulation-${view}-halo`), view), false, 'agency comparison rings are removed');
+      }
+      await page.getByText('Carregando visual do mapa...', { exact: true }).waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => !window.testMap.isMoving());
+      await page.screenshot({ path: `tmp/territory-simulation-palette-${label === 'Atual' ? 'current' : 'proposed'}.png`, animations: 'disabled' });
+      const selected = await page.evaluate(() => {
+        const m = window.testMap, store = m.getSource('region-overlay-lojas').serialize().data.features.find(feature => String(feature.properties.chave_loja).endsWith('1'));
+        const camera = { center: m.getCenter().toArray(), zoom: m.getZoom() };
+        m.jumpTo({ center: store.geometry.coordinates, zoom: 16 });
+        return { position: store.geometry.coordinates, camera };
+      });
+      await page.waitForFunction(position => {
+        const m = window.testMap;
+        return !m.isMoving() && m.getZoom() >= 15.9 && m.queryRenderedFeatures(m.project(position), { layers: ['region-overlay-lojas-cir'] }).length > 0;
+      }, selected.position);
+      const click = await page.evaluate(position => {
+        const m = window.testMap, point = m.project(position);
+        const box = m.getCanvas().getBoundingClientRect();
+        return { x: box.left + point.x, y: box.top + point.y };
+      }, selected.position);
+      await page.mouse.click(click.x, click.y);
+      await page.waitForFunction(() => window.testMap.getSource('selected-overlay-loja').serialize().data.features.length === 1);
+      assert.equal(await page.evaluate(() => window.testMap.getLayoutProperty('selected-overlay-loja-halo', 'visibility')), 'visible', 'selected stores retain their original selection halo');
+      await page.evaluate(camera => window.testMap.jumpTo(camera), selected.camera);
+    }
+    await controls.getByRole('button', { name: 'Comparar', exact: true }).click();
+    for (const view of ['current', 'proposed']) assert.equal(await page.evaluate(view => !!window.testMap.getLayer(`territory-simulation-${view}-halo`), view), false);
+    assert.doesNotMatch(await controls.innerText(), /Contornos nas agências indicam mudança de responsável/);
+    assert.deepEqual(await businessPaint(), originalPaint);
+    assert.deepEqual(errors, []);
+    console.log('PASS: desktop current/proposed portfolio palettes match areas and seat pins; agency/store colors and marker shapes retained; comparison rings and explanatory text removed, selection halo preserved.');
+    return;
+  }
+  if (process.argv[4] === 'configuration-collapse-only') {
+    await panel.getByRole('button', { name: 'Simular redistribuição', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Simular redistribuição de carteira', exact: true });
+    const config = dialog.getByRole('complementary', { name: 'Configuração da simulação', exact: true });
+    const show = dialog.getByRole('button', { name: 'Mostrar configurações da simulação', exact: true });
+    const hide = dialog.getByRole('button', { name: 'Recolher configurações da simulação', exact: true });
+    const run = dialog.getByRole('button', { name: 'Simular', exact: true });
+    const radius = dialog.getByRole('textbox', { name: 'Raio máximo (km)', exact: true });
+    const results = dialog.getByRole('region', { name: 'Resultado da simulação', exact: true });
+    await dialog.getByText('2 selecionados', { exact: true }).waitFor();
+    await radius.fill('1500');
+    await dialog.getByRole('button', { name: 'Trx. contábeis', exact: true }).click();
+    const initialWidth = (await results.boundingBox()).width;
+    await run.click();
+    await config.waitFor({ state: 'hidden' });
+    assert.equal(await show.getAttribute('aria-expanded'), 'false');
+    assert.equal(await show.evaluate(element => element === document.activeElement), true, 'keyboard focus stays on a visible control');
+    assert.ok((await results.boundingBox()).width >= initialWidth + 299, 'results take the former sidebar space');
+    await dialog.getByRole('button', { name: 'Cancelar cálculo', exact: true }).click();
+    await config.waitFor(); assert.equal(await radius.inputValue(), '1500');
+    assert.equal(await page.evaluate(() => window.testSimulationWorkers[0].terminated), true);
+    await radius.fill('-1');
+    await page.evaluate(() => { window.testHoldSimulation = false; });
+    await run.click();
+    await dialog.getByRole('alert').waitFor(); await config.waitFor();
+    assert.equal(await radius.inputValue(), '-1', 'failed calculations reopen the retained settings');
+    await radius.fill('1500');
+    await page.evaluate(() => { window.testHoldSimulation = true; });
+    await run.click(); await config.waitFor({ state: 'hidden' });
+    await show.click(); await config.waitFor();
+    assert.equal(await radius.inputValue(), '1500');
+    assert.equal(await dialog.getByRole('button', { name: 'Trx. contábeis', exact: true }).getAttribute('aria-pressed'), 'true');
+    await hide.click();
+    await page.evaluate(() => window.testSimulationWorkers.at(-1).resume());
+    await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).waitFor();
+    await config.waitFor({ state: 'hidden' });
+    const summary = await dialog.locator('.territory-simulation__summary').innerText();
+    for (const width of process.argv[5] === 'desktop-only' ? [1440] : [1440, 800, 390, 320]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await config.waitFor({ state: 'hidden' });
+      await page.waitForFunction(width => Math.abs(document.querySelector('.territory-simulation').getBoundingClientRect().width - (width - (width <= 700 ? 16 : 32))) < 1, width);
+      assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true, `collapsed result fits ${width}px`);
+      const bodyBox = await dialog.locator('.territory-simulation__body').boundingBox();
+      const resultBox = await results.boundingBox();
+      assert.ok(resultBox.width >= bodyBox.width - 2, `no sidebar gutter at ${width}px: result ${resultBox.width}, body ${bodyBox.width}`);
+      await page.screenshot({ path: `tmp/territory-simulation-collapsed-${width}.png`, animations: 'disabled' });
+      await show.focus(); await page.keyboard.press('Enter'); await config.waitFor();
+      assert.equal(await hide.getAttribute('aria-expanded'), 'true');
+      assert.equal(await radius.inputValue(), '1500');
+      assert.equal(await dialog.locator('.territory-simulation__summary').innerText(), summary);
+      assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true, `expanded settings fit ${width}px`);
+      await page.screenshot({ path: `tmp/territory-simulation-settings-${width}.png`, animations: 'disabled' });
+      await hide.click();
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await dialog.getByRole('button', { name: 'Mapa', exact: true }).click();
+    await dialog.locator('.territory-comparison-map').waitFor();
+    await config.waitFor({ state: 'hidden' });
+    await show.click(); await config.waitFor();
+    assert.equal(await radius.inputValue(), '1500', 'settings can also be reopened from the map tab');
+    await hide.click();
+    await dialog.getByRole('button', { name: 'Resumo', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Visualizar no mapa', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.getByRole('region', { name: 'Visualização da redistribuição', exact: true }).getByRole('button', { name: 'Voltar à simulação', exact: true }).click();
+    await dialog.waitFor(); await config.waitFor({ state: 'hidden' });
+    assert.equal(await dialog.locator('.territory-simulation__summary').innerText(), summary, 'map round-trip preserves the result and collapsed settings');
+    assert.equal(await page.evaluate(() => window.testSimulationWorkers.length), 3, 'toggling the sidebar never recalculates');
+    assert.equal(simulationRequests, 1, 'toggling the sidebar never reloads the inputs');
+    assert.deepEqual(errors, []);
+    console.log(`PASS: immediate config collapse, full-width results, keyboard restore, preserved criteria/results, cancellation, error recovery and ${process.argv[5] === 'desktop-only' ? 'desktop 1440px' : '1440/800/390/320px'} layouts.`);
+    return;
+  }
+  if (process.argv[4] === 'territory-palette-only') {
+    await toggle.click();
+    await page.waitForFunction(() => window.testMap?.getSource('territory-areas')?.serialize().data.features.length === 24
+      && window.testMap?.getSource('region-overlay-supervisores')?.serialize().data.features.length === 24);
+    const readColors = () => page.evaluate(() => {
+      const m = window.testMap, areas = m.getSource('territory-areas').serialize().data.features;
+      const seats = m.getSource('region-overlay-supervisores').serialize().data.features;
+      return { colors: Object.fromEntries(areas.map(area => [area.properties.chave_supervisao, area.properties.compare_color])),
+        matching: seats.every(seat => areas.find(area => area.properties.chave_supervisao === seat.properties.chave_entidade)?.properties.compare_color === seat.properties.seat_color),
+        opacity: m.getPaintProperty('territory-fill', 'fill-opacity') };
+    });
+    const original = await readColors();
+    assert.equal(original.matching, true); assert.equal(original.opacity, .30);
+    assert.equal(new Set(Object.values(original.colors)).size, 20, 'use the entire expanded palette before repeating a color');
+    await panel.getByRole('checkbox', { name: 'Exibir GERÊNCIA 1 no mapa', exact: true }).locator('..').click();
+    await page.waitForFunction(() => window.testMap.getSource('territory-areas').serialize().data.features.length === 23);
+    const filtered = await readColors();
+    for (const [key, color] of Object.entries(filtered.colors)) assert.equal(color, original.colors[key]);
+    await panel.getByRole('button', { name: 'Selecionar todos', exact: true }).click();
+    await page.waitForFunction(() => window.testMap.getSource('territory-areas').serialize().data.features.length === 24 && !window.testMap.isMoving());
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 1000 });
+      if (width === 390) await panel.getByRole('button', { name: 'Minimizar território', exact: true }).click();
+      await page.getByText('Carregando visual do mapa...', { exact: true }).waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => !window.testMap.isMoving()
+        && window.testMap.queryRenderedFeatures({ layers: ['region-overlay-supervisores-cir'] }).length === 24);
+      await page.screenshot({ path: `tmp/territory-palette-${width}.png`, animations: 'disabled' });
+    }
+    assert.deepEqual(errors, []);
+    console.log('PASS: 24 formerly identical territory colors, stronger fill, matching commercial seats, stable selection and desktop/mobile rendering.');
+    return;
+  }
   if (process.argv[4] === 'seat-move-limit-only') {
     await panel.getByRole('button', { name: 'Simular redistribuição', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Simular redistribuição de carteira', exact: true });
@@ -220,6 +480,7 @@ try {
     const summary = workbook.getWorksheet('Resumo'), indicators = new Map(summary.getRows(2, summary.rowCount - 1).map(row => [row.getCell(1).value, row.getCell(3).value]));
     assert.equal(indicators.get('Distância máxima da troca de sede (km · linha reta)'), 0);
     assert.equal(indicators.get('Sedes alteradas'), 0); assert.equal(seatDirectionsCalls.length, 0);
+    await showSimulationConfiguration(dialog);
     await limit.fill('12,5'); await dialog.getByRole('button', { name: 'Como a redistribuição é calculada', exact: true }).click();
     const help = page.getByRole('dialog', { name: 'Como funciona a redistribuição', exact: true });
     await help.getByText('Troca de sede: até 12,5 km em linha reta da sede atual.', { exact: true }).waitFor();
@@ -227,6 +488,7 @@ try {
     await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
     await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).waitFor();
     await page.screenshot({ path: 'tmp/territory-seat-limit-desktop.png', animations: 'disabled' });
+    await showSimulationConfiguration(dialog);
     await relocate.click(); assert.equal(await limit.count(), 0);
     await relocate.click(); assert.equal(await limit.inputValue(), '12,5'); await limit.fill('');
     await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
@@ -260,6 +522,42 @@ try {
   const missing = panel.getByRole('region', { name: 'Raio de atuação de SEM COORDENADAS', exact: true });
   assert.equal(await missing.locator('dd').allTextContents().then(values => values.join('')), '———');
   await toggle.click(); await waitCounts(3, 0);
+  if (process.argv[4] === 'commercial-seats-only') {
+    const waitSeats = keys => page.waitForFunction(keys => {
+      const features = window.testMap?.getSource('region-overlay-supervisores')?.serialize().data.features;
+      return features && JSON.stringify(features.map(feature => feature.properties.chave_entidade).sort()) === JSON.stringify(keys);
+    }, keys);
+    await waitSeats([1, 2]);
+    await page.waitForFunction(() => window.testMap?.getSource('territory-areas')?.serialize().data.features.length === 3);
+    const checkColors = () => page.evaluate(() => {
+      const m = window.testMap, seats = m.getSource('region-overlay-supervisores').serialize().data.features;
+      const areas = m.getSource('territory-areas').serialize().data.features;
+      return seats.every(seat => seat.properties.kind === 'supervisor' && seat.properties.commercial_level === 'supervisor'
+        && seat.properties.seat_color === areas.find(area => area.properties.chave_supervisao === seat.properties.chave_entidade)?.properties.compare_color);
+    });
+    assert.equal(await checkColors(), true);
+    assert.equal(await page.evaluate(() => window.testMap.getLayer('region-overlay-supervisores-cir').type), 'circle');
+    await panel.getByRole('checkbox', { name: 'Exibir BALSAS - MA no mapa', exact: true }).locator('..').click();
+    await waitSeats([1]);
+    await panel.getByRole('button', { name: 'Selecionar todos', exact: true }).click(); await waitSeats([1, 2]);
+    await page.waitForFunction(() => !window.testMap.isMoving()
+      && window.testMap.queryRenderedFeatures({ layers: ['region-overlay-supervisores-cir'] }).some(feature => feature.properties.chave_entidade === 1));
+    await page.evaluate(() => {
+      const m = window.testMap, feature = m.getSource('region-overlay-supervisores').serialize().data.features[0];
+      const point = m.project(feature.geometry.coordinates);
+      m.fire('click', { point, lngLat: m.unproject(point), originalEvent: new MouseEvent('click') });
+    });
+    await panel.getByRole('button', { name: 'Desselecionar BARREIRAS-CENTRO no mapa', exact: true }).waitFor();
+    await waitSeats([1]);
+    await panel.getByRole('button', { name: 'Desselecionar BARREIRAS-CENTRO no mapa', exact: true }).click(); await waitSeats([1, 2]);
+    await page.screenshot({ path: 'tmp/territory-commercial-seats.png', animations: 'disabled' });
+    await toggle.click(); await waitSeats([]);
+    await toggle.click(); await waitSeats([1, 2]); assert.equal(await checkColors(), true);
+    await panel.getByRole('button', { name: 'Limpar', exact: true }).click(); await waitSeats([]);
+    assert.deepEqual(errors, []);
+    console.log('PASS: existing supervisor markers show commercial seats in territory colors, follow selection/focus and clear with the bulk toggle.');
+    return;
+  }
   assert.equal(await agencyToggle.getAttribute('aria-pressed'), 'false');
   await agencyToggle.click(); await waitCounts(3, 2);
   assert.equal(await toggle.getAttribute('aria-checked'), 'true');
@@ -332,7 +630,7 @@ try {
   await page.getByRole('menuitemcheckbox', { name: 'SUL', exact: true }).click();
   await waitKeys([1, 2, 3]); await waitCounts(3, 2);
   assert.equal(await commercial.innerText(), 'Todos', 'changing regions resets the dependent coordination selection');
-  await page.getByRole('menuitemcheckbox', { name: 'Todos', exact: true }).click();
+  await page.getByRole('menu', { name: 'Gerente de Gestão', exact: true }).getByRole('menuitemcheckbox', { name: 'Todos', exact: true }).click();
   await page.keyboard.press('Escape');
   assert.equal(await management.innerText(), 'Todos');
   for (const width of layoutWidths) {
@@ -431,31 +729,38 @@ try {
     await summary.waitFor();
     assert.deepEqual(await summary.getByRole('rowheader', { name: 'Estados com sede', exact: true }).locator('..').getByRole('cell').allTextContents(), ['2', '2', 'Sem variação']);
     assert.deepEqual(await summary.getByRole('rowheader', { name: 'Gerentes com mudança de estado da sede', exact: true }).locator('..').getByRole('cell').allTextContents(), ['0', '1', '+1']);
-    await summary.getByRole('button', { name: 'Estados com sede', exact: true }).click();
-    const explorer = dialog.getByRole('region', { name: 'Distribuição por estado da sede', exact: true });
+    await summary.getByRole('rowheader', { name: 'Estados com sede', exact: true }).locator('..').getByRole('cell').nth(1).click();
+    const details = page.getByRole('dialog', { name: 'Estados com sede', exact: true });
+    const explorer = details.getByRole('region', { name: 'Distribuição por estado da sede', exact: true });
     const states = explorer.getByRole('region', { name: 'Gerentes por estado antes e depois', exact: true });
     assert.match(await explorer.innerText(), /1 gerente mudaria de estado/);
     await explorer.getByRole('button', { name: 'Bahia · BA', exact: true }).waitFor();
     assert.deepEqual(await states.getByRole('rowheader', { name: 'Bahia · BA', exact: true }).locator('..').getByRole('cell').allTextContents(), ['1 → 0', '1 → 0', '2 → 0']);
     assert.deepEqual(await states.getByRole('rowheader', { name: 'Ceará · CE', exact: true }).locator('..').getByRole('cell').allTextContents(), ['0 → 1', '0 → 1', '0 → 2']);
     await explorer.screenshot({ path: 'tmp/territory-states-distribution-desktop.png', animations: 'disabled' });
-    await explorer.getByRole('button', { name: 'Bahia · BA', exact: true }).click();
+    assert.equal(await states.locator('tbody td').first().evaluate(element => getComputedStyle(element).textAlign), 'center');
+    await states.getByRole('rowheader', { name: 'Bahia · BA', exact: true }).locator('..').getByRole('cell').first().click();
     const member = explorer.getByRole('button', { name: 'Detalhar gerência BARREIRAS-CENTRO por estado', exact: true });
-    assert.match(await member.innerText(), /BA\s+CE/); assert.match(await member.innerText(), /Muda de estado/);
+    assert.deepEqual(await member.locator('.territory-state-seat-uf').allTextContents(), ['BA', 'CE']); assert.match(await member.innerText(), /Muda de estado/);
+    for (const width of [1440, 800, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await details.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true, `state detail fits ${width}px`);
+      assert.equal(await explorer.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true, `state contents fit ${width}px`);
+      await page.screenshot({ path: `tmp/territory-state-layout-${width}.png`, animations: 'disabled' });
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await member.click();
-    const focused = page.getByRole('dialog', { name: 'Gerência BARREIRAS-CENTRO', exact: true });
-    const rail = focused.getByRole('complementary', { name: 'Navegação das gerências', exact: true });
-    const returnStates = rail.getByRole('button', { name: 'Voltar à distribuição por estado', exact: true });
-    const returnBox = await returnStates.boundingBox(), railBox = await rail.boundingBox();
-    assert.ok(returnBox.x >= railBox.x && returnBox.x + returnBox.width <= railBox.x + railBox.width + 1, 'state return belongs inside the sidebar, not a separate column');
-    assert.ok(returnBox.y < (await rail.getByRole('button', { name: 'Todas as gerências', exact: true }).boundingBox()).y, 'state return is at the top of navigation');
+    const focused = details;
+    const returnStates = focused.getByRole('button', { name: 'Voltar ao indicador', exact: true });
+    await returnStates.waitFor();
     await page.screenshot({ path: 'tmp/territory-state-return-button-desktop.png', animations: 'disabled' });
     await focused.getByRole('button', { name: 'Detalhar agência 101', exact: true }).click();
     await focused.getByRole('button', { name: 'Detalhar loja 11', exact: true }).click();
     await focused.getByRole('heading', { name: 'Classificação de produção', exact: true }).waitFor();
-    await focused.getByRole('button', { name: 'Voltar à distribuição por estado', exact: true }).click();
+    await returnStates.click();
     await member.waitFor();
     await explorer.getByRole('navigation', { name: 'Navegação dos estados da sede' }).getByRole('button', { name: 'Estados das sedes', exact: true }).click();
+    assert.equal(await details.locator('.territory-summary-dialog__body').evaluate(element => element.scrollTop), 0, 'state navigation restores the heading');
     await explorer.getByRole('button', { name: 'Pernambuco · PE', exact: true }).click();
     assert.match(await explorer.innerText(), /Troca de sede no mesmo estado/);
     await explorer.getByRole('checkbox', { name: 'Somente mudanças de estado', exact: true }).check();
@@ -464,6 +769,46 @@ try {
     assert.equal(await explorer.locator('.territory-state-members>button').count(), 1);
     await explorer.screenshot({ path: 'tmp/territory-states-moves-desktop.png', animations: 'disabled' });
     await explorer.getByRole('navigation', { name: 'Navegação dos estados da sede' }).getByRole('button', { name: 'Resumo', exact: true }).click();
+    await details.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Estados com sede');
+    assert.equal(await summary.getByRole('button', { name: 'Estados com sede', exact: true }).evaluate(element => element === document.activeElement), true, 'focus returns to the indicator');
+    const openIndicator = async label => {
+      await summary.getByRole('rowheader', { name: label, exact: true }).locator('..').getByRole('cell').last().click();
+      const modal = page.getByRole('dialog', { name: label, exact: true }); await modal.waitFor(); return modal;
+    };
+    const seats = await openIndicator('Sedes alteradas');
+    assert.equal(await seats.getByRole('button', { name: 'Nova sede', exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await seats.locator('.tm-manager-table tbody tr').count(), Number(await seats.locator('.territory-summary-dialog__totals dd').nth(1).innerText()));
+    assert.equal(await seats.locator('.tm-manager-table .tm-tabular-rows dd').first().evaluate(element => getComputedStyle(element).textAlign), 'center');
+    for (const width of [1440, 800, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await seats.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true, `indicator modal fits ${width}px`);
+      await page.screenshot({ path: `tmp/territory-summary-seats-modal-${width}.png`, animations: 'disabled' });
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.keyboard.press('Escape'); await seats.waitFor({ state: 'hidden' });
+    for (const [label, count] of [['Agências participantes', 2], ['Lojas ativas participantes', 3]]) {
+      const units = await openIndicator(label);
+      assert.equal(await units.locator('.territory-summary-units tbody tr').count(), count);
+      await units.getByRole('textbox', { name: 'Buscar unidades do indicador', exact: true }).fill('sem resultado');
+      assert.equal(await units.locator('.territory-summary-units tbody tr').count(), 0);
+      await units.getByRole('textbox', { name: 'Buscar unidades do indicador', exact: true }).fill('');
+      await units.locator('.territory-summary-units tbody tr td').first().click();
+      await units.getByRole('button', { name: 'Voltar ao indicador', exact: true }).waitFor();
+      await units.getByRole('button', { name: 'Voltar ao indicador', exact: true }).click();
+      assert.equal(await units.locator('.territory-summary-units tbody tr').count(), count);
+      await page.keyboard.press('Escape'); await units.waitFor({ state: 'hidden' });
+    }
+    const labels = await summary.locator('tbody th button').allTextContents();
+    for (const label of labels) {
+      await summary.getByRole('button', { name: label, exact: true }).focus(); await page.keyboard.press('Enter');
+      const modal = page.getByRole('dialog', { name: label, exact: true }); await modal.waitFor();
+      await modal.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+      await page.waitForFunction(() => document.querySelector('.territory-summary-dialog')?.contains(document.activeElement));
+      assert.equal(await modal.locator('.territory-summary-dialog__totals dd').count(), 2);
+      await page.keyboard.press('Escape'); await modal.waitFor({ state: 'hidden' });
+      await page.waitForFunction(label => document.activeElement?.textContent === label, label);
+    }
     const downloaded = page.waitForEvent('download'); await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).click();
     await (await downloaded).saveAs('tmp/territory-states-summary.xlsx');
     const Excel = await import('exceljs'), workbook = new (Excel.default ?? Excel).Workbook(); await workbook.xlsx.readFile('tmp/territory-states-summary.xlsx');
@@ -472,10 +817,10 @@ try {
     assert.equal(rows.find(row => row.getCell(1).value === 'Gerentes com mudança de estado da sede').getCell(3).value, 1);
     assert.equal(simulationRequests, 1, 'investigative navigation never recalculates or refetches the simulation');
     assert.deepEqual(errors, []);
-    console.log('PASS: desktop state counts, cross-state and same-state distinction, state→manager→agency→store drilldown and return, state-flow reconciliation, filters and Excel parity.');
+    console.log('PASS: full-row and keyboard indicator modals, state→manager→agency→store and return, new-seat filter, units/search, centered numeric columns, 1440/800/390/320px layouts, focus restoration and Excel parity.');
     return;
   }
-  if (process.argv[4] === 'summary-only') {
+  if (['summary-only', 'unit-portfolios-only'].includes(process.argv[4])) {
     for (const name of ['Prioridade de equilíbrio', 'Preservar carteira atual']) {
       await dialog.getByRole('slider', { name, exact: true }).focus(); await page.keyboard.press('Home');
     }
@@ -483,13 +828,33 @@ try {
     const summaryTable = dialog.getByRole('region', { name: 'Comparação das principais métricas', exact: true });
     await summaryTable.waitFor();
     assert.deepEqual(await summaryTable.getByRole('columnheader').allTextContents(), ['Indicador', 'Atual', 'Proposta', 'Variação']);
-    assert.equal(await summaryTable.locator('tbody td').first().evaluate(element => getComputedStyle(element).textAlign), 'right');
+    assert.equal(await summaryTable.locator('tbody td').first().evaluate(element => getComputedStyle(element).textAlign), 'center');
     const downloaded = page.waitForEvent('download');
     await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).click();
     await (await downloaded).saveAs('tmp/territory-summary-desktop.xlsx');
     const Excel = await import('exceljs'), workbook = new (Excel.default ?? Excel).Workbook();
     await workbook.xlsx.readFile('tmp/territory-summary-desktop.xlsx');
     const pageSummary = workbook.getWorksheet('Resumo');
+    const storeBalance = dialog.getByRole('region', { name: 'Equilíbrio de lojas por gerente', exact: true });
+    await storeBalance.waitFor();
+    const balanceTable = storeBalance.getByRole('region', { name: 'Comparação do equilíbrio de lojas', exact: true });
+    const balanceLabels = ['Média de lojas por gerente', 'Faixa orientativa · mínimo de lojas', 'Faixa orientativa · máximo de lojas',
+      'Menor carteira (lojas)', 'Maior carteira (lojas)', 'Gerentes abaixo da faixa', 'Gerentes acima da faixa'];
+    for (const label of balanceLabels) {
+      const excel = pageSummary.getRows(2, pageSummary.rowCount - 1).find(row => row.getCell(1).value === label);
+      assert.ok(excel, `exported store-balance indicator: ${label}`);
+      const visible = balanceTable.getByRole('rowheader', { name: label, exact: true }).locator('..');
+      assert.deepEqual(await visible.getByRole('cell').allTextContents(), [2, 3].map(column =>
+        excel.getCell(column).value.toLocaleString('pt-BR', { maximumFractionDigits: 1 })), label);
+    }
+    assert.equal(await balanceTable.getByRole('rowheader', { name: 'Média de lojas por gerente', exact: true }).locator('..').getByRole('cell').last().textContent(), '1,5');
+    await storeBalance.locator('summary').focus(); await page.keyboard.press('Enter');
+    assert.equal(await storeBalance.locator('details').getAttribute('open') != null, true);
+    assert.equal(await storeBalance.getByRole('listitem').count(), 2, 'both indivisible portfolios stay outside the orientative band without blocking the simulation');
+    await storeBalance.getByText('BARREIRAS-CENTRO', { exact: true }).waitFor();
+    await storeBalance.getByText('BALSAS - MA', { exact: true }).waitFor();
+    assert.equal(await storeBalance.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
+    await storeBalance.screenshot({ path: 'tmp/territory-soft-balance-desktop.png', animations: 'disabled' });
     const labels = ['Índice de equilíbrio', 'Gerentes participantes', 'Agências participantes', 'Lojas ativas participantes', 'Distância média (km)', 'Distância máxima (km)', 'Agências movidas', 'Sedes alteradas'];
     for (const label of labels) {
       const excel = pageSummary.getRows(2, pageSummary.rowCount - 1).find(row => row.getCell(1).value === label);
@@ -503,6 +868,16 @@ try {
     await dialog.getByRole('button', { name: 'Gerentes', exact: true }).click();
     await dialog.getByRole('button', { name: 'Resumo', exact: true }).click();
     assert.equal(await summaryTable.isVisible(), true);
+    await summaryTable.getByRole('rowheader', { name: 'Sedes alteradas', exact: true }).locator('..').getByRole('cell').nth(1).click();
+    const unchangedSeats = page.getByRole('dialog', { name: 'Sedes alteradas', exact: true });
+    await unchangedSeats.getByText('Nenhuma gerência encontrada para esses filtros.', { exact: true }).waitFor();
+    assert.equal(await unchangedSeats.locator('.tm-manager-table tbody tr').count(), 0);
+    await unchangedSeats.getByRole('button', { name: 'Close', exact: true }).click(); await unchangedSeats.waitFor({ state: 'hidden' });
+    await summaryTable.getByRole('rowheader', { name: 'Agências movidas', exact: true }).locator('..').getByRole('cell').last().click();
+    const movedAgencies = page.getByRole('dialog', { name: 'Agências movidas', exact: true });
+    assert.equal(await movedAgencies.locator('.territory-summary-units tbody tr').count(), 2);
+    await movedAgencies.getByRole('button', { name: 'Close', exact: true }).click(); await movedAgencies.waitFor({ state: 'hidden' });
+    if (process.argv[4] === 'unit-portfolios-only') await runUnitPortfolioFlow({ page, summaryTable, simulationRequests: () => simulationRequests });
     await dialog.getByRole('region', { name: 'Resumo comparativo da simulação', exact: true }).screenshot({ path: 'tmp/territory-summary-table-desktop.png', animations: 'disabled' });
     assert.deepEqual(errors, []);
     console.log('PASS: desktop summary table, exact Excel current/proposed parity, numeric deltas/trends, production, tab navigation and export.');
@@ -515,7 +890,7 @@ try {
     await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
     await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).waitFor();
     const summary = await dialog.locator('.territory-simulation__summary').innerText();
-    await dialog.getByRole('button', { name: 'Movimentações', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Gerentes', exact: true }).click();
     await dialog.getByRole('button', { name: 'Visualizar no mapa', exact: true }).click();
     await dialog.waitFor({ state: 'hidden' });
     const controls = page.getByRole('region', { name: 'Visualização da redistribuição', exact: true });
@@ -532,7 +907,8 @@ try {
     await controls.getByRole('button', { name: 'Voltar à simulação', exact: true }).click();
     await dialog.waitFor();
     assert.equal(await dialog.locator('.territory-simulation__summary').innerText(), summary);
-    assert.equal(await dialog.locator('.territory-simulation__move').count(), 2, 'the previous movements tab is restored');
+    assert.equal(await dialog.getByRole('navigation', { name: 'Visualização da simulação' }).getByRole('button', { name: 'Gerentes', exact: true }).getAttribute('aria-pressed'), 'true', 'the previous managers tab is restored');
+    await showSimulationConfiguration(dialog);
     assert.equal(await dialog.getByRole('slider', { name: 'Prioridade de equilíbrio', exact: true }).inputValue(), '0');
     await dialog.getByRole('button', { name: 'Gerentes', exact: true }).click();
     await dialog.getByRole('textbox', { name: 'Buscar gerência na simulação', exact: true }).fill('barreiras');
@@ -602,11 +978,11 @@ try {
     assert.equal(await table.locator('tbody tr').count(), 0);
     await seatFilters.getByRole('button', { name: /^Todas/ }).click();
     const ordering = analysis.getByRole('combobox', { name: 'Ordenar impacto regional', exact: true });
-    for (const name of ['Mais trocas de sede', 'Maior km de carro · sedes', 'Menor km de carro · sedes']) {
+    for (const name of ['Mais trocas de sede', 'Maior distância · sedes', 'Menor distância · sedes']) {
       await ordering.click(); await page.getByRole('option', { name, exact: true }).click();
       assert.match(await table.locator('tbody tr').first().innerText(), /BARREIRAS-CENTRO/);
     }
-    const sortHeading = table.getByRole('button', { name: 'Ordenar sedes por km de carro', exact: true });
+    const sortHeading = table.getByRole('button', { name: 'Ordenar sedes por distância', exact: true });
     await sortHeading.click(); assert.equal(await sortHeading.locator('..').getAttribute('aria-sort'), 'descending');
     await sortHeading.click(); assert.equal(await sortHeading.locator('..').getAttribute('aria-sort'), 'ascending');
     for (const width of [1440, 800, 390, 320]) {
@@ -692,28 +1068,28 @@ try {
     await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
     await dialog.getByRole('button', { name: 'Análise regional', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('.tri-export')?.disabled === false);
-    assert.match(await analysis.locator('.tri-road-summary').innerText(), /1 de 2 rotas calculadas/);
-    assert.match(await analysis.locator('.tri-road-summary').innerText(), /123,5 km/);
+    assert.match(await analysis.locator('.tri-road-summary').innerText(), /2 de 2 distâncias calculadas/);
+    assert.match(await analysis.locator('.tri-road-summary').innerText(), /carro e linha reta/);
     await analysis.getByRole('button', { name: 'Ver trocas de sede por gerência', exact: true }).click();
     const seatRows = analysis.locator('.tri-seat-list>button');
     assert.equal(await seatRows.count(), 2);
     assert.match(await seatRows.first().innerText(), /BARREIRAS-CENTRO/);
-    assert.match(await seatRows.last().innerText(), /Rota indisponível/);
+    assert.match(await seatRows.last().innerText(), /linha reta/);
     failSeatDirections = false;
     await analysis.getByRole('button', { name: 'Tentar rotas novamente', exact: true }).click();
-    await analysis.locator('.tri-road-summary').getByText(/2 de 2 rotas calculadas/).waitFor();
+    await analysis.locator('.tri-road-summary').getByText(/2 de 2 distâncias calculadas/).waitFor();
     await page.waitForFunction(() => document.querySelector('.tri-export')?.disabled === false);
-    assert.match(await analysis.locator('.tri-road-summary').innerText(), /2 de 2 rotas calculadas/);
+    assert.match(await analysis.locator('.tri-road-summary').innerText(), /2 de 2 distâncias calculadas/);
     assert.match(await analysis.locator('.tri-road-summary').innerText(), /358 km/);
     assert.equal(seatDirectionsCalls.length, 3, 'retry reuses the successful driving route');
     assert.equal(await seatRows.count(), 2);
     assert.match(await seatRows.first().innerText(), /BALSAS - MA/);
     const seatOrder = analysis.getByRole('combobox', { name: 'Ordenar trocas de sede', exact: true });
-    await seatOrder.click(); await page.getByRole('option', { name: 'Menor km de carro', exact: true }).click();
+    await seatOrder.click(); await page.getByRole('option', { name: 'Menor distância', exact: true }).click();
     assert.match(await seatRows.first().innerText(), /BARREIRAS-CENTRO/);
     await seatOrder.click(); await page.getByRole('option', { name: 'Nome A–Z', exact: true }).click();
     assert.match(await seatRows.first().innerText(), /BALSAS - MA/);
-    await seatOrder.click(); await page.getByRole('option', { name: 'Maior km de carro', exact: true }).click();
+    await seatOrder.click(); await page.getByRole('option', { name: 'Maior distância', exact: true }).click();
     assert.match(await seatRows.first().innerText(), /234,6 km/);
     for (const width of [1440, 800, 390, 320]) {
       await page.setViewportSize({ width, height: 900 }); await seatOrder.scrollIntoViewIfNeeded();
@@ -789,6 +1165,7 @@ try {
     assert.equal(rows.find(row => row.getCell(1).value === 'Máximo de gerências solicitado (participantes)').getCell(3).value, 1);
     assert.match(rows.find(row => row.getCell(1).value === 'Raio máximo (km)').getCell(2).value, /Orientativo/);
     assert.equal(rows.find(row => row.getCell(1).value === 'Transferências entre Gestões').getCell(3).value, 'Permitidas');
+    await showSimulationConfiguration(dialog);
     await dialog.getByRole('combobox', { name: 'Definir equipe por', exact: true }).click();
     await page.getByRole('option', { name: 'Redução da equipe (%)', exact: true }).click();
     const percent = dialog.getByRole('spinbutton', { name: 'Redução da equipe (%)', exact: true });
@@ -802,7 +1179,7 @@ try {
     await dialog.getByRole('button', { name: 'Visualizar no mapa', exact: true }).click();
     const controls = page.getByRole('region', { name: 'Visualização da redistribuição', exact: true });
     await controls.getByRole('button', { name: 'Voltar à simulação', exact: true }).click();
-    await dialog.waitFor(); assert.equal(await percent.inputValue(), '50');
+    await dialog.waitFor(); await showSimulationConfiguration(dialog); assert.equal(await percent.inputValue(), '50');
     assert.match(await dialog.locator('.territory-simulation__summary').innerText(), /2 → 1/);
     await dialog.getByRole('button', { name: 'Como a redistribuição é calculada', exact: true }).click();
     const help = page.getByRole('dialog', { name: 'Como funciona a redistribuição', exact: true });
@@ -824,6 +1201,7 @@ try {
     assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
     await page.screenshot({ path: 'tmp/territory-productive-result-1440.png', animations: 'disabled' });
     // Clearing all participants must not throw while the percentage preview is visible.
+    await showSimulationConfiguration(dialog);
     await dialog.getByRole('button', { name: 'Limpar', exact: true }).click();
     assert.equal(await dialog.getByRole('button', { name: 'Simular', exact: true }).isDisabled(), true);
     assert.deepEqual(errors, []);
@@ -849,9 +1227,9 @@ try {
     const seats = workbook.getWorksheet('Sedes'), headers = new Map(); seats.getRow(1).eachCell((cell, column) => headers.set(String(cell.value), column));
     const firstSeat = seats.getRow(2), secondSeat = seats.getRow(3);
     assert.equal(firstSeat.getCell(headers.get('Situação da sede')).value, 'Trocada');
-    assert.equal(firstSeat.getCell(headers.get('Distância da troca de sede (km · carro)')).value, 123.45);
+    assert.equal(firstSeat.getCell(headers.get('Distância da troca de sede (km)')).value, 123.45);
     assert.equal(secondSeat.getCell(headers.get('Situação da sede')).value, 'Mantida');
-    assert.equal(secondSeat.getCell(headers.get('Distância da troca de sede (km · carro)')).value, null);
+    assert.equal(secondSeat.getCell(headers.get('Distância da troca de sede (km)')).value, null);
     assert.equal(seatDirectionsCalls.length, 1, 'export calculates changed-seat driving km before opening the map');
     await dialog.getByRole('button', { name: 'Visualizar no mapa', exact: true }).click();
     const controls = page.getByRole('region', { name: 'Visualização da redistribuição', exact: true });
@@ -949,32 +1327,32 @@ try {
     await page.evaluate(() => window.testMap.jumpTo({ center: [-47.5, -23.25], zoom: 7 }));
     await clickRegion([-47.5, -23.25]);
     await summary.getByRole('heading', { name: 'BALSAS - MA', exact: true }).waitFor();
-    await distance.getByText('Distância indisponível', { exact: true }).waitFor();
+    await distance.getByText('linha reta', { exact: true }).waitFor();
     assert.equal(await distance.getByText('123,5 km', { exact: true }).count(), 0, 'another manager cannot inherit the prior distance');
     failSeatDirections = false;
-    await distance.getByRole('button', { name: 'Tentar calcular distância', exact: true }).click();
+    await distance.getByRole('button', { name: 'Tentar rota de carro', exact: true }).click();
     await distance.getByText('234,6 km', { exact: true }).waitFor();
     assert.equal(seatDirectionsCalls.length, 3);
-    for (const width of [1440, 390, 320]) {
+    for (const width of process.argv[5] === 'desktop-only' ? [1440] : [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       assert.equal(await summary.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
       await distance.scrollIntoViewIfNeeded();
       await page.screenshot({ path: `tmp/territory-seat-summary-${width}.png`, animations: 'disabled' });
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: summary automatically loads driving seat-change km, shares the map cache, survives modes/toggle, isolates managers, handles failures/retry and fits 1440/390/320px.');
+    console.log(`PASS: summary automatically loads driving seat-change km, shares the map cache, survives modes/toggle, isolates managers, handles failures/retry and fits ${process.argv[5] === 'desktop-only' ? 'desktop 1440px' : '1440/390/320px'}.`);
     return;
   }
   if (process.argv[4] === 'map-focus-only') {
     const controls = page.getByRole('region', { name: 'Visualização da redistribuição', exact: true });
     const summary = page.getByRole('region', { name: 'Gerência em foco no mapa', exact: true });
     const clickRegion = async coordinates => {
-      await page.waitForFunction(() => !window.testMap.isMoving());
+      await page.waitForFunction(() => window.testMap.loaded() && !window.testMap.isMoving());
       const point = await page.evaluate(coordinates => { const map = window.testMap, p = map.project(coordinates), box = map.getCanvas().getBoundingClientRect();
         return { x: box.left + p.x, y: box.top + p.y }; }, coordinates);
       await page.mouse.click(point.x, point.y);
     };
-    const assertStores = async (before, after) => assert.deepEqual(await summary.getByRole('row', { name: /^Lojas ativas/ }).locator('th,td').allTextContents(), ['Lojas ativas', String(before), String(after)]);
+    const assertStores = async (before, after) => assert.deepEqual(await summary.getByRole('group', { name: 'Lojas ativas', exact: true }).locator('dd').allTextContents(), [String(before), String(after)]);
     for (const name of ['Prioridade de equilíbrio', 'Preservar carteira atual']) {
       await dialog.getByRole('slider', { name, exact: true }).focus(); await page.keyboard.press('Home');
     }
@@ -982,6 +1360,51 @@ try {
     await dialog.getByRole('button', { name: 'Visualizar no mapa', exact: true }).click();
     await controls.waitFor();
     assert.equal(await summary.count(), 0);
+    const clickSeat = async key => {
+      await page.waitForFunction(() => window.testMap.loaded() && !window.testMap.isMoving());
+      await page.evaluate(key => {
+        const map = window.testMap;
+        const feature = map.getSource('territory-simulation').serialize().data.features.find(feature => feature.geometry.type === 'Point' && feature.properties.chave_supervisao === key);
+        map.jumpTo({ center: feature.geometry.coordinates, zoom: 7 });
+      }, key);
+      await page.waitForFunction(key => {
+        const map = window.testMap, feature = map.getSource('territory-simulation').serialize().data.features.find(feature => feature.geometry.type === 'Point' && feature.properties.chave_supervisao === key);
+        const p = map.project(feature.geometry.coordinates);
+        return map.queryRenderedFeatures([p.x, p.y - 22], { layers: ['territory-simulation-seat-badge'] }).some(feature => feature.properties.chave_supervisao === key);
+      }, key);
+      const point = await page.evaluate(key => {
+        const map = window.testMap, feature = map.getSource('territory-simulation').serialize().data.features.find(feature => feature.geometry.type === 'Point' && feature.properties.chave_supervisao === key);
+        const p = map.project(feature.geometry.coordinates), box = map.getCanvas().getBoundingClientRect();
+        return { x: box.left + p.x, y: box.top + p.y - 22 };
+      }, key);
+      await page.mouse.click(point.x, point.y);
+    };
+    for (const mode of ['Atual', 'Proposta', 'Comparar']) {
+      await controls.getByRole('button', { name: mode, exact: true }).click();
+      await clickSeat(1);
+      assert.equal(await summary.count(), 0, 'opening a seat popup does not select its region');
+      await page.locator('.territory-seat-map-popup').getByRole('button', { name: 'Focar na região', exact: true }).click();
+      await summary.getByRole('heading', { name: 'BARREIRAS-CENTRO', exact: true }).waitFor();
+      await assertStores(2, 1);
+      await clickSeat(1);
+      await summary.getByRole('heading', { name: 'BARREIRAS-CENTRO', exact: true }).waitFor();
+      await page.locator('.territory-seat-map-popup').getByRole('button', { name: 'Focar na região', exact: true }).click();
+      await summary.getByRole('heading', { name: 'BARREIRAS-CENTRO', exact: true }).waitFor();
+      await summary.getByRole('button', { name: 'Limpar foco da gerência', exact: true }).click();
+      await summary.waitFor({ state: 'hidden' });
+    }
+    await controls.getByRole('button', { name: 'Ocultar áreas de atuação', exact: true }).click();
+    await clickSeat(2);
+    assert.equal(await summary.count(), 0);
+    await page.locator('.territory-seat-map-popup').getByRole('button', { name: 'Focar na região', exact: true }).click();
+    await summary.getByRole('heading', { name: 'BALSAS - MA', exact: true }).waitFor();
+    await clickSeat(2);
+    await page.locator('.territory-seat-map-popup').getByRole('button', { name: 'Fechar informações da sede', exact: true }).click();
+    await summary.getByRole('heading', { name: 'BALSAS - MA', exact: true }).waitFor();
+    await summary.getByRole('button', { name: 'Limpar foco da gerência', exact: true }).click();
+    await summary.waitFor({ state: 'hidden' });
+    await controls.getByRole('button', { name: 'Mostrar áreas de atuação', exact: true }).click();
+    await controls.getByRole('button', { name: 'Proposta', exact: true }).click();
     await clickRegion([-48.5, -23.25]);
     await summary.getByRole('heading', { name: 'BALSAS - MA', exact: true }).waitFor(); await assertStores(1, 2);
     assert.equal(await summary.getByRole('group', { name: 'Distância da troca de sede', exact: true }).count(), 0, 'unchanged seats have no transfer distance');
@@ -1011,19 +1434,97 @@ try {
     territoryRevision++;
     await page.evaluate(() => window.testQueryClient.refetchQueries({ queryKey: ['territories'] }));
     await assertStores(2, 1);
-    for (const [width, height] of [[1440, 1000], [800, 900], [390, 900], [320, 900], [390, 500]]) {
+    const markerIds = kind => page.evaluate(kind => window.testMap.getSource(`region-overlay-${kind}`).serialize().data.features.map(feature => String(kind === 'lojas' ? feature.properties.chave_loja : feature.properties.cod_ag)).sort(), kind);
+    const assertFilterFits = async (includeDistances = false) => {
+      await page.waitForFunction(() => !window.testMap.isMoving());
+      const layout = await page.evaluate(includeDistances => {
+        const map = window.testMap, canvas = map.getCanvas().getBoundingClientRect();
+        const summary = document.querySelector('.tm-map-focus-dock').getBoundingClientRect();
+        const controls = document.querySelector('[data-territory-preview-stack]').getBoundingClientRect();
+        const search = document.querySelector('[data-map-search-controls]').getBoundingClientRect();
+        const points = ['lojas', 'agencias'].flatMap(kind => map.getSource(`region-overlay-${kind}`).serialize().data.features)
+          .map(feature => map.project(feature.geometry.coordinates));
+        const links = includeDistances ? map.getSource('territory-simulation').serialize().data.features.filter(feature => feature.geometry.type === 'LineString') : [];
+        for (const feature of links) for (const position of feature.geometry.coordinates) points.push(map.project(position));
+        const beside = controls.left - canvas.left - 32 - 24 >= 240;
+        const top = beside ? search.bottom : Math.max(search.bottom, controls.bottom);
+        return { count: points.length, zoom: map.getZoom(), points, top, bottom: summary.top, right: controls.left, fits: points.every(point =>
+          canvas.left + point.x >= canvas.left + 16 && canvas.left + point.x <= (beside ? controls.left : canvas.right) - 16
+          && canvas.top + point.y >= top + 16 && canvas.top + point.y <= summary.top - 16) };
+      }, includeDistances);
+      assert.ok(layout.count > 0);
+      assert.ok(layout.zoom <= 10, `indicator zoom stays at a readable scale: ${JSON.stringify(layout)}`);
+      assert.ok(layout.fits, `filtered points and distance endpoints fit above the focus card: ${JSON.stringify(layout)}`);
+    };
+    for (const label of ['Agências', 'Lojas ativas', 'Distância média', 'Distância máxima', 'Crédito', 'Trx. negócios', 'Trx. contábeis', 'Ativos no equilíbrio']) {
+      for (const view of ['Atual', 'Proposta']) {
+        const button = summary.getByRole('button', { name: `Ver ${label} · ${view} no mapa`, exact: true });
+        await button.click();
+        assert.equal(await button.getAttribute('aria-pressed'), 'true');
+        assert.equal(await controls.getByRole('button', { name: view, exact: true }).getAttribute('aria-pressed'), 'true');
+        const agencies = label === 'Agências';
+        const expected = view === 'Proposta' ? [agencies ? '102' : '13'] : agencies ? ['101'] : label === 'Distância máxima' ? ['11'] : ['11', '12'];
+        await page.waitForFunction(({ agencies, expected }) => {
+          const map = window.testMap;
+          const ids = kind => map.getSource(`region-overlay-${kind}`).serialize().data.features.map(feature => String(kind === 'lojas' ? feature.properties.chave_loja : feature.properties.cod_ag)).sort();
+          return JSON.stringify(ids(agencies ? 'agencias' : 'lojas')) === JSON.stringify(expected) && ids(agencies ? 'lojas' : 'agencias').length === 0;
+        }, { agencies, expected });
+        if (label.startsWith('Distância')) {
+          await page.waitForFunction(count => window.testMap.getSource('territory-simulation').serialize().data.features.filter(feature => feature.geometry.type === 'LineString').length === count, expected.length);
+        }
+        await assertFilterFits(label.startsWith('Distância'));
+      }
+    }
+    for (const [width, height] of [[1913, 894], [800, 900], [390, 900], [320, 900]]) {
+      await page.setViewportSize({ width, height });
+      await summary.getByRole('button', { name: 'Ver Lojas ativas · Atual no mapa', exact: true }).click();
+      await page.waitForTimeout(800);
+      await assertFilterFits();
+      await summary.getByRole('button', { name: 'Ver Lojas ativas · Proposta no mapa', exact: true }).click();
+      await assertFilterFits();
+      if (width === 1913) await page.screenshot({ path: 'tmp/territory-filter-fit-desktop.png', animations: 'disabled' });
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    console.log('PASS: all current/proposed indicator points and distance endpoints fit the unobstructed viewport; store filters also fit at 1913/800/390/320px.');
+    await summary.getByRole('button', { name: 'Ver lojas boas de Crédito · Atual no mapa', exact: true }).click();
+    await page.waitForFunction(() => window.testMap.getSource('region-overlay-lojas').serialize().data.features.length === 2);
+    const beforeMinimize = await markerIds('lojas');
+    await summary.getByRole('button', { name: 'Minimizar painel da gerência', exact: true }).click();
+    await summary.getByRole('button', { name: 'Expandir painel da gerência', exact: true }).waitFor();
+    assert.equal(await summary.locator('.tm-map-focus-metric').count(), 0);
+    assert.deepEqual(await markerIds('lojas'), beforeMinimize, 'minimizing preserves the active map filter');
+    await summary.getByRole('button', { name: 'Expandir painel da gerência', exact: true }).click();
+    assert.equal(await summary.getByRole('button', { name: 'Ver lojas boas de Crédito · Atual no mapa', exact: true }).getAttribute('aria-pressed'), 'true');
+    await summary.getByRole('button', { name: 'Limpar filtro', exact: true }).click();
+    await controls.getByRole('button', { name: 'Comparar', exact: true }).click();
+    for (const [width, height] of process.argv[5] === 'desktop-only' ? [[1440, 1000]] : [[1440, 1000], [800, 900], [390, 900], [320, 900], [390, 500]]) {
       await page.setViewportSize({ width, height });
       await page.waitForFunction(() => {
         const controls = document.querySelector('[aria-label="Visualização da redistribuição"]')?.getBoundingClientRect();
         const summary = document.querySelector('[aria-label="Gerência em foco no mapa"]')?.getBoundingClientRect();
         const navigation = document.querySelector('[data-map-top-controls]')?.getBoundingClientRect();
         const search = document.querySelector('[data-map-search-controls]')?.getBoundingClientRect();
-        if (!controls || !summary || !navigation || !search) return false;
+        const surface = document.querySelector('[data-map-surface]')?.getBoundingClientRect();
+        const bottom = document.querySelector('[data-map-bottom-controls]')?.getBoundingClientRect();
+        if (!controls || !summary || !navigation || !search || !surface || !bottom) return false;
         const overlapsSearch = summary.left < search.right && summary.right > search.left && summary.top < search.bottom && summary.bottom > search.top;
-        return Math.abs(controls.width - summary.width) <= 1 && Math.abs(controls.left - summary.left) <= 1
-          && summary.top - controls.bottom >= 7 && navigation.left - controls.right >= 16 && !overlapsSearch && summary.bottom <= innerHeight;
+        return summary.left >= surface.left + 15 && summary.right <= bottom.left - 11
+          && summary.top - controls.bottom >= 7 && navigation.left - controls.right >= 16 && !overlapsSearch
+          && Math.abs(surface.bottom - summary.bottom - 28) <= 1 && summary.bottom <= innerHeight;
       });
       assert.equal(await summary.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true, `focus summary fits ${width}x${height}`);
+      if (width === 1440) {
+        const layout = await summary.evaluate(element => {
+          const identity = element.querySelector('header').getBoundingClientRect();
+          const metrics = [...element.querySelectorAll('.tm-map-focus-metric')].map(metric => metric.getBoundingClientRect());
+          const seats = element.querySelector('.tm-map-focus-seats').getBoundingClientRect();
+          return { sameRow: Math.abs(identity.top - metrics[0].top) < 1 && Math.abs(seats.top - identity.top) < 1,
+            fourColumns: new Set(metrics.slice(0, 4).map(metric => metric.left)).size === 4,
+            twoRows: metrics[4].top > metrics[0].bottom && element.scrollHeight <= element.clientHeight + 1 };
+        });
+        assert.deepEqual(layout, { sameRow: true, fourColumns: true, twoRows: true }, 'desktop matches the horizontal reference with eight indicators visible');
+        await summary.screenshot({ path: 'tmp/territory-map-focus-desktop-card.png', animations: 'disabled' });
+      }
       if (width < 768) assert.equal(await page.getByRole('button', { name: 'Reabrir Território de Atuação', exact: true }).isVisible(), false, 'the redundant mobile rail must not cover the focus card');
       await page.screenshot({ path: `tmp/territory-map-focus-${width}-${height}.png`, animations: 'disabled' });
     }
@@ -1034,7 +1535,7 @@ try {
     await controls.getByRole('button', { name: 'Encerrar prévia', exact: true }).click();
     assert.equal(await summary.count(), 0);
     assert.deepEqual(errors, []);
-    console.log('PASS: current/proposed polygon selection, one toggle in overlaps, manager before/after summary, preserved focus across modes/refresh, switching managers, keyboard clear and aligned 1440/800/390/320px layouts.');
+    console.log(`PASS: current/proposed polygon selection, manager indicator cards, preserved focus across modes/refresh, switching managers, keyboard clear and ${process.argv[5] === 'desktop-only' ? 'horizontal desktop reference at 1440px' : 'responsive 1440/800/390/320px layouts'}.`);
     return;
   }
   if (process.argv[4] === 'seat-routes-only') {
@@ -1068,11 +1569,11 @@ try {
     assert.equal(await page.evaluate(() => window.testMap.getLayoutProperty('territory-seat-routes-line', 'visibility')), 'none', 'late responses cannot re-enable routes');
     seatDirectionsGate = Promise.resolve();
     await routeToggle.check();
-    await controls.getByText(/1 rota indisponível/).waitFor(); await waitRouteCount(1);
+    await controls.getByText(/1 distância em linha reta/).waitFor(); await waitRouteCount(2);
     assert.equal(await controls.getByRole('button', { name: 'Encerrar prévia', exact: true }).isVisible(), true);
     failSeatDirections = false;
-    await controls.getByRole('button', { name: 'Tentar rotas novamente', exact: true }).click();
-    await waitRouteCount(2);
+    await controls.getByRole('button', { name: 'Tentar rotas de carro novamente', exact: true }).click();
+    await page.waitForFunction(() => window.testMap.getSource('territory-seat-routes').serialize().data.features.every(feature => feature.properties.distanceSource === 'driving') && window.testMap.getSource('territory-seat-routes').serialize().data.features.length === 2);
     const routes = await routeData();
     assert.deepEqual(routes.map(feature => feature.properties.label).sort(), ['123,5 km', '234,6 km']);
     assert.ok(routes.every(feature => feature.geometry.coordinates.length === 3), 'map uses returned road geometry rather than a straight line');
@@ -1288,8 +1789,7 @@ try {
   assert.equal(await dialog.locator('tbody tr').count(), 0);
   await dialog.getByRole('group', { name: 'Filtrar impacto por gerência' }).getByRole('button', { name: 'Todas', exact: true }).click();
   assert.equal(await dialog.locator('tbody tr').count(), 2);
-  await dialog.getByRole('button', { name: 'Movimentações', exact: true }).click();
-  assert.equal(await dialog.locator('.territory-simulation__move').count(), 2);
+  assert.equal(await dialog.getByRole('button', { name: 'Movimentações', exact: true }).count(), 0);
   await dialog.getByRole('button', { name: 'Mapa', exact: true }).click();
   const comparison = dialog.locator('.territory-comparison-map');
   const comparisonMap = comparison.getByRole('region', { name: 'Mapa geográfico da comparação', exact: true });
@@ -1330,6 +1830,7 @@ try {
   await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).click();
   const download = await downloadPending; await download.saveAs('tmp/territory-simulation.xlsx');
   assert.ok((await stat('tmp/territory-simulation.xlsx')).size > 5000);
+  await showSimulationConfiguration(dialog);
   await dialog.getByRole('textbox', { name: 'Raio máximo (km)', exact: true }).fill('0,001');
   assert.equal(await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).count(), 0, 'config changes invalidate the old result');
   await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
@@ -1356,7 +1857,7 @@ try {
   const camera = await page.evaluate(() => [...window.testMap.getCenter().toArray(), window.testMap.getZoom()]);
   await previewControls.getByRole('button', { name: 'Atual', exact: true }).click();
   await page.waitForFunction(() => window.testMap.getSource('region-overlay-agencias').serialize().data.features.some(feature => feature.properties.cod_ag === '101' && feature.properties.gerente_comercial === 'Leomiro Prachedes de Macedo'));
-  await page.waitForFunction(() => window.testMap.getLayoutProperty('territory-simulation-proposed-halo', 'visibility') === 'none');
+  await page.waitForFunction(() => !window.testMap.getLayer('territory-simulation-proposed-halo'));
   await previewControls.getByRole('button', { name: 'Comparar', exact: true }).click();
   await page.waitForFunction(() => window.testMap.getSource('territory-simulation').serialize().data.features.length === 6);
   assert.equal(await page.evaluate(() => window.testMap.getSource('territory-simulation-changes').serialize().data.features.length), 5);
@@ -1518,6 +2019,7 @@ try {
     await page.screenshot({ path: `tmp/territory-simulation-coordinate-review-${width}.png`, animations: 'disabled' });
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
+  await showSimulationConfiguration(dialog);
   await dialog.getByRole('switch', { name: 'Desconsiderar coordenadas suspeitas', exact: false }).click();
   await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
   await dialog.getByRole('button', { name: 'Exportar Excel', exact: true }).waitFor();
@@ -1526,6 +2028,9 @@ try {
   assert.deepEqual(errors, []);
   console.log('PASS: management dashboard, full-panel focus, manager/agency/store navigation, search, filters, keyboard, scoped map preview/restore, simulation and 1440/800/390/320px layouts.');
   })();
+} catch (error) {
+  console.error(error);
+  throw error;
 } finally {
   await browser?.close(); await vite?.close();
   await Promise.all([unlink(html).catch(() => {}), unlink(app).catch(() => {})]);

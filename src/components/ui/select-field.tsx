@@ -18,11 +18,12 @@ interface SelectFieldProps extends Pick<ComponentProps<typeof SelectTrigger>, 'i
   placeholder?: string;
   disabled?: boolean;
   required?: boolean;
+  accent?: 'default' | 'brand';
 }
 
 const EMPTY = '__select_field_empty__';
 
-export function SelectField({ value, onValueChange, options, placeholder = 'Selecione', disabled, required, ...triggerProps }: SelectFieldProps) {
+export function SelectField({ value, onValueChange, options, placeholder = 'Selecione', disabled, required, accent = 'default', ...triggerProps }: SelectFieldProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [invalid, setInvalid] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
@@ -73,10 +74,10 @@ export function SelectField({ value, onValueChange, options, placeholder = 'Sele
   });
   return <><Select value={selected || (!required && emptyOption ? EMPTY : '')}
     onValueChange={(next) => onValueChange(next === EMPTY ? '' : next)} disabled={disabled}>
-    <SelectTrigger {...triggerProps} ref={triggerRef} data-select-value={selected} aria-required={required} aria-invalid={invalid && selected === '' ? true : undefined}>
+    <SelectTrigger {...triggerProps} ref={triggerRef} data-select-accent={accent} data-select-value={selected} aria-required={required} aria-invalid={invalid && selected === '' ? true : undefined}>
       <SelectValue placeholder={emptyOption?.label ?? placeholder}>{selectedOption?.label}</SelectValue>
     </SelectTrigger>
-    <SelectContent align="start" sideOffset={4} collisionPadding={12} className="w-[var(--radix-select-trigger-width)]">
+    <SelectContent data-select-accent={accent} align="start" sideOffset={4} collisionPadding={12} className="w-[var(--radix-select-trigger-width)]">
       {[...groups].map(([group, entries]) => group
         ? <SelectGroup key={group}><SelectLabel>{group}</SelectLabel>{items(entries)}</SelectGroup>
         : <SelectGroup key="ungrouped">{items(entries)}</SelectGroup>)}

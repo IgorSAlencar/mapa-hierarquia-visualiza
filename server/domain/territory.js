@@ -1,4 +1,5 @@
 import { union } from 'polyclip-ts';
+import { assignTerritoryColors } from '../../shared/territoryColors.js';
 
 export function previousTerritoryPeriod(now = new Date()) {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -34,28 +35,6 @@ export function normalizeMunicipalityCode(value) {
   if (!Number.isSafeInteger(number) || number <= 0) return null;
   const code = String(number);
   return /^\d{7}$/.test(code) && UF_CODES.has(code.slice(0, 2)) ? code : null;
-}
-
-// Categorical map colors distinguish ownership; they are independent of brand colors.
-const TERRITORY_PALETTE = [
-  '#2563EB', // Blue
-  '#EA580C', // Orange
-  '#7C3AED', // Violet
-  '#16A34A', // Green
-  '#DB2777', // Pink
-  '#0891B2', // Cyan
-  '#CA8A04', // Gold
-  '#0D9488', // Teal
-  '#92400E', // Brown
-  '#4F46E5', // Indigo
-  '#65A30D', // Lime
-  '#BE123C', // Rose
-  '#475569', // Slate
-];
-
-export function territoryColor(key) {
-  // Stable per supervision across filters, selection and list ordering.
-  return TERRITORY_PALETTE[Math.abs(Number(key)) % TERRITORY_PALETTE.length];
 }
 
 function featureCollection(features) { return { type: 'FeatureCollection', features }; }
@@ -111,6 +90,18 @@ function geometryCoordinates(geometry) {
 }
 
 export function buildTerritoryData({ period, available, structure, stores, storePoints = [], agencyPoints = [], optionsStructure = structure, mesh }) {
+  const colorNodes = new Map();
+  for (const row of [...optionsStructure, ...structure]) {
+    const key = Number(row.chaveSupervisao);
+    const position = coordinate(row.seatLng, row.seatLat);
+    const existing = colorNodes.get(key);
+    // Deterministic even if repeated structure rows arrive in another order.
+    if (!existing || position && (!existing.position || position[0] < existing.position[0]
+      || position[0] === existing.position[0] && position[1] < existing.position[1])) colorNodes.set(key, {
+      key, position, group: `${row.chaveGerenciaArea ?? ''}:${row.chaveCoordenacao ?? ''}`,
+    });
+  }
+  const colors = assignTerritoryColors([...colorNodes.values()]);
   const managers = new Map();
   const agencies = new Set();
   for (const row of structure) {
@@ -118,7 +109,7 @@ export function buildTerritoryData({ period, available, structure, stores, store
     if (!Number.isSafeInteger(key) || key <= 0) continue;
     if (!managers.has(key)) managers.set(key, {
       chaveSupervisao: key, nome: String(row.nomeSupervisao || `Gerente Comercial ${key}`),
-      gerenteComercial: String(row.nomeGerenteComercial || '').trim(), color: territoryColor(key),
+      gerenteComercial: String(row.nomeGerenteComercial || '').trim(), color: colors.get(key),
       agencies: new Set(), stores: new Set(), municipalities: new Set(), unmappedStores: new Set(), seats: new Map(),
     });
     const seat = coordinate(row.seatLng, row.seatLat);

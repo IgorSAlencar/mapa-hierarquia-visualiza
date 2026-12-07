@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { ApiError, sendApiError } from "../domain/apiError.js";
+import { getTeamNetwork, getTeamNetworkDetails } from "../repositories/teamNetworkRepository.js";
 import {
   cancelTeamSituation,
   deleteTeamSituation,
@@ -57,6 +58,14 @@ router.get(
   handle(async (req, res) =>
     res.json(await teamVacationPeriod(req.query.inicio, Number(req.query.diasUteis))),
   ),
+);
+router.get(
+  "/organograma/rede",
+  handle(async (req, res) => res.json(await getTeamNetwork(req.user))),
+);
+router.get(
+  "/organograma/rede/:id/:kind",
+  handle(async (req, res) => res.json(await getTeamNetworkDetails(req.user, req.params.id, req.params.kind))),
 );
 router.get(
   "/:id",

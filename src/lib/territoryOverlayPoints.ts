@@ -1,4 +1,14 @@
 import type { SqlMapPoint } from './mapDataApi';
+import type { TerritoryItem } from './territoryApi';
+
+/** Reuse commercial seat markers, scoped and colored by the visible territories. */
+export function territoryOverlaySeats(items: readonly TerritoryItem[], managerKeys: readonly number[], seats: readonly SqlMapPoint[]): SqlMapPoint[] {
+  const visible = new Set(managerKeys);
+  const colors = new Map(items.filter(item => visible.has(item.chaveSupervisao)).map(item => [item.chaveSupervisao, item.color]));
+  return seats.filter(point => point.kind === 'supervisor' && point.commercialLevel === 'supervisor'
+    && colors.has(Number(point.chaveEntidade)) && point.lngLat.every(Number.isFinite))
+    .map(point => ({ ...point, seatColor: colors.get(Number(point.chaveEntidade))! }));
+}
 
 function pointKey(value: unknown): string {
   const raw = String(value ?? '').trim();

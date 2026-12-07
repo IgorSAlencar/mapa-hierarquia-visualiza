@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTerritoryData, canCompareTerritories, normalizeMunicipalityCode, previousTerritoryPeriod, territoryColor, territoryFilterKeys } from './territory.js';
+import { buildTerritoryData, canCompareTerritories, normalizeMunicipalityCode, previousTerritoryPeriod, territoryFilterKeys } from './territory.js';
+import { assignTerritoryColors, TERRITORY_PALETTE, territoryColorDistance } from '../../shared/territoryColors.js';
 
 const square = (x) => ({ type: 'Feature', properties: { codarea: '' }, geometry: {
   type: 'Polygon', coordinates: [[[x, 0], [x + 1, 0], [x + 1, 1], [x, 1], [x, 0]]],
@@ -156,11 +157,41 @@ test('territory colors distinguish managers and stay consistent between map, lis
   const data = build(structure);
   assert.equal(new Set(data.items.map((item) => item.color)).size, keys.length);
   for (const item of data.items) {
-    assert.equal(item.color, territoryColor(item.chaveSupervisao));
+    assert.match(item.color, /^#[0-9A-F]{6}$/);
     assert.equal(data.areas.features.find((feature) => feature.id === item.chaveSupervisao).properties.compare_color, item.color);
     assert.equal(build(structure.filter((entry) => entry.chaveSupervisao === item.chaveSupervisao)).items[0].color, item.color);
   }
   assert.deepEqual(build([...structure].reverse()).items, data.items);
+});
+
+test('palette avoids former modulo collisions and assigns unique colors before any reuse', () => {
+  const entries = Array.from({ length: 20 }, (_, index) => ({ key: 100 + index * 13 }));
+  const colors = assignTerritoryColors(entries);
+  assert.equal(new Set(colors.values()).size, entries.length);
+  const first = [...assignTerritoryColors(entries.slice(0, 6)).values()];
+  for (let i = 0; i < first.length; i++) for (let j = i + 1; j < first.length; j++) {
+    assert.ok(territoryColorDistance(first[i], first[j]) > .15, `distinguishable small-scope palette: ${first[i]} / ${first[j]}`);
+  }
+  assert.deepEqual(assignTerritoryColors([...entries].reverse()), colors);
+});
+
+for (const count of [20, 80]) test(`${count} territories separate nearby seat colors and keep the same colors across filters`, () => {
+  const structure = Array.from({ length: count }, (_, index) => ({ ...row(100 + index * 13, index + 1),
+    seatLng: -48 + index % 10 * .1, seatLat: -23 + Math.floor(index / 10) * .1 }));
+  const build = rows => buildTerritoryData({ period: 202608, available: true, mesh, structure: rows,
+    optionsStructure: structure, stores: [] });
+  const data = build(structure), byKey = new Map(data.items.map(item => [item.chaveSupervisao, item.color]));
+  assert.equal(new Set(byKey.values()).size, Math.min(count, TERRITORY_PALETTE.length));
+  for (const entry of structure) {
+    const nearest = structure.filter(other => other !== entry).sort((a, b) =>
+      Math.hypot(a.seatLng - entry.seatLng, a.seatLat - entry.seatLat) - Math.hypot(b.seatLng - entry.seatLng, b.seatLat - entry.seatLat)).slice(0, 4);
+    for (const other of nearest) assert.ok(territoryColorDistance(byKey.get(entry.chaveSupervisao), byKey.get(other.chaveSupervisao)) > .10);
+  }
+  const filtered = build(structure.filter((_, index) => index % 3 === 0));
+  for (const item of filtered.items) assert.equal(item.color, byKey.get(item.chaveSupervisao));
+  assert.deepEqual(build([...structure].reverse()).items, data.items);
+  assert.deepEqual(assignTerritoryColors([]), new Map());
+  assert.equal(assignTerritoryColors([{ key: 0 }, { key: NaN }]).size, 0);
 });
 
 test('malformed geometries fail visibly instead of using a historical territory', () => {

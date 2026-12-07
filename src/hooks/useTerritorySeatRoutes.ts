@@ -14,7 +14,7 @@ export function useTerritorySeatRoutes(current: GeoJSON.FeatureCollection | unde
   useEffect(() => {
     if (!enabled || !candidates.length) { setState(null); return; }
     const controller = new AbortController();
-    setState({ requestKey, data: { type: 'FeatureCollection', features: [] }, completed: 0, failed: 0, loading: true });
+    setState({ requestKey, data: { type: 'FeatureCollection', features: [] }, completed: 0, failed: 0, completedKeys: [], loading: true });
     void loadTerritorySeatRoutes(candidates, (key, coordinates) => fetchDrivingRoute(key, coordinates, { retryFailed: true }), {
       signal: controller.signal,
       onProgress: result => { if (!controller.signal.aborted) setState({ ...result, requestKey, loading: result.completed < candidates.length }); },

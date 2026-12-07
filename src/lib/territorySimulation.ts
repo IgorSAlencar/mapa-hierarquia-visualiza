@@ -2,6 +2,7 @@ import { simulationCoordinateOutliers, straightLineKm, seatMoveWithinLimit, type
 import { consolidationPlans, managerGroup, simulationCapacity } from './territorySimulationConsolidation.ts';
 import { reductionTarget } from './territorySimulationPriority.ts';
 import { SimulationDistances } from './territorySimulationDistances.ts';
+import { simulationStoreBalance, storeBalancePenalty, type SimulationStoreBalance } from './territorySimulationStoreBalance.ts';
 export { straightLineKm } from './territorySimulationCoordinates.ts';
 
 export type Position = [number, number];
@@ -42,6 +43,7 @@ export interface ManagerSimulationStats {
   breakEven: number | null;
 }
 export interface SimulationResult {
+  storeBalance?: SimulationStoreBalance;
   executiveProposal?: import('./territoryExecutivePortfolios').ExecutiveProposal;
   options: SimulationOptions; assignments: Record<string, number>; seats: Record<number, Position>;
   seatAgencies: Record<number, string>; before: ManagerSimulationStats[]; after: ManagerSimulationStats[];
@@ -127,6 +129,15 @@ function simulateTerritoriesBase(data: SimulationData, options: SimulationOption
   const radiusAdvisory = Boolean(options.flexibleConsolidation && options.radiusKm == null);
   const radius = options.radiusKm ?? (radiusAdvisory ? Infinity : baselineMax);
   const weight = options.priority / 100;
+  const averageStores = stores.length / active.length;
+  const storeBalanceDelta = (a: number, b: number, movedStores: number) => {
+    // Shared agencies only count toward legacy hard capacity, never the eligible-store preference.
+    const from = storeCounts[a] - fixedStores[a], to = storeCounts[b] - fixedStores[b];
+    return storeBalancePenalty(from - movedStores, averageStores, active.length)
+      + storeBalancePenalty(to + movedStores, averageStores, active.length)
+      - storeBalancePenalty(from, averageStores, active.length)
+      - storeBalancePenalty(to, averageStores, active.length);
+  };
   const balanceDelta = (a: number, b: number, vector: number[]) => activeDimensions.reduce((sum, d) => {
     const unit = Math.max(scales[d] ** 2 * team.length * activeDimensions.length, 1e-12);
     return sum + ((loads[a][d] - vector[d] - targets[a][d]) ** 2 + (loads[b][d] + vector[d] - targets[b][d]) ** 2
@@ -155,7 +166,8 @@ function simulateTerritoriesBase(data: SimulationData, options: SimulationOption
         const moveCost = (Number(to !== initial[index]) - Number(from !== initial[index])) / agencies.length;
         const delta = weight * balanceDelta(from, to, vectors[index])
           + (1 - weight) * (distances[index][to].sum - distances[index][from].sum) / Math.max(1, baselineSum)
-          + options.preserve / 100 * .5 * moveCost;
+          + options.preserve / 100 * .5 * moveCost
+          + storeBalanceDelta(from, to, agencies[index].stores.length);
         if (delta < bestDelta) { best = to; bestDelta = delta; }
       }
       if (best !== from) { apply(index, best); changed = true; }
@@ -172,7 +184,8 @@ function simulateTerritoriesBase(data: SimulationData, options: SimulationOption
         const moves = Number(to !== initial[i]) + Number(from !== initial[j]) - Number(from !== initial[i]) - Number(to !== initial[j]);
         const delta = weight * balanceDelta(from, to, vector)
           + (1 - weight) * (distances[i][to].sum + distances[j][from].sum - distances[i][from].sum - distances[j][to].sum) / Math.max(1, baselineSum)
-          + options.preserve / 100 * .5 * moves / agencies.length;
+          + options.preserve / 100 * .5 * moves / agencies.length
+          + storeBalanceDelta(from, to, extra);
         if (delta < -1e-9) { apply(i, to); apply(j, from); changed = true; }
       }
     }
@@ -319,5 +332,8 @@ export function simulateTerritories(data: SimulationData, options: SimulationOpt
   }
   if (current.coordinateOutliers.length) current.warnings.push(`${current.coordinateOutliers.length} ${current.coordinateOutliers.length === 1 ? 'loja com coordenada suspeita' : 'lojas com coordenadas suspeitas'}: ${options.ignoreCoordinateOutliers ? 'fora dos cálculos de distância' : 'somente sinalização, sem exclusão das distâncias'}. Totais, produção, vínculos e posições no mapa foram preservados. Revise o cadastro antes de decisões operacionais.`);
   if (options.metrics.includes('breakEven') && current.before.every(row => row.breakEven === 0)) current.warnings.push('Nenhuma loja atingiu o ponto de equilíbrio nos dois meses analisados. Esse critério não diferencia as carteiras neste cenário.');
+  current.storeBalance = simulationStoreBalance(current.before, current.after.filter(row => current.activeManagerKeys.includes(row.key)));
+  const outside = current.storeBalance.after.belowManagerKeys.length + current.storeBalance.after.aboveManagerKeys.length;
+  if (outside) current.warnings.push(`${outside} ${outside === 1 ? 'gerência ficou' : 'gerências ficaram'} fora da faixa orientativa de 80% a 120% da média de lojas. A busca combina quantidade, produção e proximidade, respeitando as restrições; esse desvio não impede apresentar a proposta e não comprova que um equilíbrio maior seja impossível.`);
   return current;
 }

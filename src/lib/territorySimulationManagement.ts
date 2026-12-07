@@ -1,6 +1,20 @@
-import { straightLineKm, type SimulationAgency, type SimulationData, type SimulationResult, type SimulationStore, type Position } from './territorySimulation.ts';
+import { straightLineKm, type SimulationAgency, type SimulationData, type SimulationManager, type SimulationResult, type SimulationStore, type Position } from './territorySimulation.ts';
 
 export type AgencyMovement = 'received' | 'ceded' | 'maintained';
+export function managerSeatMovement(manager: SimulationManager, result: Pick<SimulationResult, 'removedManagerKeys' | 'seatAgencies' | 'seats'>, drivingDistanceKm?: number | null): {
+  status: 'changed' | 'maintained' | 'absorbed' | 'unknown'; distanceKm: number | null;
+} {
+  if (result.removedManagerKeys.includes(manager.key)) return { status: 'absorbed', distanceKm: null };
+  const changedAgency = result.seatAgencies[manager.key] != null;
+  const from = manager.seat, to = result.seats[manager.key] ?? (changedAgency ? null : from);
+  const valid = (position: Position | null | undefined): position is Position => !!position && position.length === 2
+    && position.every(Number.isFinite) && Math.abs(position[0]) <= 180 && Math.abs(position[1]) <= 90;
+  if (!valid(from) || !valid(to)) return { status: changedAgency ? 'changed' : 'unknown', distanceKm: null };
+  const directKm = straightLineKm(from, to);
+  const distanceKm = directKm === 0 ? 0 : typeof drivingDistanceKm === 'number' && Number.isFinite(drivingDistanceKm) && drivingDistanceKm >= 0 ? drivingDistanceKm : directKm;
+  return { status: changedAgency || directKm > 0 ? 'changed' : 'maintained', distanceKm };
+}
+
 export function goodStoreMetrics(store: SimulationStore, result: SimulationResult): string[] {
   return Object.entries(result.thresholds).filter(([metric, threshold]) => {
     const value = store[metric as 'credit' | 'business' | 'accounting'];

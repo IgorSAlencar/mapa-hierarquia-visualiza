@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { simulateTerritories, straightLineKm, type SimulationData, type SimulationOptions } from './territorySimulation.ts';
+import { simulateTerritories, straightLineKm, type SimulationData, type SimulationOptions, type SimulationResult } from './territorySimulation.ts';
 import { buildTerritorySimulationWorkbook } from './territorySimulationExport.ts';
 import { territorySimulationPreview, territorySimulationLinks, territorySimulationChanges } from './territorySimulationMap.ts';
 import { simulationComparisonPoints, simulationPresentationFeatures } from './territorySimulationPresentation.ts';
 import { territoryOverlayPoints } from './territoryOverlayPoints.ts';
 import type { TerritorySimulationComparison } from './territoryApi';
 import type { TerritoryData } from './territoryApi';
-import { agencyComparison, managerAgencies, goodStoreMetrics, storeDistance, simulationMapManagerSummary } from './territorySimulationManagement.ts';
+import { agencyComparison, managerAgencies, managerSeatMovement, goodStoreMetrics, storeDistance, simulationMapManagerSummary } from './territorySimulationManagement.ts';
 import { simulationComparisonRows, simulationComparisonGeometry } from './territorySimulationComparison.ts';
 import { filterSimulationManagers, simulationManagerListRows } from './territorySimulationManagerList.ts';
 import { simulationSummaryRows } from './territorySimulationSummary.ts';
@@ -15,6 +15,34 @@ import { simulationStateDistribution, validSeatUf } from './territorySimulationS
 import { productiveStoreWeights, reductionTarget } from './territorySimulationPriority.ts';
 import { SimulationDistances } from './territorySimulationDistances.ts';
 import { commercialSeatLabel } from './commercialSeatLabel.ts';
+
+test('manager seat displacement measures the two seat positions and distinguishes missing, maintained and absorbed seats', () => {
+  const manager = { ...fixture().managers[0], seat: [0, 0] as [number, number] };
+  const result: Pick<SimulationResult, 'removedManagerKeys' | 'seatAgencies' | 'seats'> = {
+    removedManagerKeys: [], seatAgencies: { [manager.key]: 'new-seat' }, seats: { [manager.key]: [1, 0] },
+  };
+  const moved = managerSeatMovement(manager, result);
+  assert.equal(moved.status, 'changed');
+  assert.ok(Math.abs(moved.distanceKm! - 111.195) < .001, 'one longitude degree at the equator is measured in km');
+  assert.deepEqual(managerSeatMovement(manager, result, 145.67), { status: 'changed', distanceKm: 145.67 }, 'driving distance takes precedence');
+  for (const unavailable of [undefined, null, NaN, Infinity, -1]) {
+    assert.deepEqual(managerSeatMovement(manager, result, unavailable), moved, 'failed/invalid driving distance falls back to the two seat coordinates');
+  }
+  result.seats[manager.key] = [0, 0];
+  assert.deepEqual(managerSeatMovement(manager, result), { status: 'changed', distanceKm: 0 }, 'different agencies at the same location are a real zero');
+  assert.equal(managerSeatMovement(manager, result, 145.67).distanceKm, 0, 'the same position never needs a driving displacement');
+  result.seatAgencies = {}; result.seats = {};
+  assert.deepEqual(managerSeatMovement(manager, result), { status: 'maintained', distanceKm: 0 });
+  assert.deepEqual(managerSeatMovement({ ...manager, seat: null }, result), { status: 'unknown', distanceKm: null });
+  result.seatAgencies[manager.key] = 'new-seat';
+  assert.deepEqual(managerSeatMovement(manager, result), { status: 'changed', distanceKm: null }, 'a missing proposed position is never invented as zero');
+  for (const position of [[NaN, 0], [181, 0], [0, 91]] as [number, number][]) {
+    result.seats[manager.key] = position;
+    assert.equal(managerSeatMovement(manager, result).distanceKm, null);
+  }
+  result.removedManagerKeys = [manager.key];
+  assert.deepEqual(managerSeatMovement(manager, result), { status: 'absorbed', distanceKm: null });
+});
 
 test('seat markers identify the current or proposed headquarters UF and preserve source supervision names', () => {
   const input = fixture();
@@ -246,7 +274,7 @@ test('compact manager list filters by seat status and region, sorts indicators, 
   assert.deepEqual({ input, result }, original);
 });
 
-test('Sedes exports maintained/changed/absorbed status and measured driving km without inventing missing routes', async () => {
+test('Sedes exports maintained/changed/absorbed status and driving km or labeled straight-line fallback', async () => {
   const input = fixture(), result = simulateTerritories(input, { ...options, relocate: true });
   const changed = Number(Object.keys(result.seatAgencies)[0]);
   assert.ok(changed > 0);
@@ -256,16 +284,16 @@ test('Sedes exports maintained/changed/absorbed status and measured driving km w
   const headers = new Map<string, number>(); page.getRow(1).eachCell((cell, index) => headers.set(String(cell.value), index));
   const row = page.getRow(result.after.findIndex(manager => manager.key === changed) + 2);
   assert.equal(row.getCell(headers.get('Situação da sede')!).value, 'Trocada');
-  assert.equal(row.getCell(headers.get('Distância da troca de sede (km · carro)')!).value, 185.99275);
-  assert.equal(row.getCell(headers.get('Distância da troca de sede (km · carro)')!).numFmt, '#,##0.0');
+  assert.equal(row.getCell(headers.get('Distância da troca de sede (km)')!).value, 185.99275);
+  assert.equal(row.getCell(headers.get('Distância da troca de sede (km)')!).numFmt, '#,##0.0');
   const withoutRoutes = await buildTerritorySimulationWorkbook(input, result), missing = withoutRoutes.getWorksheet('Sedes')!.getRow(row.number);
-  assert.equal(missing.getCell(headers.get('Distância da troca de sede (km · carro)')!).value, null);
-  assert.equal(missing.getCell(headers.get('Situação da rota')!).value, 'Indisponível');
+  assert.equal(missing.getCell(headers.get('Distância da troca de sede (km)')!).value, straightLineKm(input.managers.find(manager => manager.key === changed)!.seat!, result.seats[changed]!));
+  assert.equal(missing.getCell(headers.get('Situação da rota')!).value, 'Calculada · linha reta');
   const kept = await buildTerritorySimulationWorkbook(input, simulateTerritories(input, options));
   assert.equal(kept.getWorksheet('Sedes')!.getCell(2, headers.get('Situação da sede')!).value, 'Mantida');
   const absorbed = await buildTerritorySimulationWorkbook(input, { ...result, removedManagerKeys: [changed] }, routes);
   assert.equal(absorbed.getWorksheet('Sedes')!.getCell(row.number, headers.get('Situação da sede')!).value, 'Absorvida');
-  assert.equal(absorbed.getWorksheet('Sedes')!.getCell(row.number, headers.get('Distância da troca de sede (km · carro)')!).value, null);
+  assert.equal(absorbed.getWorksheet('Sedes')!.getCell(row.number, headers.get('Distância da troca de sede (km)')!).value, null);
 });
 
 test('map focus summary reuses the manager before/after values, moves and seat identities', () => {
@@ -321,7 +349,8 @@ test('agencies with missing store coordinates and ambiguous ownership cannot be 
   assert.equal(result.assignments['1'], 1);
   assert.equal(result.assignments['2'], undefined);
   assert.deepEqual(result.seats[1], input.managers[0].seat);
-  assert.equal(result.warnings.length, 2);
+  assert.ok(result.warnings.some(warning => warning.includes('vínculo compartilhado')));
+  assert.ok(result.warnings.some(warning => warning.includes('sem coordenadas')));
 });
 test('seat suggestions are agencies in the resulting portfolio and respect the hard distance cap', () => {
   const input = fixture();
@@ -373,7 +402,8 @@ test('Excel compares current and simulated quantities side by side, matched by m
   assert.equal(workbook.getWorksheet('Lojas')!.rowCount, 21);
   const managers = workbook.getWorksheet('Gerentes')!;
   assert.equal(managers.rowCount, result.after.length + 1);
-  assert.equal(managers.columnCount, 26);
+  assert.equal(managers.columnCount, 27);
+  assert.equal(managers.getCell(1, 27).value, 'Faixa orientativa de lojas na proposta');
   assert.deepEqual(Array.from({ length: 4 }, (_, index) => managers.getCell(1, index + 1).value), ['Ger. Gestão', 'Ger. Comercial III', 'Ger. Comercial', 'Gerente comercial']);
   const headers = new Map<string, number>(); managers.getRow(1).eachCell((cell, column) => headers.set(String(cell.value), column));
   const comparisons = [
@@ -407,7 +437,7 @@ test('Excel compares current and simulated quantities side by side, matched by m
   assert.equal(workbook.getWorksheet('Movimentações')!.rowCount, result.movedAgencies + 1);
   for (const title of ['Movimentações', 'Lojas']) {
     const page = workbook.getWorksheet(title)!;
-    const identityStart = title === 'Movimentações' ? 3 : 5;
+    const identityStart = title === 'Movimentações' ? 3 : 1;
     assert.deepEqual(Array.from({ length: 8 }, (_, index) => page.getCell(1, identityStart + index).value), [
       'Ger. Gestão atual', 'Ger. Comercial III atual', 'Ger. Comercial atual', 'Gerente comercial atual',
       'Ger. Gestão simulado', 'Ger. Comercial III simulado', 'Ger. Comercial simulado', 'Gerente comercial simulado',

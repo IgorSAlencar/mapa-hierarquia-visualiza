@@ -171,7 +171,7 @@ test('separate Excel preserves regional names, numeric current/proposal/delta, c
   }
   assert.equal(row.getCell(columns.get('Índice de equilíbrio · atual')!).value, null);
   const seats = workbook.getWorksheet('Sedes')!;
-  assert.equal(seats.getCell(2, 7).value, 123.45); assert.equal(seats.getCell(3, 7).value, null); assert.equal(seats.getCell(3, 8).value, 'Indisponível');
+  assert.equal(seats.getCell(2, 7).value, 123.45); assert.equal(seats.getCell(3, 7).value, 0); assert.equal(seats.getCell(3, 8).value, 'Calculada · linha reta');
   const Excel = await import('exceljs'), reloaded = new (Excel.default ?? Excel).Workbook();
   await reloaded.xlsx.load(await workbook.xlsx.writeBuffer());
   assert.equal(reloaded.getWorksheet('Ger. Comercial')!.getCell(row.number, columns.get('Lojas ativas · atual')!).value, before.stores);
