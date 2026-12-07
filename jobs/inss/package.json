@@ -1,0 +1,9 @@
+{
+  "name": "mapa-inss-collector",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test *.test.mjs" },
+  "dependencies": { "dotenv": "^17.2.1", "exceljs": "^4.4.0", "mssql": "^12.3.1" }
+}

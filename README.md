@@ -23,3 +23,9 @@ npm run dev
 - React
 - shadcn-ui
 - Tailwind CSS
+
+## Agências INSS
+
+[Fluxo de bases SQL, coletor independente e camada INSS no mapa](documentacao/inss-integracao.md).
+Os objetos usam `TESTE.dbo`; os scripts SQL estão em `create_table`. A atualização
+é executada por comando, sem agendamento criado nesta entrega.

@@ -1,4 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import AgencyLayersControl from '@/components/AgencyLayersControl';
+import { useInssMap, INSS_LAYERS } from '@/hooks/useInssMap';
+import { filterInssSearchOptions, type InssSearchOption } from '@/lib/inssSearch';
 import { createPortal } from 'react-dom';
 import { useTeamNowMap, TEAM_NOW_LAYERS } from '@/hooks/useTeamNowMap';
 import type { TeamNowMapView } from '@/lib/teamNow';
@@ -10,6 +13,7 @@ import {
   Building2,
   LayoutGrid,
   Layers,
+  Landmark,
   MapPinOff,
   MousePointer2,
   Search,
@@ -1853,7 +1857,7 @@ type PointSearchOption = {
   point: SqlMapPoint;
 };
 
-type SearchOption = RegionSearchOption | PointSearchOption;
+type SearchOption = RegionSearchOption | PointSearchOption | InssSearchOption;
 
 function buildStateSearchOptions(statesFc: GeoJSON.FeatureCollection): RegionSearchOption[] {
   const options = statesFc.features
@@ -3102,6 +3106,10 @@ const MapComponent: React.FC<MapComponentProps> = ({
     null
   );
   const [overlayAgencias, setOverlayAgencias] = useState(false);
+  const [overlayInss, setOverlayInss] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [inssSearchSelection, setInssSearchSelection] = useState<{ id: string; tick: number } | null>(null);
   const plannerGenerationTickRef = useRef(plannerGenerationTick);
   plannerGenerationTickRef.current = plannerGenerationTick;
   const [overlaySupervisores, setOverlaySupervisores] = useState(false);
@@ -3385,6 +3393,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const mapTransitionTimerRef = useRef<number | null>(null);
   const mapTransitionStartRef = useRef<number>(Date.now());
   const [mapReadyVersion, setMapReadyVersion] = useState(0);
+  const inssSearchEnabled = searchOpen && normalizeText(searchQuery).length >= 2;
+  const inssMap = useInssMap({ mapRef: map, version: mapReadyVersion, enabled: overlayInss,
+    searchEnabled: inssSearchEnabled, selection: inssSearchSelection });
   useTeamRouteMap({ mapRef: map, version: mapReadyVersion, state: teamRouteMapState, onError: onTeamRouteMapError });
   const padePortfolioRef = useRef(padePortfolioState);
   padePortfolioRef.current = padePortfolioState;
@@ -3412,8 +3423,6 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const mapStyleSwapPreserveRef = useRef(false);
   const preservedCameraForStyleSwapRef = useRef<SavedMapCamera | null>(null);
   const [isMapTransitionLoading, setIsMapTransitionLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchOpen, setSearchOpen] = useState(false);
   const [stateSearchOptions, setStateSearchOptions] = useState<RegionSearchOption[]>([]);
   const stateSearchOptionsRef = useRef(stateSearchOptions);
   stateSearchOptionsRef.current = stateSearchOptions;
@@ -4834,10 +4843,12 @@ const MapComponent: React.FC<MapComponentProps> = ({
         ? municipalitySearchOptions.filter((item) => normalizeText(item.label).includes(q))
         : filterMunicipalitySearchOptions(allMunicipalitiesFcRef.current, searchQuery, 8);
     const agencies = filterAgencySearchOptions(sqlAgencyPoints, searchQuery, 6);
+    const inss = filterInssSearchOptions(inssMap.data?.points ?? [], searchQuery);
     return [
       ...states.slice(0, 6),
       ...municipalities.slice(0, 8),
       ...agencies,
+      ...inss,
       ...storeSearchOptions.slice(0, 8),
     ];
   }, [
@@ -4847,6 +4858,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     municipalitiesGeoVersion,
     sqlAgencyPoints,
     storeSearchOptions,
+    inssMap.data,
   ]);
 
   const storeSearchHierarchyKey =
@@ -5489,6 +5501,25 @@ const MapComponent: React.FC<MapComponentProps> = ({
   );
 
   const handleSearchSelect = (option: SearchOption) => {
+    if (option.kind === 'inss') {
+      setOverlayInss(true);
+      setInssSearchSelection(current => ({ id: option.point.id, tick: (current?.tick ?? 0) + 1 }));
+      setSearchFocusedPoint(null);
+      setOverlayMarkerSelection(null);
+      setSelectedStoreHighlightPoint(null);
+      setSelectedAgencyHighlightPoint(null);
+      agencyHoverPopupRef.current?.remove();
+      const m = map.current;
+      if (m) {
+        if (!pointFocusCameraActiveRef.current) preFocusCameraRef.current = captureMapCamera(m);
+        animateToPointFocus(m, option.point.lngLat, { minZoom: 12 });
+        pointFocusCameraActiveRef.current = true;
+      }
+      setSearchQuery(option.label);
+      setSearchOpen(false);
+      window.setTimeout(() => reportTutorialAction('map-search-result-selected'), 0);
+      return;
+    }
     if (option.kind === 'agencia' || option.kind === 'loja') {
       const point = option.point;
       const feature = regionPointsToFeatureCollection([point]).features[0];
@@ -6619,6 +6650,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
           lngLat: mapboxgl.LngLatLike,
           shiftKey = false
         ): boolean => {
+          const inssLayers = INSS_LAYERS.filter(id => m.getLayer(id));
+          if (inssLayers.length && m.queryRenderedFeatures(point, { layers: inssLayers }).length) return true;
           if (padePortfolioRef.current) return true;
           const teamLayers = TEAM_NOW_LAYERS.filter((id) => m.getLayer(id));
           if (teamLayers.length && m.queryRenderedFeatures(point, { layers: teamLayers }).length) return true;
@@ -9643,7 +9676,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
               onBlur={() => {
                 window.setTimeout(() => setSearchOpen(false), 120);
               }}
-              placeholder="Estado, município, agência ou loja..."
+              placeholder="Estado, município, agência, INSS ou loja..."
               className="h-full rounded-full border-0 bg-transparent pl-9 pr-3 text-sm shadow-none focus-visible:ring-0"
             />
           </div>
@@ -9655,15 +9688,16 @@ const MapComponent: React.FC<MapComponentProps> = ({
             >
               {visibleSearchOptions.length === 0 ? (
                 <p className="px-3 py-2.5 text-xs text-slate-500">
-                  {storeSearchLoading
-                    ? 'Buscando agências e lojas...'
+                  {storeSearchLoading || inssMap.loading
+                    ? 'Buscando agências, INSS e lojas...'
                     : 'Nenhum resultado. Tente outro nome ou código.'}
                 </p>
               ) : (
                 visibleSearchOptions.map((option) => {
                   const isAgency = option.kind === 'agencia';
                   const isStore = option.kind === 'loja';
-                  const typeLabel = isAgency
+                  const isInss = option.kind === 'inss';
+                  const typeLabel = isInss ? 'INSS' : isAgency
                     ? 'Agência'
                     : isStore
                       ? 'Loja'
@@ -9680,20 +9714,20 @@ const MapComponent: React.FC<MapComponentProps> = ({
                       onClick={() => handleSearchSelect(option)}
                       className="group flex w-full items-center gap-3 rounded-lg px-2.5 py-2.5 text-left transition-colors hover:bg-slate-100 active:bg-slate-200/80"
                     >
-                      {(isAgency || isStore) && (
+                      {(isAgency || isStore || isInss) && (
                         <span
                           className={cn(
                             'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors',
-                            isAgency
+                            isInss ? 'border-blue-200 bg-blue-50 text-blue-600 group-hover:bg-blue-100' : isAgency
                               ? 'border-red-200 bg-red-50 text-red-600 group-hover:bg-red-100'
                               : 'border-amber-200 bg-amber-50 text-amber-600 group-hover:bg-amber-100'
                           )}
                           aria-hidden="true"
                         >
-                          {isAgency ? <Building2 className="h-4 w-4" /> : <Store className="h-4 w-4" />}
+                          {isInss ? <Landmark className="h-4 w-4" /> : isAgency ? <Building2 className="h-4 w-4" /> : <Store className="h-4 w-4" />}
                         </span>
                       )}
-                      <span className="min-w-0 flex-1 text-sm font-medium text-slate-800">
+                      <span className={cn('min-w-0 flex-1 text-sm font-medium', isInss ? 'text-blue-800' : 'text-slate-800')}>
                         <span className="flex min-w-0 items-baseline gap-1.5">
                           <span className="truncate">{option.label}</span>
                           {option.kind === 'municipio' && option.uf && (
@@ -9711,7 +9745,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
                       <span
                         className={cn(
                           'shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide',
-                          isAgency
+                          isInss ? 'border-blue-200 bg-blue-50 text-blue-700' : isAgency
                             ? 'border-red-200 bg-red-50 text-red-700'
                             : isStore
                               ? 'border-amber-200 bg-amber-50 text-amber-700'
@@ -9724,25 +9758,16 @@ const MapComponent: React.FC<MapComponentProps> = ({
                   );
                 })
               )}
+              {inssSearchEnabled && inssMap.error && !inssMap.loading && <p role="status" className="px-3 py-2 text-xs text-slate-500">
+                INSS indisponível na busca. <button type="button" onMouseDown={e => e.preventDefault()} onClick={inssMap.retry} className="font-medium text-blue-700 hover:underline">Tentar novamente</button>
+              </p>}
             </div>
           )}
           <div className="mt-2 flex flex-wrap gap-2">
-            <button
-              data-tutorial="map-agencies-toggle"
-              type="button"
-              title="Mostrar agências no mapa"
-              aria-label="Mostrar agências no mapa"
-              aria-pressed={agenciesOverlayVisible}
-              onClick={handleToggleAgencias}
-              disabled={territoryPanelActive ? !territoryPoints.pointsVisible : loadingAgencyPoints}
-              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold shadow-sm transition-colors disabled:opacity-60 ${
-                agenciesOverlayVisible
-                  ? 'border-slate-600 bg-slate-700 text-white shadow-slate-900/15'
-                  : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
-              }`}
-            >
-              {!territoryPanelActive && loadingAgencyPoints ? '…' : 'AG'}
-            </button>
+            <AgencyLayersControl bankingVisible={agenciesOverlayVisible} bankingLoading={!territoryPanelActive && loadingAgencyPoints}
+              bankingAvailable={!territoryPanelActive || territoryPoints.pointsVisible} onBankingToggle={handleToggleAgencias}
+              inssVisible={overlayInss} inssLoading={inssMap.loading} onInssChange={setOverlayInss}
+              metadata={inssMap.data?.metadata} error={inssMap.error} onRetry={inssMap.retry} />
             {canShowCommercialTeamOverlay ? (
             <div ref={commercialTeamPickerRef} className="relative">
               <button

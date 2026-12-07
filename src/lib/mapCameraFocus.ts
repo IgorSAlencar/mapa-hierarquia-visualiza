@@ -127,9 +127,9 @@ function resolveFocusZoom(currentZoom: number): number {
   return target;
 }
 
-export function animateToPointFocus(m: mapboxgl.Map, center: [number, number]): void {
+export function animateToPointFocus(m: mapboxgl.Map, center: [number, number], options?: { minZoom?: number }): void {
   const currentZoom = m.getZoom();
-  const targetZoom = resolveFocusZoom(currentZoom);
+  const targetZoom = Math.min(zoomConfig.max, Math.max(resolveFocusZoom(currentZoom), options?.minZoom ?? 0));
   const zoomDelta = Math.abs(currentZoom - targetZoom);
   const useFlyTo = zoomDelta > interactive3d.focusFlyToZoomDelta;
 

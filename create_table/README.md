@@ -1,5 +1,16 @@
 # Scripts SQL Server — visitas e notificações
 
+## Agências INSS
+
+Os scripts `13_inss_base.sql`, `14_inss_operacao.sql` e `16_inss_api.sql`
+instalam a integração em **TESTE.dbo**, de forma aditiva e idempotente.
+O `15_inss_validacao.sql` confere a carga, e o `17_inss_teste_transacional.sql`
+testa publicação/retomada/rollback sem persistir suas fixtures.
+O `18_inss_qualidade.sql` detalha unidades sem ponto e vínculos municipais pendentes.
+Não criam agendamento. Fluxo de bases, comandos do coletor independente,
+permissões e transferência de computador estão em
+[Integração INSS](../documentacao/inss-integracao.md).
+
 ## Gestão de equipe
 
 `10_gestao_equipe.sql` instala o módulo de acompanhamento de funcionários no

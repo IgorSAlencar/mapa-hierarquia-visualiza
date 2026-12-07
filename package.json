@@ -62,7 +62,10 @@
     "test:select-ui": "node scripts/test-select-field-ui.mjs",
     "lint": "eslint .",
     "preview": "vite preview",
-    "validate:territories": "node scripts/validate-territories.mjs"
+    "validate:territories": "node scripts/validate-territories.mjs",
+    "test:inss": "node --experimental-strip-types --test jobs/inss/source.test.mjs src/lib/inssSearch.test.ts",
+    "test:inss-sql": "node scripts/validate-inss.mjs",
+    "test:inss-ui": "node scripts/test-inss-ui.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.0",

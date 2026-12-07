@@ -3,6 +3,7 @@ import cors from 'cors';
 import express from 'express';
 import authRoutes from './routes/authRoutes.js';
 import mapRoutes from './routes/mapRoutes.js';
+import inssRoutes from './routes/inssRoutes.js';
 import expressoRoutes from './routes/expressoRoutes.js';
 import commercialStructureRoutes from './routes/commercialStructureRoutes.js';
 import visitRoutesRoutes from './routes/visitRoutesRoutes.js';
@@ -53,6 +54,7 @@ app.get('/api/health', (_req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api', requireAuth);
 app.use('/api/map', mapRoutes);
+app.use('/api/map', inssRoutes);
 app.use('/api/expresso', expressoRoutes);
 app.use('/api/estrutura', commercialStructureRoutes);
 app.use('/api/roteiros', visitRoutesRoutes);

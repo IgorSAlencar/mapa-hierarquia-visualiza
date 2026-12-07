@@ -261,6 +261,17 @@
   padding: 11px 12px;
 }
 
+.inss-map-popup .agency-popup-card {
+  width: 260px;
+  min-width: 0;
+  max-width: min(260px, calc(100vw - 32px));
+}
+.inss-map-popup .agency-popup-meta { padding-right: 28px; }
+.inss-map-popup .agency-popup-label { color: #1d4ed8; }
+.inss-popup-city { margin-top: 3px; }
+.inss-popup-hours { margin-top: 6px; }
+.inss-popup-source { display: inline-block; margin-top: 6px; font-size: 11px; line-height: 1.4; color: #1d4ed8; }
+
 .agency-popup-card--agency {
   max-width: min(320px, calc(100vw - 32px));
 }
