@@ -242,6 +242,7 @@ const Index = () => {
   const [heatmapPeriod, setHeatmapPeriod] = useState<number | null>(null);
   const [heatmapData, setHeatmapData] = useState<ProductionHeatmapData | null>(null);
   const [heatmapUf, setHeatmapUf] = useState<string | null>(null);
+  const [heatmapMunicipality, setHeatmapMunicipality] = useState<{ code: string; name: string } | null>(null);
   const [heatmapStateLabel, setHeatmapStateLabel] = useState<string | null>(null);
   const [heatmapStoresPanelExpanded, setHeatmapStoresPanelExpanded] = useState(false);
   const [heatmapOptionsLoading, setHeatmapOptionsLoading] = useState(false);
@@ -337,8 +338,9 @@ const Index = () => {
   const heatmapByMunicipality = Boolean(heatmapUf) || heatmapViewByMunicipality;
 
   const heatmapRows = useMemo(
-    () => heatmapData?.rows.filter((row) => !heatmapUf || row.uf === heatmapUf) ?? [],
-    [heatmapData, heatmapUf]
+    () => heatmapData?.rows.filter((row) => (!heatmapUf || row.uf === heatmapUf)
+      && (!heatmapMunicipality || row.municipalityCode === heatmapMunicipality.code)) ?? [],
+    [heatmapData, heatmapUf, heatmapMunicipality]
   );
   // Agregado por UF para o calor no escopo Brasil (uma cor por estado).
   const heatmapStateRows = useMemo(() => {
@@ -371,7 +373,7 @@ const Index = () => {
     if (!heatmapData) return null;
     if (!heatmapUf) return heatmapData.summary;
     const ufKey = heatmapUf.toUpperCase();
-    const ufUniverse = heatmapData.universeByUf?.find((row) => row.uf === ufKey);
+    const ufUniverse = !heatmapMunicipality ? heatmapData.universeByUf?.find((row) => row.uf === ufKey) : null;
     const producingStores = heatmapRows.reduce(
       (sum, row) => sum + (Number(row.producingStores) || 0),
       0
@@ -391,11 +393,11 @@ const Index = () => {
       ),
       municipalityCount: Math.max(
         municipalitiesWithData,
-        ufUniverse?.municipalityCount ?? 0
+        heatmapMunicipality ? 1 : ufUniverse?.municipalityCount ?? 0
       ),
       excludedStoresWithoutMunicipality: 0,
     };
-  }, [heatmapData, heatmapRows, heatmapUf]);
+  }, [heatmapData, heatmapRows, heatmapUf, heatmapMunicipality]);
 
   const selectedStop = useMemo(
     () => activeRoute?.stops.find((stop) => stop.id === selectedStopId) ?? null,
@@ -622,6 +624,7 @@ const Index = () => {
       setHeatmapData(null);
       setHeatmapDataError(null);
       setHeatmapUf(null);
+      setHeatmapMunicipality(null);
       setHeatmapStateLabel(null);
       setHeatmapViewByMunicipality(false);
     }
@@ -1099,7 +1102,9 @@ const Index = () => {
           selectedMetricId={heatmapMetricId}
           selectedPeriod={heatmapPeriod}
           contextUf={heatmapUf}
-          contextLabel={heatmapStateLabel ?? (heatmapUf ? heatmapUf : 'Brasil')}
+          contextLabel={heatmapMunicipality ? `${heatmapMunicipality.name} · ${heatmapUf}` : heatmapStateLabel ?? (heatmapUf ? heatmapUf : 'Brasil')}
+          municipalitySelected={Boolean(heatmapMunicipality)}
+          onBackToState={() => setHeatmapMunicipality(null)}
           optionsLoading={heatmapOptionsLoading}
           dataLoading={heatmapDataLoading}
           error={heatmapOptionsError ?? heatmapDataError}
@@ -1109,6 +1114,7 @@ const Index = () => {
           onPeriodChange={setHeatmapPeriod}
           onBackToBrazil={() => {
             setHeatmapUf(null);
+            setHeatmapMunicipality(null);
             setHeatmapStateLabel(null);
             setHeatmapViewByMunicipality(false);
           }}
@@ -1300,10 +1306,12 @@ const Index = () => {
           }
           productionHeatmapPeriod={heatmapPeriod}
           productionHeatmapUf={heatmapUf}
+          productionHeatmapMunicipalityCode={heatmapMunicipality?.code ?? null}
           productionHeatmapSummary={heatmapSummary}
           productionHeatmapLevel={heatmapByMunicipality ? 'municipio' : 'estado'}
           productionHeatmapStateRows={heatmapStateRows}
           onProductionHeatmapStateChange={(uf, label) => {
+            setHeatmapMunicipality(null);
             setHeatmapUf(uf);
             setHeatmapStateLabel(label);
           }}
@@ -1312,6 +1320,9 @@ const Index = () => {
             if (scope) {
               setHeatmapUf(scope.uf);
               setHeatmapStateLabel(scope.label);
+              setHeatmapMunicipality(scope.municipalityCode ? {
+                code: scope.municipalityCode, name: scope.municipalityName ?? scope.municipalityCode,
+              } : null);
             }
           }}
           onProductionStoresPanelExpandedChange={setHeatmapStoresPanelExpanded}

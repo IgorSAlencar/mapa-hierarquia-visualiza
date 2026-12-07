@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import ExpressoStatePanel from '@/components/ExpressoStatePanel';
+import { useRegionPopulation } from '@/hooks/useRegionPopulation';
 import ProductionHeatmapStoresPanel, {
   type ProductionMunicipalityDetail,
 } from '@/components/navigator/ProductionHeatmapStoresPanel';
@@ -2618,7 +2619,8 @@ interface MapComponentProps {
     municipalitiesWithData: number;
   }>;
   onProductionHeatmapStateChange?: (uf: string, label: string) => void;
-  onProductionHeatmapRequest?: (scope?: { uf: string; label: string }) => void;
+  onProductionHeatmapRequest?: (scope?: { uf: string; label: string; municipalityCode?: string; municipalityName?: string }) => void;
+  productionHeatmapMunicipalityCode?: string | null;
   /** Painel lateral de lojas do heatmap expandido (para recentrar controles no Index). */
   onProductionStoresPanelExpandedChange?: (expanded: boolean) => void;
   /** Roteiro de visitas ativo (linha + paradas numeradas no mapa). */
@@ -2893,6 +2895,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   productionHeatmapStateRows = [],
   onProductionHeatmapStateChange,
   onProductionHeatmapRequest,
+  productionHeatmapMunicipalityCode = null,
   onProductionStoresPanelExpandedChange,
   visitRoute = null,
   selectedVisitStopId = null,
@@ -3476,6 +3479,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const [municipalitiesGeoVersion, setMunicipalitiesGeoVersion] = useState(0);
   /** Malha municipal (preenchimento + contornos do contexto); não afeta zoom nem contorno do município selecionado. */
   const [municipalityMeshVisible, setMunicipalityMeshVisible] = useState(false);
+  const [populationScope, setPopulationScope] = useState<string | null>(null);
+  const productionHeatmapMunicipalityCodeRef = useRef(productionHeatmapMunicipalityCode);
+  productionHeatmapMunicipalityCodeRef.current = productionHeatmapMunicipalityCode;
   const municipalityMeshVisibleRef = useRef(municipalityMeshVisible);
   const [outsideMaskColor, setOutsideMaskColor] = useState<string>(MAPBOX_CONFIG.outsideBrazilMaskColor);
   const activeBaseStyle = MAP_STYLE_URL[mapStyleMode];
@@ -3505,8 +3511,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
   }, [mapLayoutMenuPinned, clearLayoutHoverTimer]);
 
   const fallbackExpressoMetrics = useMemo(
-    () => buildExpressoRegionMetrics(mapMarkers, selectedStateFeature),
-    [mapMarkers, selectedStateFeature]
+    () => buildExpressoRegionMetrics(mapMarkers, selectedMunicipalityFeature ?? selectedStateFeature),
+    [mapMarkers, selectedStateFeature, selectedMunicipalityFeature]
   );
   const expressoMetrics = sqlExpressoMetrics ?? fallbackExpressoMetrics;
 
@@ -5306,6 +5312,11 @@ const MapComponent: React.FC<MapComponentProps> = ({
         /* ignore */
       }
       const painted = applyProductionFocusChromePaintRef.current();
+      const scopedMunicipality = productionHeatmapMunicipalityCodeRef.current;
+      if (scopedMunicipality) {
+        const row = ufRows.find((item) => item.municipalityCode === scopedMunicipality);
+        if (row) applyProductionMunicipalityCameraRef.current(row);
+      }
       if (!painted && map.current) {
         map.current.once('idle', () => {
           if (requestId !== paintProductionUfRequestRef.current) return;
@@ -5341,6 +5352,15 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const paintProductionHeatmapForUfRef = useRef(paintProductionHeatmapForUf);
   paintProductionHeatmapForUfRef.current = paintProductionHeatmapForUf;
 
+  const previousProductionMunicipalityCodeRef = useRef(productionHeatmapMunicipalityCode);
+  useEffect(() => {
+    const previous = previousProductionMunicipalityCodeRef.current;
+    previousProductionMunicipalityCodeRef.current = productionHeatmapMunicipalityCode;
+    if (!previous || productionHeatmapMunicipalityCode || !productionHeatmapActive || !productionHeatmapUf) return;
+    const state = stateSearchOptions.find((option) => option.uf === productionHeatmapUf);
+    if (state) selectStateFeatureRef.current?.(state.feature);
+  }, [productionHeatmapMunicipalityCode, productionHeatmapActive, productionHeatmapUf, stateSearchOptions]);
+
   // Clique/seleção de UF: pinta municípios automaticamente (sem depender do slider).
   useEffect(() => {
     if (!productionHeatmapActive || !productionHeatmapUf) return;
@@ -5358,7 +5378,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
   // Voltar à lista do estado: remove o anel de seleção do município.
   useEffect(() => {
-    if (productionMunicipalityFocusActive) return;
+    if (productionMunicipalityFocusActive || productionHeatmapMunicipalityCode) return;
     const m = map.current;
     if (!m?.isStyleLoaded() || !productionHeatmapActive) return;
     try {
@@ -5367,7 +5387,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     } catch {
       /* ignore */
     }
-  }, [productionMunicipalityFocusActive, productionHeatmapActive]);
+  }, [productionMunicipalityFocusActive, productionHeatmapActive, productionHeatmapMunicipalityCode]);
 
   /** Toda nova seleção de estado/município reabre o painel (cancela o estado minimizado). */
   useEffect(() => {
@@ -5404,9 +5424,47 @@ const MapComponent: React.FC<MapComponentProps> = ({
     () => resolveStateCode(selectedStateFeature?.properties),
     [selectedStateFeature]
   );
+  const populationContextKey = `${selectedStateUf ?? ''}:${selectedMunicipalityIbge ?? ''}`;
+  const populationEnabled = populationScope === populationContextKey;
+  useEffect(() => {
+    setPopulationScope(null);
+  }, [populationContextKey]);
+
+  const regionPopulation = useRegionPopulation({
+    mapRef: map, version: mapReadyVersion, uf: selectedStateUf,
+    municipalityCode: selectedMunicipalityIbge == null ? null : String(selectedMunicipalityIbge),
+    enabled: populationEnabled && municipalityMeshVisible && !productionHeatmapActive,
+    indicator: 'population', loadMesh: loadMunicipiosByUfRef,
+  });
+  const municipalityCount = regionPopulation.municipalityCount;
+  const [regionManagers, setRegionManagers] = useState<SqlMapPoint[] | null>(null);
+  const [regionManagersLoading, setRegionManagersLoading] = useState(false);
+  const [regionManagersError, setRegionManagersError] = useState(false);
+  const regionManagerScopeKey = JSON.stringify(hierarchyFilter ?? {});
+  useEffect(() => {
+    let active = true;
+    setRegionManagers(null);
+    setRegionManagersError(false);
+    if (!selectedStateUf || productionHeatmapActive) { setRegionManagersLoading(false); return; }
+    setRegionManagersLoading(true);
+    void fetchCommercialSeatPoints({ hierarchy: JSON.parse(regionManagerScopeKey) })
+      .then((points) => { if (active) setRegionManagers(points); })
+      .catch(() => { if (active) setRegionManagersError(true); })
+      .finally(() => { if (active) setRegionManagersLoading(false); });
+    return () => { active = false; };
+  }, [selectedStateUf, productionHeatmapActive, regionManagerScopeKey]);
+  const regionManagerCount = useMemo(() => {
+    if (!regionManagers) return null;
+    const points = filterRegionMapPoints(regionManagers, selectedMunicipalityFeature, selectedStateFeature);
+    return new Set(points.flatMap((point) => {
+      const person = point.email?.trim().toLowerCase() || normalizeText(point.personName || point.warName);
+      return person ? [person] : [];
+    })).size;
+  }, [regionManagers, selectedMunicipalityFeature, selectedStateFeature]);
 
   useEffect(() => {
     let active = true;
+    setSqlExpressoMetrics(null);
     if (!selectedStateUf) {
       setSqlExpressoMetrics(null);
       return () => {
@@ -6058,6 +6116,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   }, [applyAgencyFetchResult, fitMapToLngLatPoints, loadStoreOverlayPoints, syncOverlayGeoJsonSource]);
 
   const clearSelectedState = () => {
+    setPopulationScope(null);
     resetAgencyStoreFilterSync();
     const m = map.current;
     if (m?.getLayer('br-states-selected')) {
@@ -10327,10 +10386,26 @@ const MapComponent: React.FC<MapComponentProps> = ({
           regionName={selectedStateLabel}
           cityFocus={selectedCityLabel}
           metrics={expressoMetrics}
+          metricsAvailable={sqlExpressoMetrics !== null}
+          municipalityCount={municipalityCount}
+          managerCount={regionManagerCount}
+          managersLoading={regionManagersLoading}
+          managersError={regionManagersError}
+          populationEnabled={populationEnabled && municipalityMeshVisible}
+          onPopulationToggle={() => {
+            setPopulationScope(populationEnabled && municipalityMeshVisible ? null : populationContextKey);
+            setMunicipalityMeshVisible(true);
+          }}
+          population={regionPopulation}
           onClose={clearSelectedState}
           onOpenProductivitySheet={() => {
             if (!selectedStateUf || !selectedStateLabel) return;
-            onProductionHeatmapRequest?.({ uf: selectedStateUf, label: selectedStateLabel });
+            setPopulationScope(null);
+            onProductionHeatmapRequest?.({
+              uf: selectedStateUf, label: selectedStateLabel,
+              municipalityCode: selectedMunicipalityIbge == null ? undefined : String(selectedMunicipalityIbge),
+              municipalityName: selectedCityLabel ?? undefined,
+            });
           }}
           minimized={statePanelMinimized}
           onMinimize={() => setStatePanelMinimized(true)}

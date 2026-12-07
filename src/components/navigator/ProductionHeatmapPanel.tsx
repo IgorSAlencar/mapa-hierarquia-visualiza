@@ -38,6 +38,8 @@ interface ProductionHeatmapPanelProps {
   selectedPeriod: number | null;
   contextUf: string | null;
   contextLabel: string;
+  municipalitySelected?: boolean;
+  onBackToState?: () => void;
   optionsLoading: boolean;
   dataLoading: boolean;
   error: string | null;
@@ -342,6 +344,8 @@ const ProductionHeatmapPanel: React.FC<ProductionHeatmapPanelProps> = ({
   selectedPeriod,
   contextUf,
   contextLabel,
+  municipalitySelected = false,
+  onBackToState,
   optionsLoading,
   dataLoading,
   error,
@@ -474,10 +478,10 @@ const ProductionHeatmapPanel: React.FC<ProductionHeatmapPanelProps> = ({
           {contextUf ? (
             <button
               type="button"
-              onClick={onBackToBrazil}
+              onClick={municipalitySelected ? onBackToState : onBackToBrazil}
               className="shrink-0 rounded-lg border border-sky-200 bg-white px-1.5 py-1 text-[10px] font-semibold text-sky-800 transition-colors hover:bg-sky-50"
             >
-              Brasil
+              {municipalitySelected ? contextUf : 'Brasil'}
             </button>
           ) : (
             <span className="rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-emerald-700">

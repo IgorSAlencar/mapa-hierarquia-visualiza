@@ -1,7 +1,22 @@
 import { Router } from 'express';
 import { getExpressoProductivityRows, getExpressoStateMetrics } from '../services/expressoService.js';
+import { fetchRegionPopulation } from '../repositories/regionPopulationRepository.js';
 
 const router = Router();
+
+router.get('/population', async (req, res) => {
+  const uf = String(req.query.ufSigla ?? '').trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(uf)) {
+    res.status(400).json({ message: 'Informe uma UF válida.' });
+    return;
+  }
+  try {
+    res.json(await fetchRegionPopulation(uf));
+  } catch (error) {
+    console.error('Erro ao consultar população IBGE no SQL Server:', error);
+    res.status(500).json({ message: 'Não foi possível consultar a população na base SQL.' });
+  }
+});
 
 router.get('/state-metrics', async (req, res) => {
   try {

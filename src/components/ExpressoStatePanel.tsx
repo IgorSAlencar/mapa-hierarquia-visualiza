@@ -1,14 +1,28 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, ChevronLeft, Crown, MapPin, Minus, ShoppingCart, Store, X } from 'lucide-react';
-import ExpressoProductCockpit from '@/components/ExpressoProductCockpit';
+import { Building2, ChevronLeft, Crown, Eye, EyeOff, Flame, Map, MapPin, Minus, ShoppingCart, Store, Users, X } from 'lucide-react';
 import type { ExpressoRegionMetrics } from '@/lib/expressoRegionMock';
+import type { ProductionQuantileScale } from '@/lib/municipalityChoropleth';
 
 interface ExpressoStatePanelProps {
   regionName: string;
   cityFocus: string | null;
   metrics: ExpressoRegionMetrics;
+  metricsAvailable?: boolean;
   onClose: () => void;
   onOpenProductivitySheet: () => void;
+  municipalityCount: number | null;
+  managerCount: number | null;
+  managersLoading: boolean;
+  managersError: boolean;
+  populationEnabled: boolean;
+  onPopulationToggle: () => void;
+  population: {
+    loading: boolean;
+    error: string | null;
+    population: number | null;
+    scale: ProductionQuantileScale;
+    onRetry: () => void;
+  };
   /** Painel recolhido: mantém a seleção (e a malha de municípios) sem ocupar a tela. */
   minimized?: boolean;
   onMinimize?: () => void;
@@ -19,8 +33,16 @@ const ExpressoStatePanel: React.FC<ExpressoStatePanelProps> = ({
   regionName,
   cityFocus,
   metrics,
+  metricsAvailable = true,
   onClose,
   onOpenProductivitySheet,
+  municipalityCount,
+  managerCount,
+  managersLoading,
+  managersError,
+  populationEnabled,
+  onPopulationToggle,
+  population,
   minimized = false,
   onMinimize,
   onRestore,
@@ -67,7 +89,7 @@ const ExpressoStatePanel: React.FC<ExpressoStatePanelProps> = ({
               <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
          
          
-                Performance comercial
+                Visão da região
               </p>
               <h2 id="expresso-panel-title" className="mt-1 truncate text-lg font-semibold leading-tight text-slate-900">
                 {headerTitle}
@@ -123,40 +145,79 @@ const ExpressoStatePanel: React.FC<ExpressoStatePanelProps> = ({
               <KpiCard
                 icon={<Building2 className="h-4 w-4 text-slate-600" />}
                 label="Agências"
-                value={String(metrics.agencias)}
+                value={metricsAvailable ? fmtInt(metrics.agencias) : '—'}
               />
               <KpiCard
                 icon={<Store className="h-4 w-4 text-slate-600" />}
                 label="PAs"
-                value={String(metrics.pas)}
+                value={metricsAvailable ? fmtInt(metrics.pas) : '—'}
               />
               <KpiCard
                 icon={<MapPin className="h-4 w-4 text-slate-600" />}
                 label="Praças Presenças"
-                value={String(metrics.pracasPresencas)}
+                value={metricsAvailable ? fmtInt(metrics.pracasPresencas) : '—'}
               />
-              <LojasBreakdownCard total={metrics.lojas} ativas={metrics.lojasAtivas} groups={lojasBreakdown} />
+              {metricsAvailable
+                ? <LojasBreakdownCard total={metrics.lojas} ativas={metrics.lojasAtivas} groups={lojasBreakdown} />
+                : <KpiCard icon={<Store className="h-4 w-4 text-slate-600" />} label="Lojas" value="—"
+                    hint="Resumo comercial indisponível para esta região" className="col-span-2 sm:col-span-3" />}
             </div>
           </section>
 
-          <section aria-label="Desempenho por produto">
+          <section aria-label="Cobertura da região">
             <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Desempenho por produto
+              Cobertura da região
             </p>
-            <ExpressoProductCockpit
-              produtos={metrics.produtos}
-              onVerLojasQueda={onOpenProductivitySheet}
-              onVerAnaliseCompleta={onOpenProductivitySheet}
-            />
+            <div className="grid grid-cols-2 gap-2.5">
+              <KpiCard icon={<Map className="h-4 w-4 text-teal-600" />} label="Municípios"
+                value={municipalityCount == null ? '—' : fmtInt(municipalityCount)}
+                hint={cityFocus ? 'Município selecionado' : 'Na base IBGE do estado'} />
+              <KpiCard icon={<Users className="h-4 w-4 text-teal-600" />} label="Gerentes"
+                value={managersLoading ? '…' : managerCount == null ? '—' : fmtInt(managerCount)}
+                hint={managersError ? 'Não foi possível carregar' : 'Com sede na região · equipe acessível'} />
+            </div>
           </section>
 
-          <button
-            type="button"
-            onClick={onOpenProductivitySheet}
-            className="w-full rounded-xl border border-slate-300 bg-slate-200/70 py-2.5 text-sm font-semibold text-slate-800 shadow-sm transition-colors hover:bg-slate-200"
-          >
-            Ver produtividade por município
-          </button>
+          <section aria-label="Mapas de calor" className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Mapas de calor</p>
+              <p className="mt-1 text-xs text-slate-500">Explore os indicadores de {headerTitle}.</p>
+            </div>
+            <button type="button" onClick={onPopulationToggle} aria-pressed={populationEnabled}
+              className={`flex w-full items-center gap-2 rounded-lg border px-3 py-2.5 text-left text-sm font-semibold transition-colors ${populationEnabled ? 'border-teal-500 bg-teal-50 text-teal-800' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}>
+              {populationEnabled ? <EyeOff className="h-4 w-4 shrink-0" /> : <Eye className="h-4 w-4 shrink-0" />}
+              {populationEnabled ? 'Ocultar mapa populacional' : 'Visualizar mapa populacional'}
+            </button>
+            {!populationEnabled && <p className="text-[11px] leading-relaxed text-slate-500">Clique em Visualizar para aplicar a população total de {headerTitle} no mapa.</p>}
+            {populationEnabled && (
+              <div className="space-y-3 border-l-2 border-teal-100 pl-3">
+                <p className="text-xs font-medium text-slate-600">Indicador: população total</p>
+                {population.loading ? <p role="status" className="text-xs text-slate-500">Carregando mapa populacional…</p>
+                  : population.error ? <div role="alert" className="text-xs text-rose-700">{population.error}
+                    <button type="button" onClick={population.onRetry} className="ml-2 font-semibold underline">Tentar novamente</button></div>
+                  : <>
+                    <p className="text-lg font-semibold tabular-nums text-slate-900">
+                      {population.population?.toLocaleString('pt-BR') ?? 'Sem dado'}
+                      <span className="ml-1 text-xs font-normal text-slate-500">habitantes</span>
+                    </p>
+                    <p className="text-[11px] text-slate-500">Faixas por município no estado · habitantes</p>
+                    <div aria-label="Legenda do mapa populacional" className="space-y-1">
+                      {population.scale.ranges.map((range, index) => <div key={index} className="flex items-center gap-2 text-[11px] text-slate-600">
+                        <span className="h-2.5 w-5 rounded-sm" style={{ backgroundColor: range.color }} />
+                        {range.min.toLocaleString('pt-BR')} a {range.max.toLocaleString('pt-BR')}
+                      </div>)}
+                      <p className="text-[10px] text-slate-500">Sem dado: cinza</p>
+                    </div>
+                  </>}
+                <p className="text-[10px] text-teal-700">Fonte: IBGE_POP · população total da base SQL</p>
+              </div>
+            )}
+            <button type="button" onClick={onOpenProductivitySheet}
+              className="flex w-full items-center gap-2 rounded-lg border border-slate-200 px-3 py-2.5 text-left text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50">
+              <Flame className="h-4 w-4 shrink-0 text-sky-600" /> Mapa de calor de produção
+            </button>
+            <p className="text-[11px] leading-relaxed text-slate-500">A seleção da região será mantida. No mapa de produção, escolha o indicador e o período.</p>
+          </section>
         </div>
       </div>
     </div>
@@ -250,7 +311,7 @@ function LojasBreakdownCard({
   }>;
 }) {
   return (
-    <div className="rounded-xl border border-slate-200/90 bg-white p-3 shadow-sm sm:col-span-3">
+    <div className="col-span-2 rounded-xl border border-slate-200/90 bg-white p-3 shadow-sm sm:col-span-3">
       <div className="flex items-start justify-between gap-2">
         <span className="text-[11px] font-medium leading-tight text-slate-600">Lojas</span>
         <Store className="h-4 w-4 text-slate-600" />
@@ -287,7 +348,7 @@ function LojasBreakdownCard({
       </div>
 
       {/* Colunas com largura mínima uniforme; borda à esquerda + padding para não sobrepor texto */}
-      <div className="mt-3 hidden min-w-0 sm:grid sm:grid-cols-[repeat(4,minmax(6.75rem,1fr))] sm:gap-0">
+      <div className="mt-3 hidden min-w-0 sm:grid sm:grid-cols-4 sm:gap-0">
         {groups.map((group, index) => (
           <div
             key={group.id}
