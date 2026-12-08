@@ -119,6 +119,11 @@ import {
 
 import { fetchDrivingGeometry } from '@/lib/mapboxDirections';
 import {
+  fetchGerenciasArea,
+  fetchCoordenacoes,
+  type CommercialStructureItem,
+} from '@/lib/commercialStructureApi';
+import {
   addPlannerPriorityBadgeLayers,
   buildPlannerPriorityBadgeFeatureCollection,
   PLANNER_PRIORITY_BADGE_LAYER_IDS,
@@ -3157,6 +3162,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
   });
   const [sqlAgencyPoints, setSqlAgencyPoints] = useState<SqlMapPoint[]>([]);
   const [sqlSeatPoints, setSqlSeatPoints] = useState<SqlMapPoint[]>([]);
+  const [seatLegendGerencias, setSeatLegendGerencias] = useState<CommercialStructureItem[]>([]);
+  const [seatLegendCoordenacoes, setSeatLegendCoordenacoes] = useState<CommercialStructureItem[]>([]);
   const [apiSupervisoesForCompare, setApiSupervisoesForCompare] = useState<
     Array<{ chave: number; descricao: string }>
   >([]);
@@ -3876,6 +3883,21 @@ const MapComponent: React.FC<MapComponentProps> = ({
       number,
       { chave: string; nome: string; color: string; gcCount: number; lngLat: [number, number] | null }
     >();
+    const regionNames = new Map(
+      seatLegendCoordenacoes
+        .filter((item) => Number(item.chaveGerenciaArea) === ga)
+        .map((item) => [item.chave, item.descricao.trim()] as const)
+    );
+    for (const [chave, nome] of regionNames) {
+      const coordIndex = seatCoordColorIndex.get(`${ga}:${chave}`) ?? null;
+      map.set(chave, {
+        chave: String(chave),
+        nome: nome || `${COMMERCIAL_TEAM_LEVEL_LABEL.coordenador} ${chave}`,
+        color: seatColorByLevel(ga, 'coordenador', chave, coordIndex),
+        gcCount: 0,
+        lngLat: null,
+      });
+    }
 
     for (const point of sqlSeatPoints) {
       if (Number(point.chaveGerenciaArea) !== ga) continue;
@@ -3887,6 +3909,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
         map.set(chave, {
           chave: String(chave),
           nome:
+            regionNames.get(chave) ||
             String(point.nome ?? '').trim() ||
             `${COMMERCIAL_TEAM_LEVEL_LABEL.coordenador} ${chave}`,
           color: seatColorByLevel(ga, 'coordenador', chave, coordIndex),
@@ -3915,7 +3938,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     }
 
     return [...map.values()].sort((a, b) => Number(a.chave) - Number(b.chave));
-  }, [seatLegendGerenciaFilter, sqlSeatPoints, seatCoordColorIndex]);
+  }, [seatLegendGerenciaFilter, sqlSeatPoints, seatCoordColorIndex, seatLegendCoordenacoes]);
 
   const seatLegendGc3Total = useMemo(
     () => seatLegendGc3Entries.reduce((sum, entry) => sum + entry.gcCount, 0),
@@ -3927,6 +3950,16 @@ const MapComponent: React.FC<MapComponentProps> = ({
       number,
       { ga: string; gaNome: string; color: string; gcCount: number }
     >();
+    // A região existe independentemente de haver um gerente/sede no mapa.
+    const regionNames = new Map(seatLegendGerencias.map((item) => [item.chave, item.descricao.trim()]));
+    for (const [ga, nome] of regionNames) {
+      map.set(ga, {
+        ga: String(ga),
+        gaNome: nome || `${COMMERCIAL_TEAM_LEVEL_LABEL.gerente_area} ${ga}`,
+        color: seatColorByLevel(ga, 'gerente_area'),
+        gcCount: 0,
+      });
+    }
     for (const point of sqlSeatPoints) {
       const ga = Number(point.chaveGerenciaArea);
       if (!Number.isFinite(ga)) continue;
@@ -3942,14 +3975,14 @@ const MapComponent: React.FC<MapComponentProps> = ({
       }
       if (point.commercialLevel === 'gerente_area') {
         const nome = String(point.nome ?? '').trim();
-        if (nome) entry.gaNome = nome;
+        if (nome && !regionNames.get(ga)) entry.gaNome = nome;
       }
       if (point.commercialLevel === 'supervisor') {
         entry.gcCount += 1;
       }
     }
-    return [...map.values()].sort((a, b) => Number(a.ga) - Number(b.ga)).slice(0, 8);
-  }, [sqlSeatPoints]);
+    return [...map.values()].sort((a, b) => Number(a.ga) - Number(b.ga));
+  }, [sqlSeatPoints, seatLegendGerencias]);
   const seatLegendGcTotal = useMemo(
     () => seatLegendEntries.reduce((sum, entry) => sum + entry.gcCount, 0),
     [seatLegendEntries]
@@ -8418,6 +8451,27 @@ const MapComponent: React.FC<MapComponentProps> = ({
   }, [compareSupervisionAreas, compareScopeHierarchy, compareApplyTick]);
 
   useEffect(() => {
+    if (!overlaySupervisores) return;
+    let cancelled = false;
+    const load = async (
+      fetchItems: () => Promise<CommercialStructureItem[]>,
+      setItems: (items: CommercialStructureItem[]) => void
+    ) => {
+      try {
+        const items = await fetchItems();
+        if (!cancelled) setItems(items);
+      } catch (error) {
+        console.warn('Falha ao carregar regiões da legenda comercial:', error);
+      }
+    };
+    void Promise.allSettled([
+      load(fetchGerenciasArea, setSeatLegendGerencias),
+      load(fetchCoordenacoes, setSeatLegendCoordenacoes),
+    ]);
+    return () => { cancelled = true; };
+  }, [overlaySupervisores]);
+
+  useEffect(() => {
     const seatHierarchy =
       compareSupervisionAreas && compareScopeHierarchy
         ? compareScopeHierarchy
@@ -10087,7 +10141,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
                       </button>
                     ))
                   ) : (
-                    <p className="text-[10px] text-slate-400">Carregando gerentes comerciais…</p>
+                    <p className="text-[10px] text-slate-400">
+                      {loadingSeatPoints ? 'Carregando gerentes comerciais…' : 'Nenhum gerente comercial nesta região.'}
+                    </p>
                   )}
                 </div>
                 {seatLegendGcEntries.length > 0 ? (
@@ -10134,7 +10190,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
                       </div>
                     ))
                   ) : (
-                    <p className="text-[10px] text-slate-400">Carregando gerentes comerciais III…</p>
+                    <p className="text-[10px] text-slate-400">
+                      {loadingSeatPoints ? 'Carregando gerentes comerciais III…' : 'Nenhum gerente comercial III nesta região.'}
+                    </p>
                   )}
                 </div>
                 {seatLegendGc3Entries.length > 0 ? (
