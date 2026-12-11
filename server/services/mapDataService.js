@@ -381,6 +381,7 @@ export async function getProductionHeatmapStores({
   period,
   municipalityCode = null,
   uf = null,
+  scope = null,
   user,
   now = new Date(),
 }) {
@@ -395,7 +396,8 @@ export async function getProductionHeatmapStores({
 
   const code = normalizeMunicipalityCode(municipalityCode);
   const ufCode = String(uf ?? '').trim().toUpperCase();
-  if (!code && !/^[A-Z]{2}$/.test(ufCode)) {
+  const brazilScope = scope === 'brazil' && !municipalityCode && !ufCode;
+  if (!code && !/^[A-Z]{2}$/.test(ufCode) && !brazilScope) {
     throw new ProductionHeatmapError('Informe um município ou UF válidos.');
   }
 
@@ -404,6 +406,7 @@ export async function getProductionHeatmapStores({
     period: numericPeriod,
     municipalityCode: code || null,
     uf: code ? null : ufCode,
+    scope: brazilScope ? 'brazil' : null,
     user,
   });
 
@@ -433,6 +436,8 @@ export async function getProductionHeatmapStores({
         lat: lngLat ? lngLat[1] : null,
         dataEncerramentoBacen: normalizeDate(row.dataEncerramentoBacen),
         dataBloqueio: normalizeDate(row.dataBloqueio),
+        tipoPosto: normalizeText(row.tipoPosto),
+        segmento: normalizeText(row.segmento),
       };
     })
     .filter((row) => row.chaveLoja)
@@ -447,7 +452,7 @@ export async function getProductionHeatmapStores({
     municipalityCode: code || null,
     municipalityName: code ? stores[0]?.municipalityName ?? '' : '',
     uf: code ? stores[0]?.uf ?? '' : ufCode,
-    scope: code ? 'municipality' : 'uf',
+    scope: code ? 'municipality' : brazilScope ? 'brazil' : 'uf',
     summary: {
       value: totalValue,
       producingStores,

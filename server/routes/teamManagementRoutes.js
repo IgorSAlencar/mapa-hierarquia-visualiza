@@ -56,7 +56,7 @@ router.get(
 router.get(
   "/periodo-ferias",
   handle(async (req, res) =>
-    res.json(await teamVacationPeriod(req.query.inicio, Number(req.query.diasUteis))),
+    res.json(await teamVacationPeriod(req.query.inicio, Number(req.query.diasCorridos))),
   ),
 );
 router.get(

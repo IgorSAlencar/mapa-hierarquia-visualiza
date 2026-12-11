@@ -1,10 +1,10 @@
-import { Fragment, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight, LoaderCircle, RefreshCw, Users, UsersRound, X } from 'lucide-react';
 import type { AuthUser } from '@/lib/authApi';
 import { fetchPadeHierarchy } from '@/lib/padeApi';
 import { canManagePadeTeam, type PadeEntity, type PadeHierarchyRow, type PadeSelection } from '@/lib/padeTeam';
-import { padeHierarchyPath, sortPadeHierarchyRows, type PadeHierarchySort } from '@/lib/padeHierarchy';
+import { padeHierarchyDisplayRows, padeHierarchyPath, type PadeHierarchyMode, type PadeHierarchySort } from '@/lib/padeHierarchy';
 import { formatPadePercentage, formatPadePeriod, formatPadeValue, PADE_STATUS_DETAIL, PADE_STATUS_LABEL } from '@/lib/padePerformance';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -56,7 +56,9 @@ export default function PadeHierarchyDialog(props: Props) {
 function HierarchyContent({ user, selection, onSelectionChange, onOpenPanel, onCloseAutoFocus }: Props & {
   onCloseAutoFocus: (event: Event) => void;
 }) {
-  const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
+  const [mode, setMode] = useState<PadeHierarchyMode>('hierarchy');
+  const [{ expanded, rootOrder }, setHierarchy] = useState<{ expanded: Set<number>; rootOrder: number[] | null }>(
+    () => ({ expanded: new Set(), rootOrder: null }));
   const [sort, setSort] = useState<PadeHierarchySort | null>(null);
   const [focusedRow, setFocusedRow] = useState<string | null>(null);
   const periodsRef = useRef<string[]>([]);
@@ -71,7 +73,11 @@ function HierarchyContent({ user, selection, onSelectionChange, onOpenPanel, onC
   const rowKey = (row: PadeHierarchyRow) => `${row.entityType}:${row.entityKey}:${row.parentKey ?? 'root'}`;
   const focusedEntity = data?.rows.find((row) => rowKey(row) === focusedRow);
   const focusRow = (row: PadeHierarchyRow) => setFocusedRow((current) => current === rowKey(row) ? null : rowKey(row));
-  const roots = sortPadeHierarchyRows(data?.rows.filter((row) => row.entityType === 4) ?? [], selection.view, sort);
+  const visibleRows = padeHierarchyDisplayRows(data?.rows ?? [], selection.view, sort, mode, expanded, rootOrder);
+  const changeMode = (next: PadeHierarchyMode) => {
+    setMode(next);
+    setFocusedRow(null);
+  };
   const changeSort = (column: PadeHierarchySort['column']) => setSort((current) => ({ column,
     direction: current?.column === column ? current.direction === 'asc' ? 'desc' : 'asc' : column === 'name' ? 'asc' : 'desc',
   }));
@@ -83,10 +89,12 @@ function HierarchyContent({ user, selection, onSelectionChange, onOpenPanel, onC
   const update = (patch: Partial<PadeSelection>) => onSelectionChange({ ...selection, ...patch });
   const toggle = (key: number) => {
     if (expanded.has(key) && focusedEntity?.parentKey === key) setFocusedRow(null);
-    setExpanded((current) => {
-      const next = new Set(current);
+    setHierarchy((current) => {
+      const next = new Set(current.expanded);
       if (next.has(key)) next.delete(key); else next.add(key);
-      return next;
+      // Freeze the current group order while drilling down, including when already sorted.
+      return { expanded: next, rootOrder: next.size
+        ? current.rootOrder ?? visibleRows.filter((row) => row.entityType === 4).map((row) => row.entityKey) : null };
     });
   };
   const viewLabel = selection.view === 'monthly' ? 'Mensal' : 'Acumulado';
@@ -149,7 +157,8 @@ function HierarchyContent({ user, selection, onSelectionChange, onOpenPanel, onC
       <div className="pade-hierarchy__heading">
         <p className="pade-hierarchy__eyebrow">DESEMPENHO COMERCIAL</p>
         <DialogTitle>Desempenho da equipe</DialogTitle>
-        <DialogDescription>{user.role === 'coordenador' ? 'Sua coordenação e os Gerentes Comerciais vinculados.'
+        <DialogDescription>{mode === 'commercial' ? 'Gerentes Comerciais de todas as coordenações, dentro da sua gestão.'
+          : user.role === 'coordenador' ? 'Sua coordenação e os Gerentes Comerciais vinculados.'
           : 'Gerentes Comerciais III e suas equipes, dentro da sua gestão.'}</DialogDescription>
       </div>
       <DialogClose asChild>
@@ -165,10 +174,17 @@ function HierarchyContent({ user, selection, onSelectionChange, onOpenPanel, onC
         disabled={!periodsRef.current.length} onValueChange={(period) => update({ period })}
         options={periodsRef.current.map((value) => ({ value, label: formatPadePeriod(value) }))}
         placeholder="Selecione o mês" />
+      <div className="programs-hud__view pade-hierarchy__mode" role="group" aria-label="Organização da equipe">
+        <button type="button" aria-pressed={mode === 'hierarchy'} onClick={() => changeMode('hierarchy')}>Por coordenação</button>
+        <button type="button" aria-pressed={mode === 'commercial'} onClick={() => changeMode('commercial')}>Todos os gerentes comerciais</button>
+      </div>
       {focusedEntity && <div className="pade-hierarchy__focus-control">
         <span>Em destaque: <strong>{focusedEntity.name || focusedEntity.label}</strong></span>
         <button type="button" onClick={() => setFocusedRow(null)}>Limpar destaque</button>
       </div>}
+      {mode === 'hierarchy' && expanded.size > 0 && <p className="pade-hierarchy__sort-hint">
+        A ordenação mantém as coordenações na posição atual e organiza os gerentes dentro de cada equipe.
+      </p>}
     </div>
     <div className="pade-hierarchy__scroll" aria-busy={query.isFetching}>
       {query.isPending || query.isFetching ? <p className="pade-hierarchy__state" role="status">
@@ -176,10 +192,11 @@ function HierarchyContent({ user, selection, onSelectionChange, onOpenPanel, onC
       </p> : query.isError ? <div className="pade-hierarchy__state" role="alert">
         <p>{query.error.message}</p>
         <button type="button" onClick={() => void query.refetch()}><RefreshCw size={15} aria-hidden="true" /> Tentar novamente</button>
-      </div> : !data?.period || !roots.length ? <p className="pade-hierarchy__state" role="status">
-        {!data?.period ? 'Ainda não há dados de desempenho para sua equipe.' : 'Nenhuma equipe vinculada ao seu perfil.'}
+      </div> : !data?.period || !visibleRows.length ? <p className="pade-hierarchy__state" role="status">
+        {!data?.period ? 'Ainda não há dados de desempenho para sua equipe.' : mode === 'commercial'
+          ? 'Nenhum Gerente Comercial vinculado ao seu perfil.' : 'Nenhuma equipe vinculada ao seu perfil.'}
       </p> : <TooltipProvider delayDuration={200}>
-        <table className="pade-hierarchy__table" data-has-focus={Boolean(focusedEntity)}
+        <table className="pade-hierarchy__table" data-mode={mode} data-has-focus={Boolean(focusedEntity)}
           aria-label={`Entrega da equipe · ${viewLabel} · ${formatPadePeriod(data.period)}`}>
           <thead><tr><th scope="col" className="pade-hierarchy__identity" aria-sort={ariaSort('name')}>
             <button type="button" className="pade-hierarchy__sort" onClick={() => changeSort('name')} aria-label="Ordenar por região / gerente">
@@ -193,13 +210,8 @@ function HierarchyContent({ user, selection, onSelectionChange, onOpenPanel, onC
               </button>
             </th>)}
           </tr></thead>
-          <tbody>{roots.map((root) => {
-            const children = sortPadeHierarchyRows(data.rows.filter((row) => row.entityType === 3 && row.parentKey === root.entityKey), selection.view, sort);
-            return <Fragment key={root.entityKey}>
-              {renderRow(root, children.length > 0)}
-              {expanded.has(root.entityKey) && children.map((row) => renderRow(row))}
-            </Fragment>;
-          })}</tbody>
+          <tbody>{visibleRows.map((row) => renderRow(row,
+            row.entityType === 4 && data.rows.some((child) => child.entityType === 3 && child.parentKey === row.entityKey)))}</tbody>
         </table>
       </TooltipProvider>}
     </div>

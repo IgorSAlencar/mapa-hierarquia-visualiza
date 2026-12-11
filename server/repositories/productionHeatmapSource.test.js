@@ -111,6 +111,22 @@ test('empty store selection never broadens access or executes a query', async ()
   assert.deepEqual(await fetchProductionHeatmapStores({ metricId: 'vlrCred', period: 202608, storeKeys: [], user }), []);
   assert.equal(calls.length, 0);
 });
+
+test('Brazil markers require explicit scope and preserve user authorization in cache and source', async () => {
+  for (const period of [202608, 202610]) {
+    calls = [];
+    await fetchProductionHeatmapStores({ metricId: 'qtdTrxContabil', period, scope: 'brazil', user });
+    const query = calls.find(call => /FROM (TESTE\.\.TB_MAPA_PRODUCAO_LOJA AS cache|DATALAKE\.\.DL_BRADESCO_EXPRESSO AS store)/.test(call.text));
+    assert.ok(query);
+    assert.match(query.text, /TB_COORD_COORDENADOR/);
+    assert.match(query.text, /AND EXISTS/);
+    assert.match(query.text, /AS tipoPosto/);
+    assert.match(query.text, /AS segmento/);
+    assert.doesNotMatch(query.text, / = @uf/);
+    assert.ok(Object.values(query.params).includes(123));
+  }
+  await assert.rejects(fetchProductionHeatmapStores({ metricId: 'qtdTrxContabil', period: 202610, user }), /Informe municipalityCode ou uf/);
+});
 test('aggregate map and Excel export also check cache coverage for the requested month', async () => {
   await fetchProductionHeatmapRows({ metricId: 'vlrCred', period: 202610, user });
   await fetchProductionHeatmapStoresExport({ metricId: 'vlrCred', period: 202610, municipalityCode: '3550308', user });

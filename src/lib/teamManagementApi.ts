@@ -93,7 +93,7 @@ export interface TeamDetail {
   events: TeamEvent[];
 }
 export interface SituationInput {
-  businessDays?: number;
+  calendarDays?: number;
   indefinite?: boolean;
   status: TeamStatus;
   start: string;
@@ -127,9 +127,9 @@ export const fetchTeamReturnDate = (end: string, signal?: AbortSignal) =>
     `/retorno-previsto?fim=${encodeURIComponent(end)}`,
     { signal },
   );
-export const fetchTeamVacationPeriod = (start: string, businessDays: number, signal?: AbortSignal) =>
-  request<{ start: string; businessDays: number; end: string; returnDate: string }>(
-    `/periodo-ferias?inicio=${encodeURIComponent(start)}&diasUteis=${businessDays}`,
+export const fetchTeamVacationPeriod = (start: string, calendarDays: number, signal?: AbortSignal) =>
+  request<{ start: string; calendarDays: number; end: string; returnDate: string }>(
+    `/periodo-ferias?inicio=${encodeURIComponent(start)}&diasCorridos=${calendarDays}`,
     { signal },
   );
 export const fetchTeamExport = (former: boolean, signal?: AbortSignal) =>

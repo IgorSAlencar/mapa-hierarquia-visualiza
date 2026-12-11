@@ -65,18 +65,6 @@ import {
 
 const NAVIGATOR_PANEL_DOCK = { x: 16, y: 150 } as const;
 const DISTANCE_PANEL_TOP = 150;
-// Mantem a chave antiga para preservar a preferencia de quem ja ocultou a caveira.
-const STORE_STATUS_BADGES_STORAGE_KEY = 'mapa-comercial:closed-store-badges-visible';
-
-function initialStoreStatusBadgesVisibility(): boolean {
-  if (typeof window === 'undefined') return true;
-  try {
-    return window.localStorage.getItem(STORE_STATUS_BADGES_STORAGE_KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
-
 const ROLE_LABEL: Record<AuthUser['role'], string> = {
   admin: 'Administrador',
   gerente_area: 'Ger. Gestão',
@@ -134,20 +122,7 @@ interface PlannerOpportunityFocus {
 const Index = () => {
   const { user, logout } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [storeStatusBadgesVisible, setStoreStatusBadgesVisible] = useState(
-    initialStoreStatusBadgesVisibility
-  );
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        STORE_STATUS_BADGES_STORAGE_KEY,
-        storeStatusBadgesVisible ? '1' : '0'
-      );
-    } catch {
-      /* Preferencia local indisponivel; o controle continua valido nesta sessao. */
-    }
-  }, [storeStatusBadgesVisible]);
+  const [storeStatusBadgesVisible, setStoreStatusBadgesVisible] = useState(true);
   const baseFilters = useMemo(() => baseFiltersForUser(user), [user]);
   const [filters, setFilters] = useState<FiltrosEstrutura>(() => baseFiltersForUser(user));
 
@@ -1295,6 +1270,7 @@ const Index = () => {
           onTeamNowSelect={setSelectedTeamNowIds}
           mapMarkers={mapMarkers}
           storeStatusBadgesVisible={storeStatusBadgesVisible}
+          onStoreStatusBadgesVisibilityChange={setStoreStatusBadgesVisible}
           hierarchyFilter={buildSqlHierarchyFilterFromUi(filters)}
           fitInitialAgencyScope={!user?.isAdmin}
           initialTerritoryRole={user?.role}

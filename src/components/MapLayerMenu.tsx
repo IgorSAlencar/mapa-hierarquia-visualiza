@@ -1,10 +1,41 @@
 import {
+  createContext,
+  useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+
+type OpenChange = (open: boolean) => void;
+const MenuGroupContext = createContext<
+  ((change: OpenChange) => () => void) | null
+>(null);
+
+export function MapLayerMenuGroup({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  const active = useRef<OpenChange | null>(null);
+  const activate = useCallback((change: OpenChange) => {
+    const previous = active.current;
+    active.current = change;
+    if (previous !== change) previous?.(false);
+    return () => {
+      if (active.current === change) active.current = null;
+    };
+  }, []);
+  return (
+    <MenuGroupContext.Provider value={activate}>
+      <div className={className}>{children}</div>
+    </MenuGroupContext.Provider>
+  );
+}
 
 export default function MapLayerMenu({
   open,
@@ -22,19 +53,29 @@ export default function MapLayerMenu({
   hint: string;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const activate = useContext(MenuGroupContext);
   const [left, setLeft] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout>>();
-  const cancelClose = () => {
+  const cancelPending = () => {
     if (timer.current) clearTimeout(timer.current);
+    timer.current = undefined;
   };
   const show = () => {
-    cancelClose();
+    cancelPending();
     onOpenChange(true);
   };
-  const scheduleClose = () => {
-    cancelClose();
-    timer.current = setTimeout(() => onOpenChange(false), 180);
+  const scheduleOpen = () => {
+    cancelPending();
+    if (!open) timer.current = setTimeout(show, 300);
   };
+  const scheduleClose = () => {
+    cancelPending();
+    timer.current = setTimeout(() => onOpenChange(false), 120);
+  };
+  useLayoutEffect(() => {
+    if (timer.current) clearTimeout(timer.current);
+    if (open) return activate?.(onOpenChange);
+  }, [activate, open, onOpenChange]);
   useEffect(
     () => () => {
       if (timer.current) clearTimeout(timer.current);
@@ -79,32 +120,35 @@ export default function MapLayerMenu({
     <div
       ref={root}
       className="relative"
-      onMouseEnter={show}
+      onMouseEnter={scheduleOpen}
       onMouseLeave={scheduleClose}
-      onFocus={show}
+      onFocus={(event) => {
+        if (event.target.matches(":focus-visible")) show();
+      }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null))
           scheduleClose();
       }}
     >
       {trigger}
-      {open && (
-        <div
-          data-map-layer-menu
-          role="group"
-          aria-label={label}
-          style={{ left }}
-          className="absolute top-full z-40 pt-1.5"
-        >
-          <div className="w-[220px] max-w-[calc(100vw-32px)] rounded-xl border border-slate-200 bg-white p-2 shadow-lg shadow-slate-900/10">
-            <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Mostrar no mapa
-            </p>
-            <div className="space-y-1">{children}</div>
-            <p className="pt-2 text-[11px] text-slate-500">{hint}</p>
-          </div>
+      <div
+        data-map-layer-menu
+        data-state={open ? "open" : "closed"}
+        role="group"
+        aria-label={label}
+        aria-hidden={!open}
+        {...(!open ? { inert: "" } : {})}
+        style={{ left }}
+        className={`absolute top-full z-40 pt-1.5 transition-[opacity,transform,visibility] duration-200 ease-out motion-reduce:transform-none motion-reduce:transition-none ${open ? "visible translate-y-0 opacity-100" : "pointer-events-none invisible -translate-y-1 opacity-0"}`}
+      >
+        <div className="w-[220px] max-w-[calc(100vw-32px)] rounded-xl border border-slate-200 bg-white p-2 shadow-lg shadow-slate-900/10">
+          <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            Mostrar no mapa
+          </p>
+          <div className="space-y-1">{children}</div>
+          <p className="pt-2 text-[11px] text-slate-500">{hint}</p>
         </div>
-      )}
+      </div>
     </div>
   );
 }

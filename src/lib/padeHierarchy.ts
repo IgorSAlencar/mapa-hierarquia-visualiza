@@ -2,6 +2,19 @@ import type { PadeEntity, PadeHierarchyRow } from './padeTeam';
 import type { PadeView } from './padePerformance';
 
 export interface PadeHierarchySort { column: 'name' | number; direction: 'asc' | 'desc' }
+export type PadeHierarchyMode = 'hierarchy' | 'commercial';
+
+export function padeHierarchyDisplayRows(rows: PadeHierarchyRow[], view: PadeView, sort: PadeHierarchySort | null,
+  mode: PadeHierarchyMode, expanded: ReadonlySet<number>, rootOrder: readonly number[] | null) {
+  if (mode === 'commercial') return sortPadeHierarchyRows(rows.filter((row) => row.entityType === 3), view, sort);
+  const roots = sortPadeHierarchyRows(rows.filter((row) => row.entityType === 4), view, sort);
+  if (rootOrder) {
+    const positions = new Map(rootOrder.map((key, index) => [key, index]));
+    roots.sort((a, b) => (positions.get(a.entityKey) ?? positions.size) - (positions.get(b.entityKey) ?? positions.size));
+  }
+  return roots.flatMap((root) => [root, ...(expanded.has(root.entityKey)
+    ? sortPadeHierarchyRows(rows.filter((row) => row.entityType === 3 && row.parentKey === root.entityKey), view, sort) : [])]);
+}
 
 export function sortPadeHierarchyRows(rows: PadeHierarchyRow[], view: PadeView, sort: PadeHierarchySort | null) {
   const result = [...rows];

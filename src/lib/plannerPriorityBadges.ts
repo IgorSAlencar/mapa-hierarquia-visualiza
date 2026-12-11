@@ -9,6 +9,13 @@ export const PLANNER_PRIORITY_BADGE_LAYER_IDS = [
   'planner-priority-badges-icon',
 ] as const;
 
+const DEFAULT_BADGE_OPACITY: mapboxgl.ExpressionSpecification = [
+  'interpolate', ['linear'], ['zoom'], 4, 0, 5, 0.42, 8, 0.62, 12, 0.76,
+];
+const OVERVIEW_BADGE_OPACITY: mapboxgl.ExpressionSpecification = [
+  'interpolate', ['linear'], ['zoom'], 3, 0.6, 8, 0.7, 12, 0.85,
+];
+
 interface PlannerPriorityBadgePoint {
   id: string;
   kind: string;
@@ -55,13 +62,6 @@ export function addPlannerPriorityBadgeLayers(map: mapboxgl.Map): void {
     'baixa', '#16a34a',
     '#64748b',
   ];
-  const zoomOpacity: mapboxgl.ExpressionSpecification = [
-    'interpolate', ['linear'], ['zoom'],
-    4, 0,
-    5, 0.42,
-    8, 0.62,
-    12, 0.76,
-  ];
 
   if (!map.getLayer(PLANNER_PRIORITY_BADGE_LAYER_IDS[0])) {
     map.addLayer({
@@ -80,7 +80,7 @@ export function addPlannerPriorityBadgeLayers(map: mapboxgl.Map): void {
       },
       paint: {
         'text-color': priorityColor,
-        'text-opacity': zoomOpacity,
+        'text-opacity': DEFAULT_BADGE_OPACITY,
         'text-halo-color': '#ffffff',
         'text-halo-width': 1,
       },
@@ -104,7 +104,7 @@ export function addPlannerPriorityBadgeLayers(map: mapboxgl.Map): void {
       },
       paint: {
         'text-color': '#ffffff',
-        'text-opacity': zoomOpacity,
+        'text-opacity': DEFAULT_BADGE_OPACITY,
       },
     });
   }
@@ -113,13 +113,16 @@ export function addPlannerPriorityBadgeLayers(map: mapboxgl.Map): void {
 export function syncPlannerPriorityBadges(
   map: mapboxgl.Map,
   featureCollection: GeoJSON.FeatureCollection,
-  visible: boolean
+  visible: boolean,
+  { showAtOverview = false }: { showAtOverview?: boolean } = {}
 ): boolean {
   const source = map.getSource(PLANNER_PRIORITY_BADGE_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
   if (!source) return false;
   setMapSourceData(source, visible ? featureCollection : { type: 'FeatureCollection', features: [] });
   for (const layerId of PLANNER_PRIORITY_BADGE_LAYER_IDS) {
     if (!map.getLayer(layerId)) continue;
+    map.setLayerZoomRange(layerId, showAtOverview ? 0 : 4, 24);
+    map.setPaintProperty(layerId, 'text-opacity', showAtOverview ? OVERVIEW_BADGE_OPACITY : DEFAULT_BADGE_OPACITY);
     map.setLayoutProperty(layerId, 'visibility', visible ? 'visible' : 'none');
   }
   return true;

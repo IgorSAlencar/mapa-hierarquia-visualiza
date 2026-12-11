@@ -60,46 +60,10 @@ export async function nextTeamBusinessDay(end, request = pool.request()) {
     );
   return { end, returnDate };
 }
-export async function teamVacationPeriod(start, businessDays, request = pool.request()) {
-  parseSituation({ status: "ferias", start, businessDays });
-  const result = await request
-    .input("periodStart", sql.Date, start)
-    .input("businessDays", sql.Int, businessDays)
-    .query(`
-      WITH available AS (
-        SELECT TOP (@businessDays + 1) d.DT_REFERENCIA AS businessDate
-        FROM MESU..TB_DIA_UTIL d
-        WHERE d.DT_REFERENCIA >= @periodStart
-          AND d.DT_REFERENCIA <= CONVERT(date, '99981231', 112)
-          AND d.QT_DIAS_UTEIS_MES > 0
-          AND ((DATEDIFF(day, CONVERT(date,'19000101',112), d.DT_REFERENCIA) % 7 + 7) % 7) < 5
-        GROUP BY d.DT_REFERENCIA
-        ORDER BY d.DT_REFERENCIA
-      ), numbered AS (
-        SELECT businessDate, ROW_NUMBER() OVER (ORDER BY businessDate) AS dayNumber
-        FROM available
-      ), period AS (
-        SELECT
-          MAX(CASE WHEN dayNumber=@businessDays THEN businessDate END) AS periodEnd,
-          MAX(CASE WHEN dayNumber=@businessDays+1 THEN businessDate END) AS returnDate
-        FROM numbered
-      )
-      SELECT CONVERT(char(10), p.periodEnd, 23) AS [end],
-        CONVERT(char(10), p.returnDate, 23) AS returnDate
-      FROM period p
-      WHERE p.periodEnd IS NOT NULL AND p.returnDate IS NOT NULL
-        AND (SELECT COUNT(DISTINCT CONVERT(date, d.DT_REFERENCIA))
-          FROM MESU..TB_DIA_UTIL d
-          WHERE d.DT_REFERENCIA >= @periodStart AND d.DT_REFERENCIA <= p.returnDate
-        ) = DATEDIFF(day, @periodStart, p.returnDate) + 1;
-    `);
-  const period = result.recordset[0];
-  if (!period?.end || !period.returnDate)
-    throw new ApiError(
-      "Não há calendário completo de dias úteis para esse período. Solicite a atualização do calendário.",
-      { status: 422, code: "TEAM_BUSINESS_CALENDAR_UNAVAILABLE" },
-    );
-  return { start, businessDays, end: period.end, returnDate: period.returnDate };
+export async function teamVacationPeriod(start, calendarDays, request = pool.request()) {
+  const { end } = parseSituation({ status: "ferias", start, calendarDays });
+  const { returnDate } = await nextTeamBusinessDay(end, request);
+  return { start, calendarDays, end, returnDate };
 }
 function assignment(row, user) {
   const item = {
@@ -294,15 +258,9 @@ async function mutateMember(user, id, expectedVersion, mutate) {
 export async function saveTeamSituation(user, id, body, expectedVersion) {
   const value = parseSituation(body);
   return mutateMember(user, id, expectedVersion, async (tx, row) => {
-    if (value.businessDays != null) {
-      const period = await teamVacationPeriod(value.start, value.businessDays, new sql.Request(tx));
-      value.end = period.end;
-      value.returnDate = period.returnDate;
-    } else {
-      value.returnDate = value.end
-        ? (await nextTeamBusinessDay(value.end, new sql.Request(tx))).returnDate
-        : null;
-    }
+    value.returnDate = value.end
+      ? (await nextTeamBusinessDay(value.end, new sql.Request(tx))).returnDate
+      : null;
     await new sql.Request(tx)
       .input("employee", sql.Int, row.COD_FUNC)
       .input("assignment", sql.UniqueIdentifier, id)

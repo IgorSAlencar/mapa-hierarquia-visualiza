@@ -1238,7 +1238,7 @@ html:has(.tm-app) {
   margin: 0;
   accent-color: #cc092f;
 }
-.tm-form .tm-business-days {
+.tm-form .tm-calendar-days {
   font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.3px;

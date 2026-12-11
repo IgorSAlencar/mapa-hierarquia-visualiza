@@ -4,6 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "test:production-store-markers": "node --experimental-strip-types --experimental-test-module-mocks --test src/lib/productionStoreMarkers.test.ts server/repositories/productionHeatmapSource.test.js",
+    "test:production-store-markers-ui": "node scripts/test-production-store-markers-ui.mjs",
+    "test:agency-map-sql": "node scripts/validate-agency-map-sql.mjs",
     "test:team-management": "node --experimental-strip-types --test server/domain/teamManagement.test.js src/lib/teamManagementModel.test.ts src/lib/teamManagementHierarchy.test.ts src/lib/teamManagementExcelExport.test.ts src/lib/teamNetworkExcelExport.test.ts",
     "test:team-management-sql": "node --experimental-test-module-mocks scripts/test-team-management.mjs",
     "test:team-network-sql": "node scripts/validate-team-network-sql.mjs",

@@ -54,17 +54,42 @@ test("validates calendar dates, ordering and vacation return", () => {
     "ferias",
   );
 });
-test("vacation duration accepts whole business days only for finite vacation", () => {
-  const value = parseSituation({ status: "ferias", start: "2026-12-24", businessDays: 5 });
-  assert.equal(value.businessDays, 5);
-  assert.equal(value.end, null);
-  for (const businessDays of [0, -1, 1.5, "5", 366, NaN, Infinity]) {
-    assert.throws(() => parseSituation({ status: "ferias", start: "2026-12-24", businessDays }));
+test("vacation duration accepts whole calendar days only for finite vacation", () => {
+  const value = parseSituation({ status: "ferias", start: "2026-12-24", calendarDays: 5 });
+  assert.equal(value.calendarDays, 5);
+  assert.equal(value.end, "2026-12-28");
+  for (const calendarDays of [0, -1, 1.5, "5", 366, NaN, Infinity]) {
+    assert.throws(() => parseSituation({ status: "ferias", start: "2026-12-24", calendarDays }));
   }
   for (const status of ["ativo", "licenca", "afastado"]) {
-    assert.throws(() => parseSituation({ status, start: "2026-12-24", businessDays: 5 }));
+    assert.throws(() => parseSituation({ status, start: "2026-12-24", calendarDays: 5 }));
   }
-  assert.throws(() => parseSituation({ status: "ferias", start: "2026-12-24", businessDays: 5, indefinite: true }));
+  assert.throws(() => parseSituation({ status: "ferias", start: "2026-12-24", calendarDays: 5, indefinite: true }));
+});
+test("vacation counts the start, weekends, holidays and date boundaries", () => {
+  for (const [start, calendarDays, end] of [
+    ["2026-12-24", 1, "2026-12-24"],
+    ["2026-12-24", 5, "2026-12-28"],
+    ["2026-11-28", 1, "2026-11-28"],
+    ["2026-11-27", 15, "2026-12-11"],
+    ["2026-12-24", 15, "2027-01-07"],
+    ["2028-02-28", 3, "2028-03-01"],
+    ["2026-01-01", 365, "2026-12-31"],
+  ]) {
+    assert.equal(parseSituation({ status: "ferias", start, calendarDays }).end, end);
+  }
+  assert.equal(parseSituation({
+    status: "ferias", start: "2026-11-27", calendarDays: 5, end: "2030-01-01",
+  }).end, "2026-12-01");
+  assert.throws(() => parseSituation({ status: "ferias", start: "2026-02-30", calendarDays: 5 }));
+  assert.throws(() => parseSituation({ status: "ferias", start: "9998-12-31", calendarDays: 2 }));
+});
+test("business-day vacation requests are rejected even when an end is provided", () => {
+  for (const extra of [{}, { end: "2026-12-28" }, { calendarDays: 5 }]) {
+    assert.throws(() => parseSituation({
+      status: "ferias", start: "2026-12-24", businessDays: 5, ...extra,
+    }), /dias corridos/);
+  }
 });
 test("finite vacation accepts start/end and leaves business-day return calculation to the repository", () => {
   const value = parseSituation({
@@ -113,7 +138,7 @@ test("corrections, early return and cancellation preserve deterministic status",
   corrections[1].cancelledAt = "2026-10-03T00:00:00Z";
   assert.equal(effectiveSituation(corrections, "2026-11-10").status, "ferias");
 });
-test("commercial ranks cannot edit self, peers or superiors", () => {
+test("commercial ranks cannot edit other peers or superiors", () => {
   const employee = { level: 3, employeeId: 50, endedAt: null };
   assert.equal(
     mayManage({ role: "coordenador", funcional: "10" }, employee),
@@ -142,6 +167,17 @@ test("commercial ranks cannot edit self, peers or superiors", () => {
     false,
   );
   assert.equal(mayManage({ isAdmin: true }, employee), true);
+});
+test("each commercial rank can manage their own current assignment at the same level", () => {
+  for (const [role, level] of [["supervisor", 3], ["coordenador", 4], ["gerente_area", 5]]) {
+    const user = { role, funcional: "50" };
+    const own = { level, employeeId: 50, endedAt: null };
+    assert.equal(mayManage(user, own), true);
+    assert.equal(mayManage(user, { ...own, employeeId: 51 }), false);
+    assert.equal(mayManage(user, { ...own, level: level + 1 }), false);
+    assert.equal(mayManage(user, { ...own, endedAt: "2026-01-01" }), false);
+  }
+  assert.equal(mayManage({ role: "unknown", funcional: "50" }, { level: 3, employeeId: 50 }), false);
 });
 test("reference day follows Brasília across midnight UTC", () => {
   assert.equal(teamDate(new Date("2026-11-25T01:00:00Z")), "2026-11-24");

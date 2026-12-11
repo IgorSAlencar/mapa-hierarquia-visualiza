@@ -200,30 +200,37 @@ try {
   );
   await call("coord", "/retorno-previsto?fim=2026-02-30", null, null, 400);
   await call("coord", "/retorno-previsto?fim=2036-01-01", null, null, 422);
-  await call(null, "/periodo-ferias?inicio=2026-12-24&diasUteis=5", null, null, 401);
-  assert.deepEqual(await call("coord", "/periodo-ferias?inicio=2026-12-24&diasUteis=1"), {
-    start: "2026-12-24", businessDays: 1, end: "2026-12-24", returnDate: "2026-12-28",
+  await call(null, "/periodo-ferias?inicio=2026-12-24&diasCorridos=5", null, null, 401);
+  assert.deepEqual(await call("coord", "/periodo-ferias?inicio=2026-12-24&diasCorridos=1"), {
+    start: "2026-12-24", calendarDays: 1, end: "2026-12-24", returnDate: "2026-12-28",
   });
-  assert.deepEqual(await call("coord", "/periodo-ferias?inicio=2026-11-28&diasUteis=1"), {
-    start: "2026-11-28", businessDays: 1, end: "2026-11-30", returnDate: "2026-12-01",
+  assert.deepEqual(await call("coord", "/periodo-ferias?inicio=2026-11-28&diasCorridos=1"), {
+    start: "2026-11-28", calendarDays: 1, end: "2026-11-28", returnDate: "2026-11-30",
   });
-  assert.equal((await call("coord", "/periodo-ferias?inicio=2026-11-27&diasUteis=5")).end, "2026-12-03");
-  assert.equal((await call("coord", "/periodo-ferias?inicio=2026-11-27&diasUteis=15")).end, "2026-12-17");
+  assert.equal((await call("coord", "/periodo-ferias?inicio=2026-11-27&diasCorridos=5")).end, "2026-12-01");
+  assert.equal((await call("coord", "/periodo-ferias?inicio=2026-11-27&diasCorridos=15")).end, "2026-12-11");
+  assert.deepEqual(await call("coord", "/periodo-ferias?inicio=2026-12-24&diasCorridos=5"), {
+    start: "2026-12-24", calendarDays: 5, end: "2026-12-28", returnDate: "2026-12-29",
+  });
+  await call("coord", "/periodo-ferias?inicio=2026-12-24&diasUteis=5", null, null, 400);
   for (const duration of ["0", "-1", "1.5", "366", "abc"]) {
-    await call("coord", `/periodo-ferias?inicio=2026-12-24&diasUteis=${duration}`, null, null, 400);
+    await call("coord", `/periodo-ferias?inicio=2026-12-24&diasCorridos=${duration}`, null, null, 400);
   }
-  await call("coord", "/periodo-ferias?inicio=2036-01-01&diasUteis=5", null, null, 422);
+  await call("coord", "/periodo-ferias?inicio=2036-01-01&diasCorridos=5", null, null, 422);
   await pool.request().query("DELETE FROM MESU..TB_DIA_UTIL WHERE DT_REFERENCIA='2026-12-26'");
-  await call("coord", "/periodo-ferias?inicio=2026-12-24&diasUteis=5", null, null, 422);
+  assert.equal((await call("coord", "/periodo-ferias?inicio=2026-12-24&diasCorridos=5")).end, "2026-12-28");
   await pool.request().query("INSERT INTO MESU..TB_DIA_UTIL VALUES ('2026-12-26',0)");
+  await pool.request().query("DELETE FROM MESU..TB_DIA_UTIL WHERE DT_REFERENCIA='2026-12-28'");
+  await call("coord", "/periodo-ferias?inicio=2026-12-24&diasCorridos=5", null, null, 422);
+  await pool.request().query("INSERT INTO MESU..TB_DIA_UTIL VALUES ('2026-12-28',1)");
   const all = await call("admin");
   const durationMember = all.items.find((m) => m.employeeId === 30002);
   const durationSaved = await call("admin", `/${durationMember.id}/situacoes`, {
-    status: "ferias", start: "2026-11-27", end: "2030-01-01", businessDays: 5,
+    status: "ferias", start: "2026-11-27", end: "2030-01-01", calendarDays: 5,
   }, durationMember.version, 201);
-  const durationEvent = durationSaved.events.find((event) => event.businessDays === 5 || event.start === "2026-11-27");
-  assert.equal(durationEvent.end, "2026-12-03", "save calculates dates on the server rather than trusting submitted end");
-  assert.equal(durationEvent.returnDate, "2026-12-04");
+  const durationEvent = durationSaved.events.find((event) => event.calendarDays === 5 || event.start === "2026-11-27");
+  assert.equal(durationEvent.end, "2026-12-01", "save calculates dates on the server rather than trusting submitted end");
+  assert.equal(durationEvent.returnDate, "2026-12-02");
   await call("admin", `/${durationMember.id}/situacoes/${durationEvent.id}/cancelar`, {
     reason: "Fim da verificação de duração",
   }, durationSaved.member.version);
@@ -262,6 +269,18 @@ try {
     const exported = await call(role, "/exportacao");
     assert.equal(exported.items.length, page.items.length);
     assert.ok(page.items.every((m) => m.level <= level));
+    const own = page.items.find((m) => m.employeeId === Number(users[role].funcional) && m.level === level);
+    assert.ok(own?.canManage, `${role} can update their own situation`);
+    const selfSaved = await call(role, `/${own.id}/situacoes`, {
+      status: "ferias", start: day(0), calendarDays: 5, notes: "Férias do próprio usuário",
+    }, own.version, 201);
+    assert.equal(selfSaved.member.situation.status, "ferias");
+    const selfEvent = selfSaved.events.find((event) => event.notes === "Férias do próprio usuário");
+    assert.equal(selfEvent.authorId, Number(users[role].funcional));
+    const selfReloaded = await call(role, `/${own.id}`);
+    assert.equal(selfReloaded.member.situation.status, "ferias", "self-service changes persist");
+    const selfDeleted = await call(role, `/${own.id}/situacoes/${selfEvent.id}`, null, selfReloaded.member.version, 200, "DELETE");
+    assert.equal(selfDeleted.member.situation.status, "ativo");
     const allowed = users[role].scope;
     assert.ok(
       page.items.every((m) =>
@@ -650,17 +669,19 @@ try {
     await page.keyboard.press("Escape");
     await calendar("Início").waitFor({ state: "hidden" });
     await pickDate("Início", day(30), day(0));
-    await dialog.getByRole("radio", { name: "Informar dias úteis", exact: true }).check();
-    const durationInput = dialog.getByRole("spinbutton", { name: /Dias úteis/ });
+    assert.equal(await dialog.getByRole("radio", { name: "Informar dias úteis", exact: true }).count(), 0);
+    await dialog.getByRole("radio", { name: "Informar dias corridos", exact: true }).check();
+    await dialog.getByText("O início conta como primeiro dia. Fins de semana e feriados entram na contagem.", { exact: true }).waitFor();
+    const durationInput = dialog.getByRole("spinbutton", { name: /Dias corridos/ });
     const submitSituation = dialog.getByRole("button", { name: "Salvar situação", exact: true });
     for (const duration of [5, 15]) {
-      const expected = await call("ga", `/periodo-ferias?inicio=${day(30)}&diasUteis=${duration}`);
+      const expected = await call("ga", `/periodo-ferias?inicio=${day(30)}&diasCorridos=${duration}`);
       await durationInput.fill(String(duration));
-      await dialog.getByText(`${duration} dias úteis · Fim calculado: ${expected.end.split("-").reverse().join("/")}`, { exact: false }).waitFor();
+      await dialog.getByText(`${duration} dias corridos · Fim calculado: ${expected.end.split("-").reverse().join("/")}`, { exact: false }).waitFor();
       await dialog.getByText(`Retorno calculado: ${expected.returnDate.split("-").reverse().join("/")}`, { exact: false }).waitFor();
       assert.equal(await submitSituation.isEnabled(), true);
     }
-    await page.screenshot({ path: "tmp/team-management-business-days.png", animations: "disabled" });
+    await page.screenshot({ path: "tmp/team-management-calendar-days.png", animations: "disabled" });
     await durationInput.fill("0");
     assert.equal(await submitSituation.isDisabled(), true);
     await dialog.getByRole("radio", { name: "Escolher data de fim", exact: true }).check();
@@ -989,7 +1010,7 @@ try {
     assert.ok(
       await page.evaluate(() => document.body.scrollWidth <= innerWidth),
     );
-    // Verify a supervisor can consult their own journey, with no edit controls.
+    // The commercial manager has an individual view and can update their own situation.
     await context.addCookies([
       {
         name: SESSION_COOKIE,
@@ -1004,18 +1025,37 @@ try {
       .getByRole("heading", { name: "Gerentes da equipe", exact: false })
       .waitFor();
     assert.equal(await page.locator(".tm-table tbody tr").count(), 1);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.locator(".tm-metrics").count(), 0);
+      assert.equal(await page.getByRole("region", { name: "Explorar hierarquia" }).count(), 0);
+      assert.equal(await page.getByRole("navigation", { name: "Filtro de hierarquia" }).count(), 0);
+      assert.equal(await page.getByRole("button", { name: "Toda a minha hierarquia", exact: true }).count(), 0);
+      assert.equal(await page.getByRole("combobox", { name: "Filtrar por cargo" }).count(), 0);
+      assert.equal(await page.getByRole("combobox", { name: "Filtrar por situação" }).count(), 1);
+      assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+      await page.screenshot({ path: `tmp/team-management-self-${width}.png`, animations: "disabled" });
+    }
     await page.getByRole("button", { name: /^Acompanhar / }).click();
     await page
       .getByRole("heading", { name: "Jornada do funcionário", exact: true })
       .waitFor();
-    assert.equal(
-      await page
-        .getByRole("button", { name: "Atualizar situação", exact: true })
-        .count(),
-      0,
-    );
+    await page.getByRole("button", { name: "Atualizar situação", exact: true }).click();
+    await dialog.getByRole("combobox").selectOption("ferias");
+    await dialog.getByRole("radio", { name: "Informar dias corridos", exact: true }).check();
+    await dialog.getByRole("spinbutton", { name: /Dias corridos/ }).fill("5");
+    await dialog.getByRole("textbox", { name: /Observação/ }).fill("Férias próprias pela interface");
+    await dialog.getByRole("button", { name: "Salvar situação", exact: true }).click();
+    await page.getByRole("heading", { name: "Jornada do funcionário", exact: true }).waitFor();
+    const ownSaved = (await call("sup")).items.find((m) => m.employeeId === Number(users.sup.funcional));
+    assert.equal(ownSaved.situation.status, "ferias");
+    assert.equal((await call("sup", `/${ownSaved.id}`)).events.some((e) => e.notes === "Férias próprias pela interface"), true);
+    await page.reload();
+    await page.getByRole("button", { name: /^Acompanhar / }).click();
+    await dialog.getByText("Férias próprias pela interface", { exact: true }).waitFor();
+    await page.screenshot({ path: "tmp/team-management-self-vacation.png", animations: "disabled" });
     console.log(
-      "UI OK: real SQL data, drill-down, filters, scheduling, confirmed physical deletion, refresh persistence, supervisor read-only, 1440/1024/800/390/320 layouts, no browser errors.",
+      "UI OK: real SQL data, drill-down, filters, scheduling, confirmed physical deletion, refresh persistence, self-service vacation, individual manager view, 1440/1024/800/390/320 layouts, no browser errors.",
     );
   }
 } finally {

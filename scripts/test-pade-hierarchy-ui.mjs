@@ -154,7 +154,7 @@ try {
   assert.equal(requests.length, 1, 'Expansão não consulta indicadores.');
   await dialog.getByRole('button', { name: 'Ordenar por Crédito Concedido', exact: true }).click();
   assert.equal(await dialog.locator('thead th').nth(1).getAttribute('aria-sort'), 'descending');
-  assert.match(await dialog.locator('tbody tr').first().innerText(), /Diego Costa/);
+  assert.match(await dialog.locator('tbody tr').first().innerText(), /Ana Moura/, 'Ordenar com drill-down aberto mantém a coordenação no lugar.');
   assert.match(await dialog.locator('.pade-hierarchy__commercial').first().innerText(), /Gerente 16/);
   await dialog.getByRole('button', { name: 'Ordenar por Crédito Concedido', exact: true }).click();
   assert.equal(await dialog.locator('thead th').nth(1).getAttribute('aria-sort'), 'ascending');
@@ -163,9 +163,37 @@ try {
   await dialog.getByRole('button', { name: 'Ordenar por região / gerente', exact: true }).click();
   assert.equal(await dialog.locator('thead th').first().getAttribute('aria-sort'), 'ascending');
   await dialog.getByRole('button', { name: 'Ordenar por região / gerente', exact: true }).click();
-  assert.match(await dialog.locator('tbody tr').first().innerText(), /Diego Costa/);
+  assert.match(await dialog.locator('tbody tr').first().innerText(), /Ana Moura/);
   await dialog.getByRole('button', { name: 'Ordenar por região / gerente', exact: true }).click();
   assert.equal(requests.length, 1, 'Ordenação não consulta o servidor e preserva expansões.');
+  await dialog.getByRole('button', { name: 'Expandir Coordenação Sul' }).click();
+  await countRows(19);
+  await dialog.getByRole('button', { name: 'Ordenar por Crédito Concedido', exact: true }).click();
+  const hierarchy = await dialog.locator('tbody tr').evaluateAll((rows) => rows.map((row) => ({
+    type: row.dataset.entityType, key: row.dataset.entityKey, parent: row.dataset.parentKey,
+  })));
+  assert.deepEqual(hierarchy.filter((row) => row.type === '4').map((row) => row.key), ['2', '4']);
+  let currentParent;
+  for (const row of hierarchy) {
+    if (row.type === '4') currentParent = row.key;
+    else assert.equal(row.parent, currentParent, 'Cada gerente permanece abaixo da própria coordenação.');
+  }
+  await dialog.getByRole('button', { name: 'Recolher Coordenação Sul' }).click();
+  await dialog.getByRole('button', { name: 'Ordenar por região / gerente', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Todos os gerentes comerciais', exact: true }).click();
+  await countRows(17);
+  assert.equal(await dialog.locator('.pade-hierarchy__coordination').count(), 0);
+  await dialog.getByRole('button', { name: 'Ordenar por Crédito Concedido', exact: true }).click();
+  assert.equal(await dialog.locator('tbody tr').first().getAttribute('data-entity-key'), '30', 'Ordenação global inclui gerentes de coordenações recolhidas.');
+  await page.screenshot({ path: path.join(directory, 'all-commercial-desktop.png'), animations: 'disabled' });
+  await dialog.getByRole('button', { name: 'Ordenar por Crédito Concedido', exact: true }).click();
+  assert.match(await dialog.locator('tbody tr').first().innerText(), /Bruno Silva/);
+  await dialog.getByRole('button', { name: 'Destacar linha de Bruno Silva', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Ordenar por região / gerente', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Por coordenação', exact: true }).click();
+  await countRows(18);
+  assert.equal(await dialog.locator('table').getAttribute('data-has-focus'), 'false');
+  assert.equal(requests.length, 1, 'Trocar a organização usa a mesma consulta e preserva a expansão.');
   const table = dialog.locator('table');
   const highlighted = dialog.locator('tbody tr[data-focused="true"]');
   await dialog.getByRole('button', { name: 'Destacar linha de Bruno Silva', exact: true }).click();
@@ -218,6 +246,15 @@ try {
   await trigger.click(); await dialog.locator('table').waitFor(); await countRows(2);
   assert.equal(await table.getAttribute('data-has-focus'), 'false', 'Nova abertura limpa o destaque.');
   assert.equal(requests.length, 2, 'Reabre usando cache e cascata recolhida.');
+  assert.equal(await dialog.getByRole('button', { name: 'Por coordenação', exact: true }).getAttribute('aria-pressed'), 'true');
+  await dialog.getByRole('button', { name: 'Ordenar por região / gerente', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Ordenar por região / gerente', exact: true }).click();
+  assert.match(await dialog.locator('tbody tr').first().innerText(), /Diego Costa/);
+  await dialog.getByRole('button', { name: 'Expandir Coordenação Norte' }).click();
+  await dialog.getByRole('button', { name: 'Ordenar por região / gerente', exact: true }).click();
+  assert.match(await dialog.locator('tbody tr').first().innerText(), /Diego Costa/, 'Drill-down iniciado após ordenar mantém a posição de baixo.');
+  await dialog.getByRole('button', { name: 'Recolher Coordenação Norte' }).click();
+  assert.match(await dialog.locator('tbody tr').first().innerText(), /Ana Moura/, 'Recolher todos os grupos libera a ordenação das coordenações.');
   await chooseSelectValue(page, dialog.getByLabel('Mês de referência da equipe'), '2026-07');
   await dialog.getByRole('alert').waitFor();
   assert.equal(await dialog.locator('.pade-ring').count(), 0);
@@ -230,6 +267,13 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await visit('coordenador'); await trigger.click(); await dialog.locator('table').waitFor(); await countRows(1);
   assert.equal(await dialog.getByText('Diego Costa', { exact: true }).count(), 0);
+  await dialog.getByRole('button', { name: 'Todos os gerentes comerciais', exact: true }).click();
+  await countRows(16);
+  assert.equal(await dialog.locator('.pade-hierarchy__coordination').count(), 0);
+  const modeBox = await dialog.getByRole('group', { name: 'Organização da equipe' }).boundingBox();
+  assert.ok(modeBox.x >= 0 && modeBox.x + modeBox.width <= 390, 'Botões de organização cabem no celular.');
+  await page.screenshot({ path: path.join(directory, 'all-commercial-mobile.png'), animations: 'disabled' });
+  await dialog.getByRole('button', { name: 'Por coordenação', exact: true }).click();
   await dialog.getByRole('button', { name: 'Expandir Coordenação Norte' }).click(); await countRows(17);
   const box = await dialog.boundingBox();
   assert.ok(box.x >= 0 && box.x + box.width <= 390);
@@ -263,19 +307,23 @@ try {
     assert.equal(await side.getByRole('button', { name: 'Mensal', exact: true }).getAttribute('aria-pressed'), 'true');
     assert.equal(await side.getByLabel('Mês da equipe').getAttribute('data-select-value'), '2026-08');
     await side.getByRole('button', { name: 'Fechar desempenho da equipe' }).click();
-    await trigger.click(); await dialog.locator('table').waitFor();
-    await dialog.getByRole('button', { name: 'Expandir Coordenação Norte' }).click();
-    const commercialRing = dialog.getByRole('button', { name: /^Ver equipe de Bruno Silva · Ativos P.E.:/ });
-    await commercialRing.focus(); await page.keyboard.press('Enter');
-    await side.locator('.pade-team__context h3').waitFor();
-    assert.equal(await side.locator('.pade-team__context h3').innerText(), 'Bruno Silva');
-    assert.deepEqual(teamRequests.at(-1), { entityType: '3', entityKey: '10', indicator: '75', level: 'direct', period: '2026-08' });
-    assert.deepEqual(await side.locator('.pade-team__breadcrumbs [aria-current="page"]').allTextContents(), ['Bruno Silva']);
-    assert.equal(await side.getByRole('button', { name: 'Voltar ao nível anterior' }).evaluate((el) => el === document.activeElement), true);
-    await side.getByRole('button', { name: 'Voltar ao nível anterior' }).click();
-    await page.waitForFunction(() => document.querySelector('.pade-team__context h3')?.textContent === 'Ana Moura');
-    assert.equal(teamRequests.at(-1).entityType, '4');
-    await side.getByRole('button', { name: 'Fechar desempenho da equipe' }).click();
+    for (const mode of ['hierarchy', 'commercial']) {
+      await trigger.click(); await dialog.locator('table').waitFor();
+      await dialog.getByRole('button', { name: mode === 'hierarchy' ? 'Expandir Coordenação Norte' : 'Todos os gerentes comerciais', exact: true }).click();
+      const commercialRing = dialog.getByRole('button', { name: /^Ver equipe de Bruno Silva · Ativos P.E.:/ });
+      await commercialRing.focus(); await page.keyboard.press('Enter');
+      await side.locator('.pade-team__context h3').waitFor();
+      assert.equal(await side.locator('.pade-team__context h3').innerText(), 'Região 1');
+      assert.equal(await side.locator('.pade-team__context p').innerText(), 'Bruno Silva');
+      assert.deepEqual(teamRequests.findLast((request) => request.entityType === '3'),
+        { entityType: '3', entityKey: '10', indicator: '75', level: 'direct', period: '2026-08' });
+      assert.deepEqual(await side.locator('.pade-team__breadcrumbs [aria-current="page"]').allTextContents(), ['Bruno Silva']);
+      assert.equal(await side.getByRole('button', { name: 'Voltar ao nível anterior' }).evaluate((el) => el === document.activeElement), true);
+      await side.getByRole('button', { name: 'Voltar ao nível anterior' }).click();
+      await page.waitForFunction(() => document.querySelector('.pade-team__context h3')?.textContent === 'Ana Moura');
+      assert.equal(teamRequests.at(-1).entityType, '4');
+      await side.getByRole('button', { name: 'Fechar desempenho da equipe' }).click();
+    }
   }
   for (const role of ['supervisor', 'admin']) {
     await visit(role);
@@ -287,7 +335,7 @@ try {
   await visit('coordenador'); await trigger.click();
   await dialog.getByText('Ainda não há dados de desempenho para sua equipe.').waitFor();
   assert.deepEqual(errors, []);
-  console.log('HUD/modal OK: destaque de linha, ordenação por coluna, tooltip compacto, abertura lateral filtrada (coordenação/comercial), permissões, cascata, filtros, foco, desktop/celular e rolagem.');
+  console.log('HUD/modal OK: lista completa de comerciais, ordenação global e por equipe sem mover grupos abertos, destaque, tooltip, abertura lateral nos dois modos, permissões, filtros, foco, desktop/celular e rolagem.');
   console.log(`Capturas: ${directory}`);
 } finally {
   releaseAugust?.();

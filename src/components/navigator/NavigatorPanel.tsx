@@ -9,7 +9,9 @@ import {
   Minus,
   Route,
   Ruler,
+  Users,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import type { PanelHeaderDragProps } from '@/hooks/usePanelDrag';
 import { mergeHeaderDrag } from '@/components/navigator/mergeHeaderDrag';
@@ -80,6 +82,9 @@ const NavigatorPanel: React.FC<NavigatorPanelProps> = ({
   headerDragProps,
 }) => {
   const { user } = useAuth();
+  const teamManagementLabel = user?.role === 'supervisor' && !user.isAdmin
+    ? 'Minha Situação'
+    : 'Gestão de Equipe';
   const subjects = SUBJECTS.filter(
     (subject) => subject.id !== 'comparar' || canViewTerritories(user)
   );
@@ -209,6 +214,17 @@ const NavigatorPanel: React.FC<NavigatorPanelProps> = ({
               </button>
             );
           })}
+          {user && (
+            <Link
+              to="/equipe"
+              className="flex w-full items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-left text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+              title={teamManagementLabel}
+            >
+              <Users className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
+              <span className="flex-1 truncate text-sm font-medium">{teamManagementLabel}</span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+            </Link>
+          )}
         </div>
       </div>
     </div>

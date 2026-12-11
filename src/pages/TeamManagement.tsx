@@ -102,7 +102,7 @@ function MemberDetail({
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
   const [indefinite, setIndefinite] = useState(false);
-  const [periodMode, setPeriodMode] = useState<"date" | "businessDays">("date");
+  const [periodMode, setPeriodMode] = useState<"date" | "calendarDays">("date");
   const [duration, setDuration] = useState("");
   const [deleting, setDeleting] = useState<string | null>(null);
   const [form, setForm] = useState<SituationInput>({
@@ -112,22 +112,22 @@ function MemberDetail({
     returnDate: "",
     notes: "",
   });
-  const byBusinessDays = form.status === "ferias" && !indefinite && periodMode === "businessDays";
+  const byCalendarDays = form.status === "ferias" && !indefinite && periodMode === "calendarDays";
   const durationNumber = Number(duration);
   const durationValid = /^\d+$/.test(duration) && durationNumber >= 1 && durationNumber <= 365;
   const vacationPreview = useQuery({
-    queryKey: ["team-vacation-period", form.start, durationNumber],
+    queryKey: ["team-vacation-period", "calendar-days", form.start, durationNumber],
     queryFn: ({ signal }) => fetchTeamVacationPeriod(form.start, durationNumber, signal),
-    enabled: editing && byBusinessDays && Boolean(form.start) && durationValid,
+    enabled: editing && byCalendarDays && Boolean(form.start) && durationValid,
     staleTime: 5 * 60_000,
     retry: false,
   });
-  const periodEnd = byBusinessDays ? vacationPreview.data?.end || "" : form.end;
+  const periodEnd = byCalendarDays ? vacationPreview.data?.end || "" : form.end;
   const returnPreview = useQuery({
     queryKey: ["team-return-date", form.end],
     queryFn: ({ signal }) => fetchTeamReturnDate(form.end, signal),
     enabled:
-      editing && form.status !== "ativo" && !indefinite && !byBusinessDays && Boolean(form.end),
+      editing && form.status !== "ativo" && !indefinite && !byCalendarDays && Boolean(form.end),
     staleTime: 5 * 60_000,
     retry: false,
   });
@@ -155,8 +155,8 @@ function MemberDetail({
   };
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (byBusinessDays && (!durationValid || !vacationPreview.isSuccess)) {
-      setFormError("Informe os dias úteis e aguarde o cálculo do período.");
+    if (byCalendarDays && (!durationValid || !vacationPreview.isSuccess)) {
+      setFormError("Informe os dias corridos e aguarde o cálculo do período.");
       return;
     }
     if (!form.start || (form.status !== "ativo" && !indefinite && !periodEnd)) {
@@ -168,8 +168,8 @@ function MemberDetail({
     try {
       const next = await saveSituation(member, {
         ...form,
-        end: byBusinessDays ? "" : form.end,
-        ...(byBusinessDays ? { businessDays: durationNumber } : {}),
+        end: byCalendarDays ? "" : form.end,
+        ...(byCalendarDays ? { calendarDays: durationNumber } : {}),
         returnDate: "",
         indefinite: form.status !== "ativo" && indefinite,
       });
@@ -380,7 +380,7 @@ function MemberDetail({
                     <div>
                       {([
                         ["date", "Escolher data de fim"],
-                        ["businessDays", "Informar dias úteis"],
+                        ["calendarDays", "Informar dias corridos"],
                       ] as const).map(([value, label]) => (
                         <label key={value}>
                           <input type="radio" name={`tm-period-mode-${memberId}`}
@@ -422,16 +422,16 @@ function MemberDetail({
                     monthNavigation
                     disabled={saving}
                   />
-                  {byBusinessDays && (
-                    <label className="tm-business-days">
-                      Dias úteis <span>*</span>
+                  {byCalendarDays && (
+                    <label className="tm-calendar-days">
+                      Dias corridos <span>*</span>
                       <input className="tm-duration-input" type="number" min={1} max={365} step={1}
                         inputMode="numeric" required disabled={saving} value={duration}
                         aria-describedby={`tm-duration-help-${memberId}`}
                         onChange={(event) => setDuration(event.target.value)} placeholder="Ex.: 15" />
                     </label>
                   )}
-                  {form.status !== "ativo" && !indefinite && !byBusinessDays && (
+                  {form.status !== "ativo" && !indefinite && !byCalendarDays && (
                     <HistoricalPeriodDatePicker
                       label="Fim"
                       value={form.end}
@@ -447,19 +447,19 @@ function MemberDetail({
                     />
                   )}
                 </div>
-                {byBusinessDays && (
+                {byCalendarDays && (
                   <>
                     <p className="tm-form-help" id={`tm-duration-help-${memberId}`}>
-                      O início conta como primeiro dia quando for útil. Fins de semana e feriados cadastrados não entram na contagem.
+                      O início conta como primeiro dia. Fins de semana e feriados entram na contagem.
                     </p>
                     <div className="tm-info" role="status" aria-live="polite">
                       <CalendarDays size={16} />
                       <span>
-                        {!durationValid || !form.start ? "Informe o início e de 1 a 365 dias úteis."
+                        {!durationValid || !form.start ? "Informe o início e de 1 a 365 dias corridos."
                           : vacationPreview.isPending ? "Calculando período…"
                           : vacationPreview.isError ? <span role="alert">{vacationPreview.error.message}</span>
                           : <>
-                              {durationNumber} {durationNumber === 1 ? "dia útil" : "dias úteis"} · Fim calculado: {formatTeamDate(periodEnd)}
+                              {durationNumber} {durationNumber === 1 ? "dia corrido" : "dias corridos"} · Fim calculado: {formatTeamDate(periodEnd)}
                               <br />
                               Retorno calculado: {formatTeamDate(vacationPreview.data?.returnDate)} · próximo dia útil
                             </>}
@@ -467,11 +467,11 @@ function MemberDetail({
                     </div>
                   </>
                 )}
-                {days && form.status !== "ativo" && !byBusinessDays ? (
+                {days && form.status !== "ativo" && !byCalendarDays ? (
                   <div className="tm-info">
                     <CalendarDays size={16} />
                     <span>
-                      {days} dia{days > 1 ? "s" : ""} no período
+                      {days} dia{days > 1 ? "s" : ""} corrido{days > 1 ? "s" : ""} no período
                       {!indefinite && form.end && (
                         <>
                           <br />
@@ -527,10 +527,10 @@ function MemberDetail({
                     className="tm-btn tm-btn--primary"
                     disabled={
                       saving ||
-                      (byBusinessDays && (!durationValid || !vacationPreview.isSuccess)) ||
+                      (byCalendarDays && (!durationValid || !vacationPreview.isSuccess)) ||
                       (form.status !== "ativo" &&
                         !indefinite &&
-                        !byBusinessDays &&
+                        !byCalendarDays &&
                         (!form.end ||
                           returnPreview.isPending ||
                           returnPreview.isError))
@@ -682,6 +682,7 @@ function MemberDetail({
 
 export default function TeamManagement() {
   const { user } = useAuth();
+  const isCommercialManager = !user.isAdmin && user.role === "supervisor";
   const client = useQueryClient();
   const [view, setView] = useState<View>("overview");
   const [organogramReturnView, setOrganogramReturnView] = useState<Exclude<View, "organogram">>("overview");
@@ -1014,7 +1015,7 @@ export default function TeamManagement() {
       </aside>
       <div className="tm-workspace">
         <header className="tm-topbar">
-          <nav className="tm-breadcrumb" aria-label="Filtro de hierarquia">
+          <nav className="tm-breadcrumb" aria-label={isCommercialManager ? "Navegação da equipe" : "Filtro de hierarquia"}>
             <Users size={16} aria-hidden="true" />
             <span>Gestão de equipe</span>
             <ChevronRight size={13} />
@@ -1025,6 +1026,7 @@ export default function TeamManagement() {
                     ? "Férias e ausências"
                     : "Vínculos anteriores"}
             </strong>
+            {!isCommercialManager && <>
             <ChevronRight size={13} aria-hidden="true" />
             <button onClick={() => setScope({})}>
               Toda a minha hierarquia
@@ -1061,10 +1063,11 @@ export default function TeamManagement() {
                 </span>
               </>
             )}
+            </>}
           </nav>
           <span className="tm-access">
             <ShieldCheck size={14} />
-            Acesso por hierarquia
+            {isCommercialManager ? "Acesso individual" : "Acesso por hierarquia"}
           </span>
           <Link to="/" className="tm-mobile-back" aria-label="Voltar ao mapa">
             <ArrowLeft size={19} />
@@ -1119,7 +1122,7 @@ export default function TeamManagement() {
             </div>
           ) : (
             <>
-              <section
+              {!isCommercialManager && <section
                 className="tm-metrics"
                 aria-label={
                   former
@@ -1194,7 +1197,7 @@ export default function TeamManagement() {
                     </button>
                   );
                 })}
-              </section>
+              </section>}
               {former && (
                 <div className="tm-info">
                   <History size={16} />
@@ -1204,7 +1207,7 @@ export default function TeamManagement() {
                   </span>
                 </div>
               )}
-              {view === "overview" && regionLevels.length > 0 && (
+              {!isCommercialManager && view === "overview" && regionLevels.length > 0 && (
                 <section
                   className="tm-territories"
                   aria-label="Explorar hierarquia"
@@ -1310,7 +1313,7 @@ export default function TeamManagement() {
                       </option>
                     ))}
                   </select>
-                  <select
+                  {!isCommercialManager && <select
                     aria-label="Filtrar por cargo"
                     value={level}
                     onChange={(e) => setLevel(e.target.value)}
@@ -1321,7 +1324,7 @@ export default function TeamManagement() {
                         {label}
                       </option>
                     ))}
-                  </select>
+                  </select>}
                   {(search || status !== "all" || level !== "all") && (
                     <button className="tm-clear" onClick={resetFilters}>
                       <X size={14} />
@@ -1548,7 +1551,9 @@ export default function TeamManagement() {
                 <span>
                   {former
                     ? "Vínculos encerrados na hierarquia selecionada."
-                    : "Exibição limitada à sua hierarquia. Atualizações disponíveis para os subordinados autorizados."}
+                    : isCommercialManager
+                      ? "Consulte sua jornada e atualize sua situação, férias e ausências."
+                      : "Exibição limitada à sua hierarquia. Atualize sua situação e a dos subordinados autorizados."}
                 </span>
                 <span aria-live="polite">
                   {query.isRefetchError

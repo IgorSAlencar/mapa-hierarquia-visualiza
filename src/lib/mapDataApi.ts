@@ -182,6 +182,8 @@ export interface ProductionHeatmapStoreRow {
   lat: number | null;
   dataEncerramentoBacen?: string | null;
   dataBloqueio?: string | null;
+  tipoPosto?: string | null;
+  segmento?: string | null;
 }
 
 export interface ProductionHeatmapStoresData {
@@ -190,7 +192,7 @@ export interface ProductionHeatmapStoresData {
   municipalityCode: string | null;
   municipalityName: string;
   uf: string;
-  scope?: 'municipality' | 'uf';
+  scope?: 'municipality' | 'uf' | 'brazil';
   summary: {
     value: number;
     producingStores: number;
@@ -204,8 +206,9 @@ export interface ProductionHeatmapStoresData {
 }
 
 export type ProductionHeatmapStoresScope =
-  | { municipalityCode: string; uf?: never }
-  | { uf: string; municipalityCode?: never };
+  | { municipalityCode: string; uf?: undefined; scope?: undefined }
+  | { uf: string; municipalityCode?: undefined; scope?: undefined }
+  | { scope: 'brazil'; uf?: undefined; municipalityCode?: undefined };
 
 export type ProductionHeatmapExportStatus =
   | 'produziu'
@@ -698,6 +701,8 @@ export async function fetchProductionHeatmapStores(
     query.set('municipalityCode', scope.municipalityCode);
   } else if ('uf' in scope && scope.uf) {
     query.set('uf', scope.uf.toUpperCase());
+  } else if ('scope' in scope && scope.scope === 'brazil') {
+    query.set('scope', 'brazil');
   } else {
     throw new Error('Informe municipalityCode ou uf para carregar as lojas.');
   }

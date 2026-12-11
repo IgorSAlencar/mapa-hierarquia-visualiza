@@ -314,6 +314,7 @@ router.get('/production-heatmap/stores', async (req, res) => {
       period,
       municipalityCode: municipalityCode || null,
       uf: uf || null,
+      scope: req.query.scope === 'brazil' ? 'brazil' : null,
       user: req.user,
     });
     res.set('Cache-Control', 'private, no-store');

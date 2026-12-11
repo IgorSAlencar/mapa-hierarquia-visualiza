@@ -96,10 +96,6 @@ function applyHierarchyFilter(request, hierarchy = null, escadaAlias = 'esc') {
   return ` AND ${clauses.join(' AND ')}`;
 }
 
-const AGENCY_CONS_MATCH_SQL = `
-  TRY_CAST(esc.COD_AG AS NVARCHAR(50)) = LTRIM(RTRIM(CAST(a.COD_AG AS NVARCHAR(50))))
-`;
-
 export async function fetchAgencyCoordinates({ bbox = null, limit = null, hierarchy = null, user = null } = {}) {
   const request = pool.request();
   const hasLimit = Number.isFinite(limit) && Number(limit) > 0;
@@ -113,17 +109,20 @@ export async function fetchAgencyCoordinates({ bbox = null, limit = null, hierar
   const hierarchySql = applyHierarchyFilter(request, hierarchy, 'esc');
   const authSql = applyAccessScope(request, user, 'esc');
   const topSql = hasLimit ? 'TOP (@limit)' : '';
-  const hierarchyFilterSql = hierarchySql || authSql
-    ? `
+  // Same active-agency universe as the organogram, including snapshot hierarchy.
+  // EXISTS keeps repeated network rows from multiplying coordinate markers.
+  const networkFilterSql = `
     AND EXISTS (
       SELECT 1
-      FROM MESU..CONS_DISTRIBUICAO_ENTIDADES AS esc
-      WHERE ${AGENCY_CONS_MATCH_SQL}
+      FROM PADE.dbo.ESTRUTURA_REDES AS esc
+      WHERE esc.COD = TRY_CONVERT(bigint, a.COD_AG)
+        AND esc.TIPO = 'AG'
+        AND esc.DT_DATA = (SELECT MAX(DT_DATA) FROM PADE.dbo.ESTRUTURA_REDES)
+        AND (esc.DT_ENCERRAMENTO IS NULL OR esc.DT_ENCERRAMENTO > esc.DT_DATA)
       ${hierarchySql}
       ${authSql}
     )
-  `
-    : '';
+  `;
 
   const query = `
     SELECT ${topSql}
@@ -140,7 +139,7 @@ export async function fetchAgencyCoordinates({ bbox = null, limit = null, hierar
     WHERE a.LONGITUDE IS NOT NULL
       AND a.LATITUDE IS NOT NULL
       ${bboxSql}
-      ${hierarchyFilterSql}
+      ${networkFilterSql}
   `;
 
   const result = await request.query(query);
@@ -1118,6 +1117,7 @@ async function fetchProductionHeatmapStoresFromSource({
   period,
   municipalityCode = null,
   uf = null,
+  scope = null,
   storeKeys = null,
   includeHistory = true,
   user,
@@ -1128,7 +1128,7 @@ async function fetchProductionHeatmapStoresFromSource({
 
   const code = String(municipalityCode ?? '').trim();
   const ufCode = String(uf ?? '').trim().toUpperCase();
-  if (!code && !ufCode && !Array.isArray(storeKeys)) {
+  if (!code && !ufCode && !Array.isArray(storeKeys) && scope !== 'brazil') {
     throw new Error('Informe municipalityCode ou uf para lojas do mapa de produção.');
   }
 
@@ -1151,7 +1151,7 @@ async function fetchProductionHeatmapStoresFromSource({
         REPLICATE('0', 7) + LTRIM(RTRIM(STR(ROUND(CONVERT(float, store.CD_MUNIC), 0), 20, 0))),
         7
       ) = @municipalityCode`
-    : `AND UPPER(LTRIM(RTRIM(CONVERT(varchar(2), store.UF)))) = @uf`;
+    : ufCode ? `AND UPPER(LTRIM(RTRIM(CONVERT(varchar(2), store.UF)))) = @uf` : '';
 
   const result = await request.query(`
     ;WITH ConsortiumProduction AS (
@@ -1187,7 +1187,14 @@ async function fetchProductionHeatmapStoresFromSource({
       CAST(coord.LONGITUDE AS float) AS lon,
       CAST(coord.LATITUDE AS float) AS lat,
       store.DT_ENCERRAMENTO_BACEN AS dataEncerramentoBacen,
-      store.DATA_BLOQUEIO AS dataBloqueio
+      store.DATA_BLOQUEIO AS dataBloqueio,
+      CASE
+        WHEN LTRIM(RTRIM(store.TIPO_POSTO)) IN (N'Tradicional', N'Ilha') THEN N'Varejo'
+        WHEN LTRIM(RTRIM(store.TIPO_POSTO)) = N'Gerenciada' THEN N'Grandes Redes'
+        WHEN LTRIM(RTRIM(store.TIPO_POSTO)) = N'Mesa de Negócios' THEN N'Casas Bahia'
+        ELSE LTRIM(RTRIM(store.TIPO_POSTO))
+      END AS tipoPosto,
+      LTRIM(RTRIM(store.DESC_SEGTO)) AS segmento
     FROM DATALAKE..DL_BRADESCO_EXPRESSO AS store
     LEFT JOIN DATAWAREHOUSE..TB_INDICADORES_BE AS A
       ON A.CHAVE_LOJA = store.CHAVE_LOJA
@@ -1230,6 +1237,7 @@ async function fetchProductionHeatmapStoresFromCache({
   period,
   municipalityCode = null,
   uf = null,
+  scope = null,
   storeKeys = null,
   user,
 }) {
@@ -1238,7 +1246,7 @@ async function fetchProductionHeatmapStoresFromCache({
 
   const code = String(municipalityCode ?? '').trim();
   const ufCode = String(uf ?? '').trim().toUpperCase();
-  if (!code && !ufCode && !Array.isArray(storeKeys)) {
+  if (!code && !ufCode && !Array.isArray(storeKeys) && scope !== 'brazil') {
     throw new Error('Informe municipalityCode ou uf para lojas do mapa de produção.');
   }
 
@@ -1257,7 +1265,7 @@ async function fetchProductionHeatmapStoresFromCache({
     ? 'AND CONVERT(nvarchar(100), cache.CHAVE_LOJA) IN (SELECT value FROM OPENJSON(@heatmapStoreKeys))'
     : code
     ? 'AND cache.COD_MUNICIPIO = @municipalityCode'
-    : 'AND cache.UF = @uf';
+    : ufCode ? 'AND cache.UF = @uf' : '';
 
   const result = await request.query(`
     SELECT
@@ -1274,7 +1282,14 @@ async function fetchProductionHeatmapStoresFromCache({
       CAST(cache.LONGITUDE AS float) AS lon,
       CAST(cache.LATITUDE AS float) AS lat,
       details.DT_ENCERRAMENTO_BACEN AS dataEncerramentoBacen,
-      details.DATA_BLOQUEIO AS dataBloqueio
+      details.DATA_BLOQUEIO AS dataBloqueio,
+      CASE
+        WHEN LTRIM(RTRIM(details.TIPO_POSTO)) IN (N'Tradicional', N'Ilha') THEN N'Varejo'
+        WHEN LTRIM(RTRIM(details.TIPO_POSTO)) = N'Gerenciada' THEN N'Grandes Redes'
+        WHEN LTRIM(RTRIM(details.TIPO_POSTO)) = N'Mesa de Negócios' THEN N'Casas Bahia'
+        ELSE LTRIM(RTRIM(details.TIPO_POSTO))
+      END AS tipoPosto,
+      LTRIM(RTRIM(details.DESC_SEGTO)) AS segmento
     FROM TESTE..TB_MAPA_PRODUCAO_LOJA AS cache
     LEFT JOIN DATALAKE..DL_BRADESCO_EXPRESSO AS details
       ON TRY_CONVERT(bigint, details.CHAVE_LOJA) = cache.CHAVE_LOJA

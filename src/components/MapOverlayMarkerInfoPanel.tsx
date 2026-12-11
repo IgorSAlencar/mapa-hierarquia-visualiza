@@ -335,11 +335,11 @@ function AgencySelectedInfoCard({
   const [detail, setDetail] = useState<AgencyDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [minimized, setMinimized] = useState(true);
+  const [minimized, setMinimized] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
-    setMinimized(true);
+    setMinimized(false);
     setLoading(true);
     setError(null);
     setDetail(null);
@@ -420,18 +420,24 @@ function AgencySelectedInfoCard({
               <div className="grid grid-cols-1 divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-100 bg-slate-50/70">
                 {detail.hierarchy.map((item, index) => {
                   const person = item.warName || item.personName || 'Não informado';
+                  const region = item.description?.trim() || 'Região não informada';
                   return (
                     <div
                       key={`${item.level}-${item.key ?? index}`}
-                      className={index === 0 ? 'flex min-w-0 items-center justify-between gap-3 bg-rose-50/60 px-2.5 py-2' : 'flex min-w-0 items-center justify-between gap-3 px-2.5 py-2'}
+                      className={index === 0 ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-3 bg-rose-50/60 px-2.5 py-2' : 'grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-3 px-2.5 py-2'}
                       title={[item.level, item.description, item.personName].filter(Boolean).join(' • ')}
                     >
                       <p className="min-w-0 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                         {item.level}
                       </p>
-                      <p className={index === 0 ? 'max-w-[48%] truncate text-right text-[13px] font-semibold text-[#a8072a]' : 'max-w-[48%] truncate text-right text-[13px] font-medium text-slate-700'}>
-                        {person}
-                      </p>
+                      <div className="min-w-0 text-right">
+                        <p className={index === 0 ? 'break-words text-[13px] font-semibold leading-snug text-[#a8072a]' : 'break-words text-[13px] font-medium leading-snug text-slate-700'}>
+                          {region}
+                        </p>
+                        <p className="mt-0.5 break-words text-[11px] leading-snug text-slate-500">
+                          {person}
+                        </p>
+                      </div>
                     </div>
                   );
                 })}

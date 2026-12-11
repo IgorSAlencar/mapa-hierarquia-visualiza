@@ -24,17 +24,19 @@ export function parseSituation(body) {
   if (!body || !TEAM_STATUS.includes(body.status))
     throw new ApiError("Selecione uma situação válida.");
   const start = body.start;
-  const end = body.end || null;
+  let end = body.end || null;
   const returnDate = body.returnDate || null;
   if (body.indefinite != null && typeof body.indefinite !== "boolean")
     throw new ApiError("Informe uma opção válida para período indeterminado.");
   const indefinite = body.indefinite === true;
-  const businessDays = body.businessDays;
-  if (businessDays != null && (
+  if (body.businessDays != null)
+    throw new ApiError("Informe a duração das férias em dias corridos.");
+  const calendarDays = body.calendarDays;
+  if (calendarDays != null && (
     body.status !== "ferias" || indefinite ||
-    !Number.isInteger(businessDays) || businessDays < 1 || businessDays > 365
+    !Number.isInteger(calendarDays) || calendarDays < 1 || calendarDays > 365
   ))
-    throw new ApiError("Informe de 1 a 365 dias úteis para férias com período definido.");
+    throw new ApiError("Informe de 1 a 365 dias corridos para férias com período definido.");
   if (indefinite && (body.status === "ativo" || end || returnDate))
     throw new ApiError(
       "O período indeterminado exige uma ausência sem data de fim ou retorno.",
@@ -45,11 +47,17 @@ export function parseSituation(body) {
     (returnDate && !validDate(returnDate))
   )
     throw new ApiError("Informe datas válidas.");
+  if (calendarDays != null) {
+    const lastDay = new Date(`${start}T12:00:00Z`);
+    lastDay.setUTCDate(lastDay.getUTCDate() + calendarDays - 1);
+    end = lastDay.toISOString().slice(0, 10);
+    if (!validDate(end)) throw new ApiError("Informe datas válidas.");
+  }
   if (end && end < start)
     throw new ApiError("O fim deve ser igual ou posterior ao início.");
   if (returnDate && (!end || returnDate <= end))
     throw new ApiError("O retorno deve ser posterior ao fim do período.");
-  if (body.status === "ferias" && !indefinite && !end && businessDays == null)
+  if (body.status === "ferias" && !indefinite && !end)
     throw new ApiError("Informe o início e o fim das férias.");
   if (body.status === "ativo" && (end || returnDate))
     throw new ApiError("A situação ativo não recebe fim ou retorno.");
@@ -59,15 +67,16 @@ export function parseSituation(body) {
   if (notes.length > 1000)
     throw new ApiError("A observação deve ter até 1.000 caracteres.");
   return { status: body.status, start, end, returnDate, notes,
-    ...(businessDays != null ? { businessDays } : {}),
+    ...(calendarDays != null ? { calendarDays } : {}),
   };
 }
 export function mayManage(user, assignment) {
+  const rank = TEAM_RANK[user?.role];
+  const isSelf = Number(user?.funcional) === assignment.employeeId;
   return Boolean(
     user?.isAdmin ||
-      (TEAM_RANK[user?.role] > assignment.level &&
-        Number(user?.funcional) !== assignment.employeeId &&
-        !assignment.endedAt),
+      (!assignment.endedAt &&
+        (isSelf ? rank === assignment.level : rank > assignment.level)),
   );
 }
 // Most recent effective date wins; a later recording corrects the same date.
