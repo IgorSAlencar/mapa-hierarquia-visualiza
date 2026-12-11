@@ -1,13 +1,19 @@
-import type { SqlMapPoint } from './mapDataApi';
+import type { CommercialSeatLevel, SqlMapPoint } from './mapDataApi';
 import type { TerritoryItem } from './territoryApi';
 
 /** Reuse commercial seat markers, scoped and colored by the visible territories. */
-export function territoryOverlaySeats(items: readonly TerritoryItem[], managerKeys: readonly number[], seats: readonly SqlMapPoint[]): SqlMapPoint[] {
+export function territoryOverlaySeats(items: readonly TerritoryItem[], managerKeys: readonly number[], seats: readonly SqlMapPoint[],
+  levels: readonly CommercialSeatLevel[] = ['supervisor']): SqlMapPoint[] {
   const visible = new Set(managerKeys);
   const colors = new Map(items.filter(item => visible.has(item.chaveSupervisao)).map(item => [item.chaveSupervisao, item.color]));
-  return seats.filter(point => point.kind === 'supervisor' && point.commercialLevel === 'supervisor'
-    && colors.has(Number(point.chaveEntidade)) && point.lngLat.every(Number.isFinite))
-    .map(point => ({ ...point, seatColor: colors.get(Number(point.chaveEntidade))! }));
+  const managers = seats.filter(point => point.commercialLevel === 'supervisor' && colors.has(Number(point.chaveEntidade)));
+  const coordinators = new Set(managers.map(point => Number(point.chaveCoordenacao)).filter(key => Number.isSafeInteger(key) && key > 0));
+  const areaManagers = new Set(managers.map(point => Number(point.chaveGerenciaArea)).filter(key => Number.isSafeInteger(key) && key > 0));
+  return seats.filter(point => point.kind === 'supervisor' && point.commercialLevel && levels.includes(point.commercialLevel)
+    && (point.commercialLevel === 'supervisor' ? colors.has(Number(point.chaveEntidade))
+      : point.commercialLevel === 'coordenador' ? coordinators.has(Number(point.chaveEntidade)) : areaManagers.has(Number(point.chaveEntidade)))
+    && point.lngLat.every(Number.isFinite))
+    .map(point => point.commercialLevel === 'supervisor' ? { ...point, seatColor: colors.get(Number(point.chaveEntidade))! } : point);
 }
 
 function pointKey(value: unknown): string {

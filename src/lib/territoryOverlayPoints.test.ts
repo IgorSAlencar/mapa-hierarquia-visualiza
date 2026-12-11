@@ -37,6 +37,21 @@ test('commercial seats follow territory selection and colors while retaining the
   assert.equal(territoryOverlaySeats([{ ...items[0], color: '#ca8a04' }], [100], seats)[0].seatColor, '#ca8a04');
 });
 
+test('commercial team levels include only parents of the selected territories', () => {
+  const items = [{ chaveSupervisao: 100, color: '#ea580c' }, { chaveSupervisao: 200, color: '#2563eb' }] as TerritoryItem[];
+  const seat = (key: number, level: SqlMapPoint['commercialLevel'], coord: number, ga: number): SqlMapPoint => ({
+    id: `${level}-${key}`, nome: `Sede ${key}`, kind: 'supervisor', commercialLevel: level,
+    chaveEntidade: key, chaveCoordenacao: coord, chaveGerenciaArea: ga, lngLat: [-48, -25],
+  });
+  const seats = [seat(100, 'supervisor', 10, 1), seat(200, 'supervisor', 20, 2),
+    seat(10, 'coordenador', 10, 1), seat(20, 'coordenador', 20, 2),
+    seat(1, 'gerente_area', 0, 1), seat(2, 'gerente_area', 0, 2)];
+  assert.deepEqual(territoryOverlaySeats(items, [100], seats, ['coordenador', 'gerente_area']).map(point => point.id),
+    ['coordenador-10', 'gerente_area-1']);
+  assert.deepEqual(territoryOverlaySeats(items, [], seats, ['supervisor', 'coordenador', 'gerente_area']), []);
+  assert.deepEqual(territoryOverlaySeats(items, [100, 200], seats, []), []);
+});
+
 test('territory markers keep only the focused snapshot points, without duplicates or extra current stores', () => {
   const details: SqlMapPoint[] = [
     { id: 'sql-loja-7', kind: 'loja', nome: 'Loja completa', chaveLoja: '007', lngLat: [-49, -26], codAg: '12',

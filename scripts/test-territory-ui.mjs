@@ -212,7 +212,7 @@ try {
     if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { role: 'gerente_area', funcional: '123', nome: 'Teste', email: null, isAdmin: false, scope: null } } });
     if (url.pathname === '/api/map/sedes') return route.fulfill({ json: { points: paletteSeats.length ? paletteSeats : [1, 2, 4].map(key => ({
       id: `sql-sede-${key}`, kind: 'supervisor', commercialLevel: 'supervisor', chaveEntidade: key,
-      nome: `Sede ${key}`, personName: `Gerente ${key}`, lngLat: [-49.4 + key, -23.4],
+      nome: `Sede ${key}`, personName: `Gerente ${key}`, chaveCoordenacao: 1, chaveGerenciaArea: 10, lngLat: [-49.4 + key, -23.4],
     })).concat([{ id: 'sql-sede-coord', kind: 'supervisor', commercialLevel: 'coordenador', chaveEntidade: 1, nome: 'Coordenação', lngLat: [-48, -23] }]) } });
     if (executiveFixture && url.pathname.endsWith('/territorios-atuacao/simulacao')) { simulationRequests++; return route.fulfill({ json: executiveFixture.input }); }
     if (executiveFixture && url.pathname.includes('territorios-atuacao')) return route.fulfill({ json: executiveFixtureScope(executiveFixture, url) });
@@ -521,6 +521,39 @@ try {
   assert.match(await radius.innerText(), /2 de 3 lojas ativas no cálculo/);
   const missing = panel.getByRole('region', { name: 'Raio de atuação de SEM COORDENADAS', exact: true });
   assert.equal(await missing.locator('dd').allTextContents().then(values => values.join('')), '———');
+  if (process.argv[4] === 'commercial-team-toggle-only') {
+    const teamToggle = page.getByRole('button', { name: 'Mostrar Equipe Comercial', exact: true });
+    const waitSeats = count => page.waitForFunction(count =>
+      window.testMap?.getSource('region-overlay-supervisores')?.serialize().data.features.length === count, count);
+    await waitSeats(0);
+    await teamToggle.click(); await waitSeats(2);
+    assert.equal(await teamToggle.getAttribute('aria-pressed'), 'true');
+    assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+    await waitCounts(0, 0);
+    const levels = page.getByRole('group', { name: 'Níveis da equipe comercial', exact: true }).getByRole('checkbox');
+    await levels.nth(1).click(); await waitSeats(3);
+    await levels.nth(0).click(); await waitSeats(1);
+    await teamToggle.click(); await waitSeats(0);
+    assert.equal(await teamToggle.getAttribute('aria-pressed'), 'false');
+    await teamToggle.click(); await waitSeats(1);
+    await levels.nth(0).click(); await waitSeats(3);
+    await page.keyboard.press('Escape');
+    await panel.getByRole('checkbox', { name: 'Exibir BALSAS - MA no mapa', exact: true }).locator('..').click();
+    await waitSeats(2);
+    await panel.getByRole('button', { name: 'Selecionar BARREIRAS-CENTRO no mapa', exact: true }).click();
+    await waitSeats(2);
+    await teamToggle.click(); await waitSeats(0);
+    await panel.getByRole('button', { name: 'Desselecionar BARREIRAS-CENTRO no mapa', exact: true }).click();
+    await toggle.click(); await waitSeats(0);
+    await teamToggle.click(); await waitSeats(2);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !window.testMap.isMoving()
+      && window.testMap.queryRenderedFeatures({ layers: ['region-overlay-supervisores-cir'] }).length > 0);
+    await page.screenshot({ path: 'tmp/territory-team-toggle-fixed.png', animations: 'disabled' });
+    assert.deepEqual(errors, []);
+    console.log('PASS: territory team toggle shows/hides seats independently of stores/agencies, respects levels, checked territories and focus, and renders the markers.');
+    return;
+  }
   await toggle.click(); await waitCounts(3, 0);
   if (process.argv[4] === 'commercial-seats-only') {
     const waitSeats = keys => page.waitForFunction(keys => {

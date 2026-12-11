@@ -3123,6 +3123,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const plannerGenerationTickRef = useRef(plannerGenerationTick);
   plannerGenerationTickRef.current = plannerGenerationTick;
   const [overlaySupervisores, setOverlaySupervisores] = useState(false);
+  const [territoryTeamVisibility, setTerritoryTeamVisibility] = useState<boolean | null>(null);
   const [commercialTeamMenuOpen, setCommercialTeamMenuOpen] = useState(false);
   const [commercialTeamLevelVisibility, setCommercialTeamLevelVisibility] = useState<
     Record<CommercialTeamLevel, boolean>
@@ -3174,7 +3175,12 @@ const MapComponent: React.FC<MapComponentProps> = ({
     Object.fromEntries((teamRouteMapState?.candidates ?? []).filter(store => store.dataComplete).map(store => [store.id, opportunityPriorityBand(store)]))), [teamRoutePoints, teamRouteMapState]);
   const teamRoutePreviewRef = useRef({ state: teamRouteMapState, onSelect: onTeamRouteMapSelect });
   teamRoutePreviewRef.current = { state: teamRouteMapState, onSelect: onTeamRouteMapSelect };
-  const territoryPoints = useTerritoryOverlayPoints(territoryPanelActive ? territoryState : null, territoryFocus);
+  const selectedCommercialTeamLevels = useMemo(
+    () => COMMERCIAL_TEAM_LEVEL_OPTIONS.filter((option) => commercialTeamLevelVisibility[option.id]).map((option) => option.id),
+    [commercialTeamLevelVisibility]
+  );
+  const territoryPoints = useTerritoryOverlayPoints(territoryPanelActive ? territoryState : null, territoryFocus,
+    territoryTeamVisibility, territoryTeamVisibility === true ? selectedCommercialTeamLevels : undefined);
   const padePoints = usePadePortfolioPoints(padePortfolioState);
   const padePriorityBadges = useMemo(() => buildPlannerPriorityBadgeFeatureCollection(padePoints.stores,
     padePortfolioState?.productionView && padePortfolioState.portfolio.production
@@ -3186,7 +3192,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     ? territoryPoints.pointsVisible && territoryMarkerVisibility.agencies : overlayAgencias;
   const storesOverlayVisible = padePortfolioActive ? padeMarkerVisibility.stores : territoryPanelActive
     ? territoryPoints.pointsVisible && territoryMarkerVisibility.stores : overlayLojas;
-  const supervisorsOverlayVisible = territoryPanelActive ? territoryPoints.seats.length > 0 : overlaySupervisores;
+  const supervisorsOverlayVisible = territoryPanelActive ? territoryTeamVisibility ?? territoryPoints.seats.length > 0 : overlaySupervisores;
   useEffect(() => {
     if (padePortfolioActive) setPadeMarkerVisibility({ agencies: true, stores: true });
   }, [padePortfolioActive]);
@@ -3446,13 +3452,6 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const layoutFlyoutHoverTimerRef = useRef<number | null>(null);
   const mapLayoutPickerRef = useRef<HTMLDivElement>(null);
 
-  const selectedCommercialTeamLevels = useMemo(
-    () =>
-      COMMERCIAL_TEAM_LEVEL_OPTIONS.filter((option) => commercialTeamLevelVisibility[option.id]).map(
-        (option) => option.id
-      ),
-    [commercialTeamLevelVisibility]
-  );
   const selectedStoreSegments = useMemo(
     () => STORE_SEGMENT_OPTIONS.filter((option) => storeSegmentVisibility[option.id]).map((option) => option.id),
     [storeSegmentVisibility]
@@ -3604,7 +3603,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
   const filteredRegionSupervisores = useMemo(
     () => {
-      if (territoryPanelActive) return territoryPoints.seats;
+      if (territoryPanelActive) return territoryPoints.seats.map(point => point.commercialLevel === 'supervisor' ? point : {
+        ...point, seatColor: seatColorByLevel(point.chaveGerenciaArea, point.commercialLevel, point.chaveCoordenacao),
+      });
       const visibleLevels = new Set(selectedCommercialTeamLevels);
       const { ga: scopeGa, coord: scopeCoord, sup: scopeSup } = activeSeatScope;
 
@@ -4264,6 +4265,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   }, [plannerGenerationTick]);
 
   const previousTerritoryPanelActive = useRef(false);
+  useEffect(() => { setTerritoryTeamVisibility(null); }, [territoryPanelActive]);
   useEffect(() => {
     storeSelectionHydrationGenerationRef.current += 1;
     storeFilterCodAgRef.current = null; setStoreFilterCodAg(null); setStoreFilterAgencyName(null); setPinnedAgencyPoint(null);
@@ -5747,6 +5749,11 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
   const handleToggleCommercialTeamOverlay = () => {
     if (!canShowCommercialTeamOverlay) return;
+    if (territoryPanelActive) {
+      setTerritoryTeamVisibility(!supervisorsOverlayVisible);
+      setCommercialTeamMenuOpen(!supervisorsOverlayVisible);
+      return;
+    }
     if (overlaySupervisores) {
       setOverlaySupervisores(false);
       setCommercialTeamMenuOpen(false);
@@ -5760,6 +5767,10 @@ const MapComponent: React.FC<MapComponentProps> = ({
     const next = { ...commercialTeamLevelVisibility, [level]: !commercialTeamLevelVisibility[level] };
     if (!Object.values(next).some(Boolean)) return;
     setCommercialTeamLevelVisibility(next);
+    if (territoryPanelActive) {
+      setTerritoryTeamVisibility(true);
+      return;
+    }
     setOverlaySupervisores(true);
   };
 
@@ -9830,16 +9841,16 @@ const MapComponent: React.FC<MapComponentProps> = ({
                 aria-label="Mostrar Equipe Comercial"
                 aria-haspopup="true"
                 aria-expanded={commercialTeamMenuOpen}
-                aria-pressed={overlaySupervisores}
-                disabled={loadingSeatPoints}
+                aria-pressed={supervisorsOverlayVisible}
+                disabled={territoryPanelActive ? territoryPoints.seatsLoading : loadingSeatPoints}
                 onClick={handleToggleCommercialTeamOverlay}
                 className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border shadow-sm transition-colors disabled:opacity-60 ${
-                  overlaySupervisores
+                  supervisorsOverlayVisible
                     ? 'border-slate-600 bg-slate-700 text-white shadow-slate-900/15'
                     : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
                 }`}
               >
-                {loadingSeatPoints ? <span className="text-xs">…</span> : <Users className="h-4 w-4" />}
+                {(territoryPanelActive ? territoryPoints.seatsLoading : loadingSeatPoints) ? <span className="text-xs">…</span> : <Users className="h-4 w-4" />}
               </button>
                 )}>
                 {COMMERCIAL_TEAM_LEVEL_OPTIONS.map(option => (
