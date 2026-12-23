@@ -17,8 +17,17 @@ export const TEAM_NETWORK_STORE_COLUMNS = [
   { key: "island", label: "Ilha" },
 ] as const;
 
-export function teamNetworkDisplay(level: TeamMember["level"], kind: TeamNetworkKind) {
-  return { hierarchy: level !== 3, summary: level !== 3, linkedAgency: kind !== "AG", storeCounts: kind === "AG", storeType: kind === "BE" };
+export const PREVIEW_LEVEL_LABEL = {
+  5: "Gerente Sênior", 4: "Gerente Líder", 3: "Gerente Comercial",
+};
+export const PREVIEW_NETWORK_LEVELS = [
+  { key: "area", label: "Gerência Sênior" },
+  { key: "coordination", label: "Gerência Líder" },
+  { key: "commercial", label: "Gerência Comercial" },
+] as const;
+
+export function teamNetworkDisplay(level: TeamMember["level"], kind: TeamNetworkKind, preview = false) {
+  return { hierarchy: preview || level !== 3, summary: level !== 3, linkedAgency: kind !== "AG", storeCounts: kind === "AG", storeType: kind === "BE" };
 }
 
 export function linkedAgencyLabel(row: Pick<TeamNetworkRow, "agencyCode" | "agencyName">) {

@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { Eye, EyeOff, FileDown, Maximize, Minus, Move, PaintBucket, Plus, Users } from "lucide-react";
+import { CalendarDays, Eye, EyeOff, FileDown, Maximize, Minus, Move, PaintBucket, Plus, Users } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/context/AuthContext";
-import { buildTeamHierarchy, type TeamHierarchyFocus } from "@/lib/teamManagementHierarchy";
-import { fetchTeamNetwork, formatTeamDate, initials, LEVEL_LABEL, STATUS_LABEL, type TeamMember, type TeamNetworkCounts, type TeamNetwork, type TeamNetworkKind } from "@/lib/teamManagementApi";
+import { buildPreviewHierarchy, buildTeamHierarchy, type PreviewMember, type TeamHierarchyArea, type TeamHierarchyFocus } from "@/lib/teamManagementHierarchy";
+import { fetchTeamNetwork, fetchTeamPreview2027, formatTeamDate, initials, LEVEL_LABEL, STATUS_LABEL, type TeamMember, type TeamNetworkCounts, type TeamNetwork, type TeamNetworkKind } from "@/lib/teamManagementApi";
+import { PREVIEW_LEVEL_LABEL } from "@/lib/teamNetworkModel";
 import "./TeamOrganogram.css";
 import TeamOrganogramExportDialog from "./TeamOrganogramExportDialog";
 import TeamNetworkDialog from "./TeamNetworkDialog";
 import { captureOrganogramScene, type OrganogramBackground } from "@/lib/teamOrganogramScene";
 
+type NetworkReference = Omit<TeamNetwork, "items">;
+type ChartMember = TeamMember | PreviewMember;
 interface Props {
+  preview: boolean;
+  onTogglePreview: () => void;
   members: TeamMember[];
   matches: TeamMember[];
   onSelect: (id: string) => void;
@@ -22,8 +27,8 @@ const networkCountText = (value: number | null | undefined, loading: boolean) =>
   loading ? "carregando" : value == null ? "indisponível" : networkNumber.format(value);
 
 function NetworkCounts({ counts, data, loading, member, onOpen }: {
-  counts?: TeamNetworkCounts; data?: TeamNetwork; loading: boolean;
-  member: TeamMember; onOpen: (kind: TeamNetworkKind, trigger: HTMLButtonElement) => void;
+  counts?: TeamNetworkCounts; data?: NetworkReference; loading: boolean;
+  member: ChartMember; onOpen: (kind: TeamNetworkKind, trigger: HTMLButtonElement) => void;
 }) {
   const snapshot = data?.snapshot ? formatTeamDate(data.snapshot.slice(0, 10)) : "indisponível";
   const period = data?.period ? `${String(data.period).slice(4)}/${String(data.period).slice(0, 4)}` : "mês anterior";
@@ -47,18 +52,20 @@ function NetworkCounts({ counts, data, loading, member, onOpen }: {
 }
 
 function PersonCard({ member, context, showSituations, showPortfolio, onSelect, counts, network, networkLoading, onNetwork }: {
-  member: TeamMember;
+  member: ChartMember;
   context: boolean;
   showSituations: boolean;
   showPortfolio: boolean;
   onSelect: Props["onSelect"];
   counts?: TeamNetworkCounts;
-  network?: TeamNetwork;
+  network?: NetworkReference;
   networkLoading: boolean;
   onNetwork: (kind: TeamNetworkKind, trigger: HTMLButtonElement) => void;
 }) {
-  const next = [...member.scheduled].sort((a, b) => a.start.localeCompare(b.start))[0];
-  const absent = member.situation.status !== "ativo";
+  const current = "counts" in member ? null : member;
+  const commercialNumber = !current && member.level === 3 ? member.label.match(/\b\d{1,4}$/)?.[0] : undefined;
+  const next = current && [...current.scheduled].sort((a, b) => a.start.localeCompare(b.start))[0];
+  const absent = current && current.situation.status !== "ativo";
   const name = member.name.trim().split(/\s+/);
   const lastName = name.pop();
   const contentRef = useRef<HTMLSpanElement>(null);
@@ -87,35 +94,37 @@ function PersonCard({ member, context, showSituations, showPortfolio, onSelect, 
     <button
       type="button"
       className="tm-org-person__open"
-      onClick={() => onSelect(member.id)}
-      title={`Funcional ${member.employeeId}${context ? " · Contexto da hierarquia" : ""}`}
-      aria-label={`Abrir jornada de ${member.name}, ${LEVEL_LABEL[member.level]}${showSituations ? `, ${STATUS_LABEL[member.situation.status]}` : ""}${context ? ", contexto da hierarquia" : ""}${showPortfolio ? `, agências: ${networkCountText(counts?.agencies, networkLoading)}, PAs: ${networkCountText(counts?.pas, networkLoading)}, lojas ativas no mês anterior: ${networkCountText(counts?.stores, networkLoading)}` : ""}`}
+      onClick={event => current ? onSelect(current.id) : onNetwork("AG", event.currentTarget)}
+      title={current ? `Funcional ${current.employeeId}${context ? " · Contexto da hierarquia" : ""}` : "Ver agências da prévia de 2027"}
+      aria-label={current ? `Abrir jornada de ${current.name}, ${LEVEL_LABEL[current.level]}${showSituations ? `, ${STATUS_LABEL[current.situation.status]}` : ""}${context ? ", contexto da hierarquia" : ""}${showPortfolio ? `, agências: ${networkCountText(counts?.agencies, networkLoading)}, PAs: ${networkCountText(counts?.pas, networkLoading)}, lojas ativas no mês anterior: ${networkCountText(counts?.stores, networkLoading)}` : ""}` : `Ver agências de ${member.name}, ${PREVIEW_LEVEL_LABEL[member.level]}`}
     >
       <span className="tm-org-person__content" ref={contentRef}>
-        <span className="tm-org-avatar" aria-hidden="true"><span>{initials(member.name)}</span></span>
+        <span className="tm-org-avatar" aria-hidden="true"><span>{commercialNumber ?? initials(member.name)}</span></span>
         <span className="tm-org-person__copy" ref={copyRef} style={{ transform: `scale(${textScale})` }}>
         <span className="tm-org-person__name">
           {name.length > 0 && <span>{name.join(" ")}</span>}
           <strong>{lastName}</strong>
         </span>
-        <span className="tm-org-role">{member.level === 3 ? member.label : LEVEL_LABEL[member.level]}</span>
+        <span className="tm-org-role">{!current ? PREVIEW_LEVEL_LABEL[member.level] : member.level === 3 ? member.label : LEVEL_LABEL[member.level]}</span>
         </span>
       </span>
       <span className="tm-org-person__footer">
-      {showSituations && <span className="tm-org-person__meta">
+      {!current && member.level === 3 && member.name !== member.label &&
+        <span className="tm-org-person__period">{member.label}</span>}
+      {current && showSituations && <span className="tm-org-person__meta">
         <span className="tm-org-person__situation">
-          <span className={`tm-org-status tm-org-status--${member.situation.status}`}>
-            {STATUS_LABEL[member.situation.status]}
+          <span className={`tm-org-status tm-org-status--${current.situation.status}`}>
+            {STATUS_LABEL[current.situation.status]}
           </span>
           {absent ? (
-            <span>Retorno: {member.situation.returnDate ? formatTeamDate(member.situation.returnDate) : "a definir"}</span>
+            <span>Retorno: {current.situation.returnDate ? formatTeamDate(current.situation.returnDate) : "a definir"}</span>
           ) : next ? (
             <span>{STATUS_LABEL[next.status]} em {formatTeamDate(next.start)}</span>
           ) : null}
         </span>
         {absent && (
           <span className="tm-org-person__period">
-            {formatTeamDate(member.situation.start)} · {member.situation.end ? formatTeamDate(member.situation.end) : "Período indeterminado"}
+            {formatTeamDate(current.situation.start)} · {current.situation.end ? formatTeamDate(current.situation.end) : "Período indeterminado"}
           </span>
         )}
       </span>}
@@ -137,19 +146,28 @@ function UnavailableManager({ level }: { level: 4 | 5 }) {
   );
 }
 
-export default function TeamOrganogram({ members, matches, onSelect, focus, onFocus }: Props) {
+export default function TeamOrganogram({ members, matches, onSelect, focus, onFocus, preview, onTogglePreview }: Props) {
   const { user } = useAuth();
   const [showPortfolio, setShowPortfolio] = useState(true);
   const network = useQuery({
     queryKey: ["team-network", user.funcional, user.role, user.isAdmin],
     queryFn: ({ signal }) => fetchTeamNetwork(signal),
     staleTime: 60_000,
-    enabled: showPortfolio,
-    refetchInterval: showPortfolio ? 60_000 : false,
+    enabled: showPortfolio && !preview && matches.length > 0,
+    refetchInterval: showPortfolio && !preview ? 60_000 : false,
     retry: 1,
   });
   const networkById = useMemo(() => new Map((network.data?.items ?? []).map((item) => [item.id, item])), [network.data]);
-  const hierarchy = useMemo(() => buildTeamHierarchy(members, matches), [members, matches]);
+  const simulation = useQuery({
+    queryKey: ["team-preview-2027", user.funcional, user.role, user.isAdmin],
+    queryFn: ({ signal }) => fetchTeamPreview2027(signal),
+    enabled: preview,
+    staleTime: 60_000,
+    retry: 1,
+  });
+  const hierarchy = useMemo<TeamHierarchyArea<ChartMember>[]>(() => preview
+    ? buildPreviewHierarchy(simulation.data) : buildTeamHierarchy(members, matches),
+    [preview, simulation.data, members, matches]);
   const visibleHierarchy = useMemo(() => focus ? hierarchy.filter((area) => area.key === focus.area).map((area) => ({
     ...area, coordinations: focus.coordination === undefined ? area.coordinations : area.coordinations.filter((coordination) => coordination.key === focus.coordination),
   })) : hierarchy, [hierarchy, focus]);
@@ -164,7 +182,7 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
     catch { return "pattern"; }
   });
   const [exportOpen, setExportOpen] = useState(false);
-  const [networkSelection, setNetworkSelection] = useState<{ member: TeamMember; kind: TeamNetworkKind } | null>(null);
+  const [networkSelection, setNetworkSelection] = useState<{ member: ChartMember; kind: TeamNetworkKind } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [autoFit, setAutoFit] = useState(Boolean(focus));
   const [fitRevision, setFitRevision] = useState(0);
@@ -194,7 +212,7 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
       viewportRef.current.scrollLeft = 0;
       viewportRef.current.scrollTop = 0;
     }
-  }, [focus?.area, focus?.coordination]);
+  }, [focus, preview]);
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
@@ -278,9 +296,9 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
     setPanning(false);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
-  const person = (member: TeamMember) => (
-    <PersonCard key={member.id} member={member} context={!matchIds.has(member.id)} showSituations={showSituations} showPortfolio={showPortfolio} onSelect={onSelect}
-      counts={networkById.get(member.id)} network={network.data} networkLoading={network.isPending}
+  const person = (member: ChartMember) => (
+    <PersonCard key={member.id} member={member} context={!preview && !matchIds.has(member.id)} showSituations={showSituations} showPortfolio={showPortfolio} onSelect={onSelect}
+      counts={"counts" in member ? member.counts : networkById.get(member.id)} network={preview ? simulation.data : network.data} networkLoading={!preview && network.isPending}
       onNetwork={(kind, trigger) => { networkTriggerRef.current = trigger; setNetworkSelection({ member, kind }); }} />
   );
   const areaLabel = (area: typeof hierarchy[number]) => (
@@ -296,6 +314,11 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
   return (
     <div className="tm-org" data-background={background} data-view={focus ? "region" : "overview"}>
       <div className="tm-org-controls" role="toolbar" aria-label="Controles do organograma">
+        <button type="button" className="tm-org-control tm-org-preview" aria-pressed={preview} onClick={onTogglePreview}>
+          <CalendarDays size={16} aria-hidden="true" />{preview ? "Voltar à estrutura atual" : "Prévia 2027"}
+        </button>
+        {preview && <span className="tm-org-preview-label" role="status">Prévia 2027 · Simulação</span>}
+        {visibleHierarchy.length > 0 && <>
         <button type="button" className="tm-org-control" aria-pressed={background === "white"} onClick={() => setBackground((current) => current === "white" ? "pattern" : "white")}>
           <PaintBucket size={16} aria-hidden="true" />{background === "white" ? "Fundo pontilhado" : "Fundo branco"}
         </button>
@@ -303,10 +326,10 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
           {showPortfolio ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
           {showPortfolio ? "Ocultar carteira" : "Mostrar carteira"}
         </button>
-        <button type="button" className="tm-org-control" aria-pressed={!showSituations} onClick={() => setShowSituations((current) => !current)}>
+        {!preview && <button type="button" className="tm-org-control" aria-pressed={!showSituations} onClick={() => setShowSituations((current) => !current)}>
           {showSituations ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
           {showSituations ? "Ocultar situações" : "Mostrar situações"}
-        </button>
+        </button>}
         <div className="tm-org-zoom-controls">
           <button type="button" aria-label="Diminuir zoom" disabled={zoom <= 0.15} onClick={() => changeZoom(zoom - 0.1)}><Minus size={17} /></button>
           <button type="button" className="tm-org-zoom-value" aria-label={`Zoom ${Math.round(zoom * 100)}%. Restaurar para 100%`} onClick={() => changeZoom(1)}>{Math.round(zoom * 100)}%</button>
@@ -316,6 +339,7 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
           <Maximize size={16} aria-hidden="true" />Ajustar à tela
         </button>
         <button type="button" className="tm-org-control" onClick={() => setExportOpen(true)}><FileDown size={16} aria-hidden="true" />Exportar / imprimir</button>
+        </>}
       </div>
       <div className={`tm-org-viewport ${panning ? "is-panning" : ""}`} ref={viewportRef}
         tabIndex={0} role="region" aria-label="Estrutura hierárquica da equipe, com rolagem horizontal"
@@ -323,9 +347,9 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
         onLostPointerCapture={() => { dragRef.current = null; setPanning(false); }}>
         <div className="tm-org-stage" style={{ width: geometry.width * zoom, height: geometry.height * zoom + 112 }}>
         <div className={`tm-org-canvas ${!focus ? "tm-org-canvas--overview" : ""}`} ref={canvasRef} style={{ transform: `scale(${zoom})`, left }}>
-          {!focus ? <>
-            <section className="tm-org-overview-level" aria-label="Gerentes de gestão">
-              <h2 className="tm-org-level-title">Ger. Gestão</h2>
+          {!visibleHierarchy.length ? null : !focus ? <>
+            <section className="tm-org-overview-level" aria-label={preview ? "Gerência Sênior" : "Gerentes de gestão"}>
+              <h2 className="tm-org-level-title">{preview ? "Prévia 2027 · Gerência Sênior" : "Ger. Gestão"}</h2>
               <p className="tm-org-level-hint">Selecione a faixa vermelha para abrir o organograma da região.</p>
               <div className="tm-org-overview-row" style={{ gridTemplateColumns: overviewColumns }}>
                 {hierarchy.map((area) => <div className={`tm-org-overview-tile tm-org-overview-area ${area.coordinations.length ? "tm-org-overview-area--linked" : ""}`} data-area-key={area.key} key={area.key}>
@@ -334,8 +358,8 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
                 </div>)}
               </div>
             </section>
-            <section className="tm-org-overview-level" aria-label="Gerentes comerciais III">
-              <h2 className="tm-org-level-title">Ger. Comercial III</h2>
+            <section className="tm-org-overview-level" aria-label={preview ? "Gerência Líder" : "Gerentes comerciais III"}>
+              <h2 className="tm-org-level-title">{preview ? "Gerência Líder" : "Ger. Comercial III"}</h2>
               <div className="tm-org-overview-row" style={{ gridTemplateColumns: overviewColumns }}>
                 {hierarchy.map((area) => <div className={`tm-org-overview-coordination-group ${!area.coordinations.length ? "is-empty" : ""}`} data-area-key={area.key} key={area.key}>
                   {area.coordinations.map((coordination) => <div className="tm-org-overview-tile tm-org-overview-coordination-tile" key={coordination.key}>
@@ -349,6 +373,7 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
           </> : visibleHierarchy.map((area) => (
             <section className="tm-org-area" key={area.key} aria-label={area.label}>
               <div className="tm-org-root">
+                {preview && <h2 className="tm-org-level-title">Prévia 2027 · Simulação</h2>}
                 {areaLabel(area)}
                 {area.managers.length ? area.managers.map(person) : <UnavailableManager level={5} />}
               </div>
@@ -381,7 +406,13 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
         </div>
         </div>
       </div>
-      <div className="tm-org-pan-hint"><Move size={14} aria-hidden="true" />Arraste o fundo para mover · Role o mouse para dar zoom</div>
+      {visibleHierarchy.length ? <div className="tm-org-pan-hint"><Move size={14} aria-hidden="true" />Arraste o fundo para mover · Role o mouse para dar zoom</div>
+        : <div className="tm-org-message tm-org-empty" role="status">
+          {!preview ? "Nenhum funcionário vinculado nesta hierarquia." : simulation.isPending ? "Carregando prévia de 2027…"
+            : simulation.isError ? <><p>Não foi possível carregar a prévia de 2027.</p>
+              <button className="tm-btn" onClick={() => void simulation.refetch()}>Tentar novamente</button></>
+            : "Nenhuma agência disponível nesta prévia para o seu acesso."}
+        </div>}
       <TeamOrganogramExportDialog open={exportOpen} onOpenChange={setExportOpen} getScene={getScene} />
       {networkSelection && <TeamNetworkDialog key={`${networkSelection.member.id}:${networkSelection.kind}`}
         member={networkSelection.member} kind={networkSelection.kind} onClose={() => setNetworkSelection(null)}

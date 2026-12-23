@@ -1,5 +1,5 @@
 import type { TeamMember, TeamNetworkDetails, TeamNetworkRow } from "./teamManagementApi";
-import { linkedAgencyLabel, TEAM_NETWORK_CODE_LABELS, TEAM_NETWORK_LEVELS, TEAM_NETWORK_STORE_COLUMNS, teamNetworkDisplay, teamNetworkFilename } from "./teamNetworkModel.ts";
+import { linkedAgencyLabel, PREVIEW_NETWORK_LEVELS, TEAM_NETWORK_CODE_LABELS, TEAM_NETWORK_LEVELS, TEAM_NETWORK_STORE_COLUMNS, teamNetworkDisplay, teamNetworkFilename } from "./teamNetworkModel.ts";
 
 export interface TeamNetworkExportInput {
   member: Pick<TeamMember, "label" | "level">;
@@ -13,13 +13,23 @@ export async function buildTeamNetworkWorkbook({ member, data, rows }: TeamNetwo
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Organograma · Carteira da região";
   const sheet = workbook.addWorksheet("Carteira", { views: [{ state: "frozen", xSplit: 2, ySplit: 1 }] });
-  const display = teamNetworkDisplay(member.level, data.kind);
-  const levels = display.hierarchy ? TEAM_NETWORK_LEVELS : [];
+  const display = teamNetworkDisplay(member.level, data.kind, data.preview2027);
+  const levels = data.preview2027 ? PREVIEW_NETWORK_LEVELS : display.hierarchy ? TEAM_NETWORK_LEVELS : [];
+  const columns = levels.flatMap(({ key, label }) => {
+    const fields = [
+      { field: "key", title: "Chave", width: data.preview2027 ? 22 : 18 },
+      { field: "region", title: "Região", width: 32 },
+      { field: "name", title: "Gestor", width: 34 },
+      { field: "employeeId", title: "Funcional", width: 18 },
+    ] as const;
+    return fields.filter(({ field }) => !data.preview2027 || field !== "employeeId")
+      .map(({ field, title, width }) => ({ key, field, header: `${title} · ${label}`, width }));
+  });
   const headers = [TEAM_NETWORK_CODE_LABELS[data.kind], "Nome", ...(display.linkedAgency ? ["Agência vinculada"] : []),
     ...(display.storeType ? ["Tipo de posto"] : []), ...(display.storeCounts ? TEAM_NETWORK_STORE_COLUMNS.map(column => column.label) : []),
-    ...levels.flatMap(({ label }) => [`Chave · ${label}`, `Região · ${label}`, `Gestor · ${label}`, `Funcional · ${label}`])];
+    ...columns.map(column => column.header)];
   const widths = [18, 38, ...(display.linkedAgency ? [44] : []), ...(display.storeType ? [18] : []),
-    ...(display.storeCounts ? [24, 18, 18] : []), ...levels.flatMap(() => [18, 32, 34, 18])];
+    ...(display.storeCounts ? [24, 18, 18] : []), ...columns.map(column => column.width)];
   sheet.columns = widths.map(width => ({ width }));
   sheet.getRow(1).values = headers;
   sheet.getRow(1).height = 36;
@@ -32,10 +42,7 @@ export async function buildTeamNetworkWorkbook({ member, data, rows }: TeamNetwo
     const entry = sheet.addRow([row.code, row.name, ...(display.linkedAgency ? [linkedAgencyLabel(row)] : []),
       ...(display.storeType ? [row.storeType ?? null] : []),
       ...(display.storeCounts ? TEAM_NETWORK_STORE_COLUMNS.map(column => row.storeCounts?.[column.key] ?? null) : []),
-      ...levels.flatMap(({ key }) => {
-        const leader = row.hierarchy?.[key];
-        return [leader?.key ?? null, leader?.region ?? null, leader?.name ?? null, leader?.employeeId ?? null];
-      })]);
+      ...columns.map(({ key, field }) => row.hierarchy?.[key]?.[field] ?? null)]);
     entry.height = 40;
     entry.eachCell({ includeEmpty: true }, cell => {
       cell.font = { name: "Aptos", size: 11, color: { argb: "FF29232B" } };
@@ -57,7 +64,7 @@ export async function downloadTeamNetworkExcel(input: TeamNetworkExportInput) {
   const url = URL.createObjectURL(new Blob([new Uint8Array(buffer)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = teamNetworkFilename(input.data.kind, input.member.label);
+  anchor.download = (input.data.preview2027 ? "Prévia 2027 - " : "") + teamNetworkFilename(input.data.kind, input.member.label);
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();

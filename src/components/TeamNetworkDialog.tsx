@@ -3,8 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { Building2, ChevronLeft, ChevronRight, Download, Loader2, Network, Search, Store, UsersRound } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { fetchTeamNetworkDetails, formatTeamDate, initials, LEVEL_LABEL, type TeamMember, type TeamNetworkKind, type TeamNetworkLeader } from "@/lib/teamManagementApi";
-import { filterTeamNetworkRows, linkedAgencyLabel, TEAM_NETWORK_CODE_LABELS, TEAM_NETWORK_LEVELS, TEAM_NETWORK_STORE_COLUMNS, TEAM_NETWORK_TITLES, teamNetworkDisplay, teamNetworkSummary } from "@/lib/teamNetworkModel";
+import type { PreviewMember } from "@/lib/teamManagementHierarchy";
+import { fetchTeamNetworkDetails, fetchTeamPreviewDetails, formatTeamDate, initials, LEVEL_LABEL, type TeamMember, type TeamNetworkKind, type TeamNetworkLeader } from "@/lib/teamManagementApi";
+import { PREVIEW_LEVEL_LABEL, PREVIEW_NETWORK_LEVELS, filterTeamNetworkRows, linkedAgencyLabel, TEAM_NETWORK_CODE_LABELS, TEAM_NETWORK_LEVELS, TEAM_NETWORK_STORE_COLUMNS, TEAM_NETWORK_TITLES, teamNetworkDisplay, teamNetworkSummary } from "@/lib/teamNetworkModel";
 
 const pageSize = 50;
 
@@ -17,7 +18,7 @@ function HierarchyCell({ leader }: { leader?: TeamNetworkLeader }) {
 }
 
 export default function TeamNetworkDialog({ member, kind, onClose, onRestoreFocus }: {
-  member: TeamMember;
+  member: TeamMember | PreviewMember;
   kind: TeamNetworkKind;
   onClose: () => void;
   onRestoreFocus: () => void;
@@ -27,10 +28,12 @@ export default function TeamNetworkDialog({ member, kind, onClose, onRestoreFocu
   const [page, setPage] = useState(1);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
-  const display = teamNetworkDisplay(member.level, kind);
+  const preview = "counts" in member;
+  const levels = preview ? PREVIEW_NETWORK_LEVELS : TEAM_NETWORK_LEVELS;
+  const display = teamNetworkDisplay(member.level, kind, preview);
   const query = useQuery({
-    queryKey: ["team-network-details", user.funcional, user.role, user.isAdmin, member.id, kind],
-    queryFn: ({ signal }) => fetchTeamNetworkDetails(member.id, kind, signal),
+    queryKey: ["team-network-details", user.funcional, user.role, user.isAdmin, preview, member.id, kind],
+    queryFn: ({ signal }) => preview ? fetchTeamPreviewDetails(member.id, kind, signal) : fetchTeamNetworkDetails(member.id, kind, signal),
     staleTime: 30_000,
     retry: 1,
   });
@@ -62,7 +65,7 @@ export default function TeamNetworkDialog({ member, kind, onClose, onRestoreFocu
     <DialogContent className={`tm-network-dialog ${!display.hierarchy ? "tm-network-dialog--commercial" : ""}`} onCloseAutoFocus={event => { event.preventDefault(); onRestoreFocus(); }}>
       <div className="tm-network-heading">
         <DialogHeader className="tm-network-title-block">
-          <span className="tm-network-eyebrow"><Network size={14} aria-hidden="true" />Carteira da região</span>
+          <span className="tm-network-eyebrow"><Network size={14} aria-hidden="true" />{preview ? "Prévia 2027 · Simulação" : "Carteira da região"}</span>
           <DialogTitle>{TEAM_NETWORK_TITLES[kind]}{query.data?.available && <span className="tm-network-title-count"> ({number(query.data.total)})</span>}</DialogTitle>
           <DialogDescription>{reference}{display.hierarchy ? " · Hierarquia comercial" : ""}
             {display.storeCounts && <span className="tm-network-reference">Lojas ativas em {period} · Varejo: Tradicional + Ilha</span>}
@@ -70,13 +73,13 @@ export default function TeamNetworkDialog({ member, kind, onClose, onRestoreFocu
         </DialogHeader>
         <div className="tm-network-owner">
           <span className="tm-network-owner__avatar" aria-hidden="true">{initials(member.name)}</span>
-          <div><small>Carteira de</small><strong>{member.name}</strong><span>{LEVEL_LABEL[member.level]} · {member.label}</span></div>
+          <div><small>Carteira de</small><strong>{member.name}</strong><span>{(preview ? PREVIEW_LEVEL_LABEL : LEVEL_LABEL)[member.level]}{member.label !== member.name && ` · ${member.label}`}</span></div>
         </div>
       </div>
       {display.summary && <div className="tm-network-summary" aria-label="Resumo da região">
         <div><span className="tm-network-summary__icon"><UnitIcon size={20} aria-hidden="true" /></span><span><strong>{number(summary.records)}</strong><small>{kind === "AG" ? "Agências abertas" : kind === "PA" ? "PAs abertos" : "BEs ativos"}</small></span></div>
-        <div><span className="tm-network-summary__icon"><Network size={20} aria-hidden="true" /></span><span><strong>{number(summary.coordinations)}</strong><small>Ger. Comerciais III</small></span></div>
-        <div><span className="tm-network-summary__icon"><UsersRound size={20} aria-hidden="true" /></span><span><strong>{number(summary.commercialManagers)}</strong><small>Ger. Comerciais</small></span></div>
+        <div><span className="tm-network-summary__icon"><Network size={20} aria-hidden="true" /></span><span><strong>{number(summary.coordinations)}</strong><small>{preview ? "Gerências líderes" : "Ger. Comerciais III"}</small></span></div>
+        <div><span className="tm-network-summary__icon"><UsersRound size={20} aria-hidden="true" /></span><span><strong>{number(summary.commercialManagers)}</strong><small>{preview ? "Gerências comerciais" : "Ger. Comerciais"}</small></span></div>
       </div>}
       {query.isPending ? <div className="tm-network-message" role="status"><Loader2 size={20} className="animate-spin" />Carregando lista…</div>
         : query.isError ? <div className="tm-network-message" role="alert"><p>{query.error.message}</p><button type="button" onClick={() => void query.refetch()}>Tentar novamente</button></div>
@@ -99,13 +102,13 @@ export default function TeamNetworkDialog({ member, kind, onClose, onRestoreFocu
                 <thead><tr><th scope="col">{TEAM_NETWORK_CODE_LABELS[kind]}</th><th scope="col">Nome</th>{display.linkedAgency && <th scope="col">Agência vinculada</th>}
                   {display.storeType && <th scope="col">Tipo de posto</th>}
                   {display.storeCounts && TEAM_NETWORK_STORE_COLUMNS.map(column => <th scope="col" key={column.key} className="tm-network-store-count">{column.label}</th>)}
-                  {display.hierarchy && TEAM_NETWORK_LEVELS.map(level => <th scope="col" key={level.key}>{level.label}</th>)}</tr></thead>
+                  {display.hierarchy && levels.map(level => <th scope="col" key={level.key}>{level.label}</th>)}</tr></thead>
                 <tbody>{visible.map(row => <tr key={row.code}><td className="tm-network-code">{row.code}</td><td><strong className="tm-network-unit-name">{row.name}</strong></td>
                   {display.linkedAgency && <td className="tm-network-linked-agency">{linkedAgencyLabel(row)}</td>}
                   {display.storeType && <td className="tm-network-store-type">{row.storeType || "—"}</td>}
                   {display.storeCounts && TEAM_NETWORK_STORE_COLUMNS.map(column => <td key={column.key} className="tm-network-store-count"
                     title={`Lojas ativas em ${period} · Varejo: Tradicional + Ilha`}>{row.storeCounts?.[column.key]?.toLocaleString("pt-BR") ?? "—"}</td>)}
-                  {display.hierarchy && TEAM_NETWORK_LEVELS.map(level => <td key={level.key}><HierarchyCell leader={row.hierarchy?.[level.key]} /></td>)}
+                  {display.hierarchy && levels.map(level => <td key={level.key}><HierarchyCell leader={row.hierarchy?.[level.key]} /></td>)}
                 </tr>)}</tbody>
               </table>
             </div>

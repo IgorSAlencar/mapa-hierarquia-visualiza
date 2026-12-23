@@ -46,6 +46,11 @@ const geography = {
   agencyPoints: fc([point(1, '101', -48.8, -23.8), point(2, '102', -47.8, -23.8)]),
 };
 const paletteSeats = [];
+if (process.argv[4] === 'hierarchy-colors-only') {
+  geography.items.forEach((item, i) => Object.assign(item, {
+    chaveGerenciaArea: 10, chaveCoordenacao: i < 2 ? 101 : 201,
+  }));
+}
 if (process.argv[4] === 'territory-palette-only') {
   const structure = [], stores = [], points = [], mesh = new Map();
   for (let index = 0; index < 24; index++) {
@@ -224,6 +229,18 @@ try {
         stores: Array.from({ length: 41 }, (_, i) => ({ ...agency.stores[0], id: `review-${i}`, name: `Loja para revisão ${i}`, position: i === 40 ? [-62, -4] : [-48.7 + i / 10000, -23.7] })) } : agency) }
         : process.argv[4] === 'states-only' ? { ...simulation, managers: simulation.managers.map(manager => ({ ...manager, seatAgencyId: String(900 + manager.key), seatAgencyName: `Sede atual ${manager.key}`, seatUf: manager.key === 1 ? 'BA' : 'PE' })), agencies: simulation.agencies.map(agency => ({ ...agency, uf: agency.id === '101' ? 'CE' : 'PE' })) }
         : ['manager-list-only', 'regional-seat-overview-only'].includes(process.argv[4]) ? { ...simulation, managers: simulation.managers.map(manager => manager.key === 2 ? { ...manager, seat: [-47.8, -23.8] } : manager) } : simulation }); }
+    if (url.pathname.endsWith('/territorios-atuacao') && url.searchParams.get('previa') === '2027') {
+      const data = filterGeography(url);
+      return route.fulfill({ json: { ...data, preview2027: true,
+        options: {
+          gerencias: data.options.gerencias.map((g, i) => ({ ...g, descricao: 'Sênior ' + (i + 1) })),
+          coordenacoes: data.options.coordenacoes.map((c, i) => ({ ...c, descricao: 'Líder ' + (i + 1) })),
+        },
+        previewSeats: data.items.map(item => ({ id: 'preview-' + item.chaveSupervisao, kind: 'supervisor',
+          commercialLevel: 'supervisor', chaveEntidade: item.chaveSupervisao, personName: item.gerenteComercial,
+          nome: item.nome, lngLat: [-49.5 + item.chaveSupervisao, -23.5] })),
+      } });
+    }
     if (url.pathname.includes('territorios-atuacao')) return route.fulfill({ status: failTerritories ? 503 : 200,
       json: failTerritories ? { message: 'Atualização temporariamente indisponível' } : { ...(paletteSeats.length ? geography : filterGeography(url)), generatedAt: `2026-11-30T12:00:${String(territoryRevision).padStart(2, '0')}Z` } });
     if (url.pathname === '/api/map/lojas' || url.pathname === '/api/map/agencias') detailRequests.push(url);
@@ -234,6 +251,98 @@ try {
   const toggle = panel.getByRole('switch', { name: 'Exibir todos os pontos', exact: true });
   // A cold Vite dependency optimization can outlast the interaction timeout.
   await toggle.waitFor({ timeout: 60_000 });
+  if (process.argv[4] === 'hierarchy-colors-only') {
+    const colorControl = panel.getByRole('group', { name: 'Colorir por' });
+    const chooseColor = name => colorControl.getByRole('button', { name, exact: true }).click();
+    const waitColors = (count, seatCount) => page.waitForFunction(([count, seatCount]) => {
+      const map = window.testMap;
+      const areas = map?.getSource('territory-areas')?.serialize().data.features;
+      const seats = map?.getSource('region-overlay-supervisores')?.serialize().data.features;
+      if (areas?.length !== 3 || seats?.length !== seatCount || map.isMoving()) return false;
+      const colors = new Map(areas.map(f => [f.properties.chave_supervisao, f.properties.compare_color]));
+      return new Set(colors.values()).size === count && (count === 3 || colors.get(1) === colors.get(2))
+        && seats.every(f => f.properties.seat_color === colors.get(f.properties.chave_entidade));
+    }, [count, seatCount]);
+    const getColors = () => page.evaluate(() => window.testMap.getSource('territory-areas').serialize().data.features.map(f => f.properties.compare_color));
+    const legend = page.getByRole('dialog', { name: 'Legenda de cores' });
+    const legendButton = panel.getByRole('button', { name: /^Legenda/ });
+    await toggle.click();
+    for (const preview of [false, true]) {
+      if (preview) await panel.getByRole('button', { name: 'Prévia 2027', exact: true }).click();
+      const seats = preview ? 3 : 2;
+      await waitColors(3, seats);
+      assert.deepEqual(await colorControl.getByRole('button').allTextContents(),
+        preview ? ['Sênior', 'Líder', 'Comercial'] : ['Gestão', 'Comercial III', 'Comercial I']);
+      const original = await getColors();
+      await chooseColor(preview ? 'Líder' : 'Comercial III');
+      await waitColors(2, seats);
+      assert.equal(await legendButton.getAttribute('aria-expanded'), 'false');
+      const height = (await panel.getByRole('region', { name: 'Cores dos territórios' }).boundingBox()).height;
+      await legendButton.click();
+      await legend.waitFor();
+      assert.equal(await legend.getByRole('listitem').count(), 2);
+      assert.equal((await panel.getByRole('region', { name: 'Cores dos territórios' }).boundingBox()).height, height);
+      await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Grupos no mapa');
+      await page.keyboard.press('Escape');
+      await legend.waitFor({ state: 'hidden' });
+      await chooseColor(preview ? 'Sênior' : 'Gestão');
+      await waitColors(1, seats);
+      await legendButton.click();
+      await legend.waitFor();
+      assert.equal(await legend.getByRole('listitem').count(), 1);
+      await legendButton.click();
+      await legend.waitFor({ state: 'hidden' });
+      await panel.getByRole('button', { name: 'Selecionar BARREIRAS-CENTRO no mapa' }).click();
+      await waitColors(1, 1);
+      await chooseColor(preview ? 'Comercial' : 'Comercial I');
+      await waitColors(3, 1);
+      assert.deepEqual(await getColors(), original);
+      await panel.getByRole('button', { name: 'Desselecionar BARREIRAS-CENTRO no mapa' }).click();
+    }
+    assert.deepEqual(errors, []);
+    console.log('PASS: both territory hierarchies, seat and polygon colors, legend, focus and reset.');
+    return;
+  }
+  if (process.argv[4] === 'preview-2027-only') {
+    const button = name => panel.getByRole('button', { name, exact: true });
+    const select = async (control, name) => {
+      await button(control).click();
+      await page.getByRole('menuitemcheckbox', { name, exact: true }).click();
+      await page.keyboard.press('Escape');
+    };
+    const waitForAreas = keys => page.waitForFunction(expected => {
+      const features = window.testMap?.getSource('territory-areas')?.serialize().data.features;
+      return features?.map(f => f.properties.chave_supervisao).sort().join() === expected;
+    }, keys.join());
+    await select('Gerente de Gestão', 'NORDESTE 2');
+    await waitForAreas([2]);
+    await button('Prévia 2027').click();
+    await waitForAreas([1,2,3]);
+    assert.equal(await button('Simular redistribuição').count(), 0);
+    await select('Gerente Sênior', 'Sênior 1');
+    await waitForAreas([1]);
+    await button('Gerente Líder').click();
+    assert.equal(await page.getByRole('menuitemcheckbox', { name: 'Líder 2' }).count(), 0);
+    await page.getByRole('menuitemcheckbox', { name: 'Líder 1' }).click();
+    await page.keyboard.press('Escape');
+    await button('Selecionar BARREIRAS-CENTRO no mapa').click();
+    await page.waitForFunction(() => {
+      const seats = window.testMap.getSource('region-overlay-supervisores')?.serialize().data.features;
+      return seats?.length === 1 && Number(seats[0].properties.chave_entidade) === 1 && !window.testMap.isMoving();
+    });
+    await page.screenshot({ path: 'tmp/territory-2027-desktop.png' });
+    await page.setViewportSize({ width: 390, height: 850 });
+    await page.screenshot({ path: 'tmp/territory-2027-mobile.png' });
+    await button('Visão atual').click();
+    await waitForAreas([2]);
+    assert.equal(await button('Gerente de Gestão').innerText(), 'NORDESTE 2');
+    await button('Prévia 2027').click();
+    await waitForAreas([1]);
+    assert.equal(await button('Gerente Líder').innerText(), 'Líder 1');
+    assert.deepEqual(errors, []);
+    console.log('PASS: territory 2027 filters, boundaries, commercial seats and restoration.');
+    return;
+  }
   if (process.argv[4] === 'manager-seat-displacement-only') {
     await panel.getByRole('button', { name: 'Simular redistribuição', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Simular redistribuição de carteira', exact: true });

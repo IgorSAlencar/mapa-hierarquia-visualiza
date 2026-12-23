@@ -1,10 +1,13 @@
 import { apiFetch } from '@/lib/apiClient';
 import type { AuthUser } from '@/lib/authApi';
 import type { CommercialStructureItem } from '@/lib/commercialStructureApi';
+import type { SqlMapPoint } from './mapDataApi';
 import type { SimulationData } from './territorySimulation';
 
 export interface TerritoryItem {
   chaveSupervisao: number;
+  chaveCoordenacao?: number | null;
+  chaveGerenciaArea?: number | null;
   nome: string;
   gerenteComercial: string;
   color: string;
@@ -21,6 +24,8 @@ export interface TerritoryItem {
   };
 }
 export interface TerritoryData {
+  preview2027?: boolean;
+  previewSeats?: SqlMapPoint[];
   period: number;
   available: boolean;
   generatedAt: string;
@@ -47,7 +52,19 @@ export interface TerritorySimulationComparison {
   indicatorLinks?: GeoJSON.FeatureCollection;
 }
 export interface TerritoryPointFilter { stores: string[]; agencies: string[] }
-export interface TerritoryMapState { data: TerritoryData | null; selectedKeys: number[]; pointFilter?: TerritoryPointFilter; markerVisibility?: { agencies: boolean; stores: boolean }; cameraKey?: string; showAllPoints?: boolean; presentation?: 'performance' | 'simulation'; filterKey?: string; simulationLinks?: GeoJSON.FeatureCollection; simulationComparison?: TerritorySimulationComparison }
+export interface TerritoryMapState {
+  data: TerritoryData | null;
+  selectedKeys: number[];
+  colorByManager?: ReadonlyMap<number, string>;
+  pointFilter?: TerritoryPointFilter;
+  markerVisibility?: { agencies: boolean; stores: boolean };
+  cameraKey?: string;
+  showAllPoints?: boolean;
+  presentation?: 'performance' | 'simulation';
+  filterKey?: string;
+  simulationLinks?: GeoJSON.FeatureCollection;
+  simulationComparison?: TerritorySimulationComparison;
+}
 export interface TerritoryFocus { key: number; tick: number }
 export interface SharedTerritory { municipalityCode: string; managerKeys: number[] }
 
@@ -68,8 +85,9 @@ export function territoryCalendarKey(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).format(now);
 }
 
-export async function fetchTerritories({ ga, coord, refresh, signal }: { ga: string | readonly string[]; coord: string | readonly string[]; refresh?: boolean; signal?: AbortSignal }): Promise<TerritoryData> {
+export async function fetchTerritories({ ga, coord, preview2027, refresh, signal }: { ga: string | readonly string[]; coord: string | readonly string[]; preview2027?: boolean; refresh?: boolean; signal?: AbortSignal }): Promise<TerritoryData> {
   const query = new URLSearchParams();
+  if (preview2027) query.set('previa', '2027');
   const gaFilter = typeof ga === 'string' ? ga : ga.join(',');
   const coordFilter = typeof coord === 'string' ? coord : coord.join(',');
   if (gaFilter) query.set('chaveGerenciaArea', gaFilter);

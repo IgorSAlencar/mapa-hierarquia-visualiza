@@ -4302,7 +4302,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
   }, [plannerGenerationTick]);
 
   const previousTerritoryPanelActive = useRef(false);
-  useEffect(() => { setTerritoryTeamVisibility(null); }, [territoryPanelActive]);
+  const territoryPreview2027 = territoryState?.data?.preview2027 === true;
+  useEffect(() => { setTerritoryTeamVisibility(null); }, [territoryPanelActive, territoryPreview2027]);
   useEffect(() => {
     storeSelectionHydrationGenerationRef.current += 1;
     storeFilterCodAgRef.current = null; setStoreFilterCodAg(null); setStoreFilterAgencyName(null); setPinnedAgencyPoint(null);
@@ -9818,7 +9819,13 @@ const MapComponent: React.FC<MapComponentProps> = ({
               bankingAvailable={!territoryPanelActive || territoryPoints.pointsVisible} onBankingToggle={handleToggleAgencias}
               inssVisible={overlayInss} inssLoading={inssMap.loading} onInssChange={setOverlayInss}
               metadata={inssMap.data?.metadata} error={inssMap.error} onRetry={inssMap.retry} />
-            {canShowCommercialTeamOverlay ? (
+            {canShowCommercialTeamOverlay && territoryPreview2027 ? (
+              <button type="button" aria-label="Mostrar sedes comerciais de 2027" title="Sedes comerciais da prévia de 2027"
+                aria-pressed={supervisorsOverlayVisible} onClick={() => setTerritoryTeamVisibility(!supervisorsOverlayVisible)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm hover:bg-slate-50 aria-pressed:bg-slate-700 aria-pressed:text-white">
+                <Users className="h-4 w-4" />
+              </button>
+            ) : canShowCommercialTeamOverlay ? (
               <MapLayerMenu open={commercialTeamMenuOpen} onOpenChange={setCommercialTeamMenuOpen}
                 label="Níveis da equipe comercial" hint="Selecione pelo menos um nível." trigger={(
               <button

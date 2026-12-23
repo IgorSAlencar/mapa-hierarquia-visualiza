@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import express from "express";
 import { once } from "node:events";
 import { pool, poolConnect, sql } from "../server/db/sqlServer.js";
-import { getTeamNetwork, getTeamNetworkDetails } from "../server/repositories/teamNetworkRepository.js";
+import { getTeamNetwork, getTeamNetworkDetails, getTeamPreview2027 } from "../server/repositories/teamNetworkRepository.js";
 import teamRoutes from "../server/routes/teamManagementRoutes.js";
 import { requireAuth } from "../server/auth/authMiddleware.js";
 import { createSession, destroySession, SESSION_COOKIE } from "../server/auth/sessionStore.js";
@@ -55,15 +55,23 @@ try {
     CREATE TABLE #FixtureAgencies(COD_AG bigint,NOME_AG nvarchar(200));
     INSERT #FixtureAgencies VALUES(1,N'Agência Centro'),(2,N'Agência Encerrada'),(3,N'Agência Bairro'),(4,N'Agência Externa');
   `);
-  await new sql.Request(tx).query(`
+  await new sql.Request(tx).batch(`
+    SELECT COD_AG, NOME_AG, 501 AS CHAVE_GERENCIA_SENIOR, N'Sênior' AS DESC_GERENCIA_SENIOR,
+      N'Ana' AS NOME_GERENTE_SENIOR, 401 AS CHAVE_GERENCIA_LIDER, N'Líder' AS DESC_GERENCIA_LIDER,
+      N'Luiz' AS NOME_GERENTE_LIDER, CASE WHEN COD_AG=4 THEN 999 ELSE 301 END AS CHAVE_GERENCIA_COMERCIAL, N'Centro' AS DESC_GERENCIA_COMERCIAL
+    INTO #FixturePreview FROM #FixtureAgencies WHERE COD_AG <> 3;
     UPDATE #FixtureUnits SET NOME=CONCAT(TIPO,N' ',COD),COD_AG=CASE WHEN COD>100 THEN COD-100 ELSE COD END,NOME_AG=CONCAT(N'Agência ',CASE WHEN COD>100 THEN COD-100 ELSE COD END);
     UPDATE #FixtureStores SET NOME_LOJA=CONCAT(N'Loja ',CHAVE_LOJA);
     UPDATE #FixtureHierarchy SET DESC_GERENCIA_AREA=CONCAT(N'Gestão ',CHAVE_GERENCIA_AREA),DESC_COORDENACAO=CONCAT(N'Coordenação ',CHAVE_COORDENACAO),DESC_SUPERVISAO=CONCAT(N'Comercial ',CHAVE_SUPERVISAO);
     UPDATE #FixtureGa SET NOME_FUNC=CONCAT(N'Gestor ',COD_FUNC);
     UPDATE #FixtureCoord SET NOME_FUNC=CONCAT(N'Coordenador ',COD_FUNC);
     UPDATE #FixtureSup SET NOME_FUNC=CONCAT(N'Comercial ',COD_FUNC);
+    INSERT #FixtureSup (COD_FUNC, CHAVE_SUPERVISAO, NOME_FUNC)
+      VALUES (501,301,N'  Sofia Lima  '),(502,301,N'Outro vínculo');
   `);
   const tables = {
+    "TESTE.dbo.TB_Hierarquia_2027": "#FixturePreview",
+    "TESTE..TB_COORD_SUP": "#FixtureSup",
     "TESTE.dbo.TB_EQUIPE_VINCULO": "#FixtureOwners",
     "TESTE.dbo.TB_COORD_GA": "#FixtureGa",
     "TESTE.dbo.TB_COORD_COORDENADOR": "#FixtureCoord",
@@ -84,6 +92,26 @@ try {
     return request;
   };
   const fixture = user => getTeamNetwork(user, reference, fixtureRequest());
+  const preview = (user, selection) => getTeamPreview2027(user, selection, reference, fixtureRequest());
+  const supervisor = { role: "supervisor", funcional: "300" };
+  const previewRows = (await preview(supervisor)).items;
+  assert.ok(previewRows.every(row => row.hierarchy.commercial.name === "Sofia Lima"));
+  assert.deepEqual(previewRows.map(r => [r.code, r.agencies, r.pas, r.stores]).sort(), [["1",1,1,2], ["2",0,0,0]]);
+  for (const path of ["501", "501-401", "501-401-301"]) {
+    for (const [kind, total] of [["AG",1], ["PA",1], ["BE",2]]) {
+      const list = await preview(supervisor, { path, kind });
+      assert.equal(list.total, total);
+      assert.ok(list.items.every(r => r.agencyCode === "1" && r.hierarchy.area.name === "Ana"
+        && r.hierarchy.coordination.name === "Luiz" && r.hierarchy.commercial.key === 301
+        && r.hierarchy.commercial.name === "Sofia Lima"));
+    }
+  }
+  assert.equal((await preview(admin, { path: "501", kind: "BE" })).total, 3);
+  const unmatched = await preview(admin, { path: "501-401-999", kind: "AG" });
+  assert.equal(unmatched.total, 1);
+  assert.equal(unmatched.items[0].hierarchy.commercial.name, null);
+  assert.equal((await preview(supervisor, { path: "501-402", kind: "BE" })).total, 0);
+  await assert.rejects(preview(admin, { path: "501-X", kind: "AG" }), /inválida/);
   const details = (user, n, kind) => getTeamNetworkDetails(user, id(n), kind, reference, fixtureRequest());
   const data = await fixture(admin);
   const counts = (data, n) => { const { agencies, pas, stores } = data.items.find(row => row.id === id(n)); return [agencies, pas, stores]; };

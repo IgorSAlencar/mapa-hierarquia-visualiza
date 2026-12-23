@@ -46,7 +46,12 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       : markerVisibility?.agencies !== false && (!agencyIds || agencyIds.has(String(feature.properties?.id)))) : [];
     return {
       simulation,
-      areas: { type: 'FeatureCollection', features: state?.data?.areas.features.filter((feature) => selected.has(Number(feature.properties?.chave_supervisao))) ?? [] } as GeoJSON.FeatureCollection,
+      areas: { type: 'FeatureCollection', features: state?.data?.areas.features.flatMap(feature => {
+        const key = Number(feature.properties?.chave_supervisao);
+        if (!selected.has(key)) return [];
+        const color = state.colorByManager?.get(key);
+        return [color ? { ...feature, properties: { ...feature.properties, compare_color: color } } : feature];
+      }) ?? [] } as GeoJSON.FeatureCollection,
       shared: { type: 'FeatureCollection', features: state?.data?.sharedMunicipalities.features.filter((feature) => {
         const keys = feature.properties?.managerKeys as number[];
         return keys?.filter((key) => selected.has(key)).length > 1;
@@ -280,7 +285,7 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       return;
     }
     const features = focus ? visible.areas.features.filter((f) => Number(f.properties?.chave_supervisao) === focus.key) : visible.areas.features;
-    if (!features.length && !focus && !state.simulationLinks?.features.length) return;
+    if (!features.length && !focus && !state.simulationLinks?.features.length && !state.data?.previewSeats?.length) return;
     const bounds = new mapboxgl.LngLatBounds();
     const extend = (value: unknown) => {
       if (!Array.isArray(value)) return;
@@ -300,6 +305,10 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       });
     } else {
     features.forEach((feature) => { if ('coordinates' in feature.geometry) extend(feature.geometry.coordinates); });
+    for (const seat of state.data?.previewSeats ?? []) {
+      const key = Number(seat.chaveEntidade);
+      if (state.selectedKeys.includes(key) && (!focus || focus.key === key)) extend(seat.lngLat);
+    }
     if (state.simulationComparison) {
       for (const data of [state.simulationComparison.current, state.simulationComparison.proposed]) data.areas.features.forEach(feature => {
         const key = Number(feature.properties?.chave_supervisao);

@@ -31,16 +31,22 @@ try {
           (5,1,'4101002','Loja 5','Tradicional'),(6,1,'4101002','Loja 6','Tradicional'),(7,1,NULL,'Loja 7','Ilha'),(8,2,'4101002','Loja 8',' Tradicional '),
           (9,1,'4101200','Rede','Gerenciada'),(10,1,'4101200','Exclusiva','Exclusivo'),(11,1,'4101200','Mesa',N'Mesa de Negócios'),
           (12,1,'4101200','Sem tipo',NULL),(13,1,'4101200','Tipo vazio','');
-        DECLARE @FixtureSupervisors TABLE(CHAVE_SUPERVISAO int, NOME_FUNC nvarchar(40), LON float, LAT float);
-        INSERT @FixtureSupervisors VALUES(100,'Gerente A',-49,-25),(200,'Gerente B',-48,-25),(300,'Gerente C',NULL,NULL);
+        DECLARE @FixtureSupervisors TABLE(CHAVE_SUPERVISAO int, NOME_FUNC nvarchar(40), LON float, LAT float, COD_FUNC int, COD_AG bigint);
+        INSERT @FixtureSupervisors VALUES(100,'Gerente A',-49,-25,11,1),(200,'Gerente B',-48,-25,12,2),(300,'Gerente C',NULL,NULL,13,3);
+        DECLARE @FixturePreview TABLE(Cod_ag bigint, Nome_ag nvarchar(40), CHAVE_GERENCIA_COMERCIAL int, DESC_GERENCIA_COMERCIAL nvarchar(40),
+          CHAVE_GERENCIA_LIDER int, DESC_GERENCIA_LIDER nvarchar(40), NOME_GERENTE_LIDER nvarchar(40),
+          CHAVE_GERENCIA_SENIOR int, DESC_GERENCIA_SENIOR nvarchar(40), NOME_GERENTE_SENIOR nvarchar(40));
+        INSERT @FixturePreview VALUES (1,'Ag 1',200,'Nova B',71,'L1','Ana',81,'S1','Paulo'),(2,'Ag 2',100,'Nova A',72,'L2','Bia',82,'S2','Pedro');
         DECLARE @FixtureStoreCoords TABLE(CHAVE_LOJA bigint, LONGITUDE float, LATITUDE float);
         INSERT @FixtureStoreCoords SELECT DISTINCT CHAVE_LOJA,-48,-25 FROM @FixtureStores;
-        DECLARE @FixtureAgencies TABLE(COD_AG bigint, NOME_AG nvarchar(40), LONGITUDE float, LATITUDE float);
-        INSERT @FixtureAgencies VALUES(1,'Agência 1',-48,-25),(2,'Agência 2',-48,-25),(3,'Agência 3',-48,-25);
+        DECLARE @FixtureAgencies TABLE(COD_AG bigint, NOME_AG nvarchar(40), LONGITUDE float, LATITUDE float, UF char(2));
+        INSERT @FixtureAgencies VALUES(1,'Agência 1',-48,-25,'PR'),(2,'Agência 2',-48,-25,'PR'),(3,'Agência 3',-48,-25,'PR');
         ${query.replaceAll('MESU..CONS_DISTRIBUICAO_ENTIDADES', '@FixtureStructure')
           .replaceAll('DATAWAREHOUSE..TB_INDICADORES_BE', '@FixtureIndicators')
           .replaceAll('DATALAKE..DL_BRADESCO_EXPRESSO', '@FixtureStores')
           .replaceAll('TESTE..TB_COORD_SUP', '@FixtureSupervisors')
+          .replaceAll('TESTE.dbo.TB_COORD_SUP', '@FixtureSupervisors')
+          .replaceAll('TESTE.dbo.TB_Hierarquia_2027', '@FixturePreview')
           .replaceAll('TESTE..TB_COORD_BE_IGOR', '@FixtureStoreCoords')
           .replaceAll('TESTE..TB_COORD_AG_IGOR', '@FixtureAgencies')}
       `),
@@ -63,6 +69,13 @@ try {
   assert.ok(fixtureData.items[0].storeRadius.averageKm > 100);
   assert.equal(fixtureData.items[1].storeRadius.minimumKm, 0);
   assert.equal(fixtureData.items[2].storeRadius.averageKm, null);
+  const revised = await fetchTerritorySnapshot({ user: admin, period: 202608, preview2027: true,
+    chaveGerenciaArea: [81], chaveCoordenacao: [71] }, fixtureRequest());
+  assert.equal(revised.structure.length, 1);
+  assert.equal(revised.structure[0].nomeGerenteComercial, 'Gerente B');
+  assert.equal(revised.agencyPoints[0].nome, 'Ag 1');
+  assert.equal(revised.stores.length, 2);
+  assert.ok([...revised.stores, ...revised.storePoints, ...revised.agencyPoints].every(row => row.chaveSupervisao === 200));
   for (const filters of [{ chaveGerenciaArea: [1, 2] }, { chaveCoordenacao: [10, 20] }]) {
     const multiple = await fetchTerritorySnapshot({ user: admin, period: 202608, ...filters }, fixtureRequest());
     assert.deepEqual(multiple.structure.map(row => row.chaveSupervisao), [100, 200, 300]);
@@ -151,6 +164,27 @@ try {
     if (user.role !== 'supervisor') assert.equal((await fetch(`${base}/territorios-atuacao?chaveCoordenacao=abc`, { headers })).status, 400);
   }
   const adminHeaders = { cookie: `map_session=${createSession(admin)}` };
+  const previewUrl = `${base}/territorios-atuacao?previa=2027`;
+  const preview = await (await fetch(previewUrl, { headers: adminHeaders })).json();
+  assert.equal(preview.preview2027, true);
+  assert.ok(preview.items.length && preview.previewSeats.length);
+  assert.equal(data.preview2027, undefined);
+  const areaKeys = new Set(preview.areas.features.map(f => f.properties.chave_supervisao));
+  console.log('Preview 2027', preview.summary, 'seats', preview.previewSeats.length, 'areas', areaKeys.size,
+    'stores per manager without geometry', preview.items.filter(item => !areaKeys.has(item.chaveSupervisao)).map(item => item.storeCount));
+  const leader = preview.options.coordenacoes[0];
+  const selectedPreview = await (await fetch(`${previewUrl}&chaveGerenciaArea=${leader.chaveGerenciaArea}&chaveCoordenacao=${leader.chave}`, { headers: adminHeaders })).json();
+  assert.ok(selectedPreview.items.length && selectedPreview.items.length < preview.items.length);
+  assert.ok(selectedPreview.previewSeats.every(seat => seat.chaveCoordenacao === leader.chave && seat.chaveGerenciaArea === leader.chaveGerenciaArea));
+  for (const user of users) {
+    const response = await fetch(previewUrl, { headers: { cookie: `map_session=${createSession(user)}` } });
+    if (user.role === 'supervisor') { assert.equal(response.status, 403); continue; }
+    const allowed = await getTerritoryData({ user });
+    const agencies = new Set(allowed.agencyPoints.features.map(f => f.properties.id));
+    const scoped = await response.json();
+    assert.ok(scoped.items.length > 0);
+    assert.ok(scoped.agencyPoints.features.every(f => agencies.has(f.properties.id)));
+  }
   const gaKeys = data.options.gerencias.slice(0, 2).map(item => item.chave);
   assert.equal(gaKeys.length, 2);
   const combined = await fetch(`${base}/territorios-atuacao?chaveGerenciaArea=${gaKeys.join(',')}`, { headers: adminHeaders });

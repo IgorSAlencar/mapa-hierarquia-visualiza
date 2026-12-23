@@ -17,6 +17,21 @@ const row = (n: number): TeamNetworkRow => ({
 const data: TeamNetworkDetails = { kind: "AG", period: 202611, snapshot: "2026-12-06 00:00:00", available: true,
   total: 123, items: Array.from({ length: 123 }, (_, n) => row(n + 1)) };
 
+test("2027 PA and store exports show the agency and simulated roles without employee IDs", async () => {
+  for (const kind of ["PA", "BE"] as const) {
+    const workbook = await buildTeamNetworkWorkbook({ member: { ...member, level: 3 },
+      data: { ...data, preview2027: true, kind }, rows: [row(1)], search: "" });
+    const sheet = workbook.getWorksheet("Carteira")!;
+    assert.equal(sheet.getCell("C2").value, "0001 - Agência Centro");
+    const headers = sheet.getRow(1).values as string[];
+    assert.equal(sheet.getCell(2, headers.indexOf("Gestor · Gerência Sênior")).value, "Gabriela Santos");
+    assert.equal(sheet.getCell(2, headers.indexOf("Gestor · Gerência Líder")).value, "Ricardo Almeida");
+    assert.equal(sheet.getCell(2, headers.indexOf("Região · Gerência Comercial")).value, "Centro");
+    assert.equal(sheet.getCell(2, headers.indexOf("Gestor · Gerência Comercial")).value, "José Mendes");
+    assert.doesNotMatch(headers.join(" "), /Funcional|Comercial III/);
+  }
+});
+
 test("search covers the full hierarchy and regional summary deduplicates managers", () => {
   assert.equal(filterTeamNetworkRows(data.items, "jose mendes").length, 62);
   assert.equal(filterTeamNetworkRows(data.items, "sao paulo").length, 123);

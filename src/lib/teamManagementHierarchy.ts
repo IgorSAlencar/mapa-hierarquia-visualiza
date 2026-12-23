@@ -1,27 +1,68 @@
-import type { TeamMember } from "./teamManagementApi";
+import type { TeamMember, TeamNetworkCounts, TeamPreview2027 } from "./teamManagementApi";
 export interface TeamHierarchyFocus { area: number; coordination?: number }
 
-export interface TeamHierarchyCoordination {
-  key: number;
-  label: string;
-  managers: TeamMember[];
-  members: TeamMember[];
+type HierarchyMember = Pick<TeamMember, "id" | "name" | "level" | "label" | "areaKey" | "areaLabel" | "coordinationKey" | "coordinationLabel" | "endedAt">;
+export interface PreviewMember extends HierarchyMember {
+  counts: TeamNetworkCounts;
 }
-export interface TeamHierarchyArea {
+
+export interface TeamHierarchyCoordination<T = TeamMember> {
   key: number;
   label: string;
-  managers: TeamMember[];
-  coordinations: TeamHierarchyCoordination[];
+  managers: T[];
+  members: T[];
+}
+export interface TeamHierarchyArea<T = TeamMember> {
+  key: number;
+  label: string;
+  managers: T[];
+  coordinations: TeamHierarchyCoordination<T>[];
+}
+
+// Group by the full path so that repeated keys in different branches stay separate.
+export function buildPreviewHierarchy(data?: TeamPreview2027) {
+  const nodes = new Map<string, PreviewMember>();
+  const seen = new Set<string>();
+  for (const row of data?.items ?? []) {
+    if (seen.has(row.code)) continue;
+    seen.add(row.code);
+    const { area, coordination, commercial } = row.hierarchy;
+    const areaKey = area.key ?? 0;
+    const coordinationKey = coordination.key ?? 0;
+    const areaLabel = area.region || `Sênior ${areaKey}`;
+    const coordinationLabel = coordination.region || `Líder ${coordinationKey}`;
+    const areaId = String(areaKey);
+    const leaderId = `${areaId}-${coordinationKey}`;
+    const commercialLabel = commercial.region || `Comercial ${commercial.key ?? "sem identificação"}`;
+    for (const [level, id, label, name] of [
+      [5, areaId, areaLabel, area.name],
+      [4, leaderId, coordinationLabel, coordination.name],
+      [3, `${leaderId}-${commercial.key}`, commercialLabel, commercial.name || commercialLabel],
+    ] as const) {
+      let node = nodes.get(id);
+      if (!node) {
+        node = { id, level, label, name: name || "Gestor não informado", areaKey,
+          areaLabel, coordinationKey: level === 5 ? 0 : coordinationKey, coordinationLabel, endedAt: null,
+          counts: { id, agencies: data.snapshot ? 0 : null, pas: data.snapshot ? 0 : null, stores: data.storesAvailable ? 0 : null } };
+        nodes.set(id, node);
+      }
+      for (const field of ["agencies", "pas", "stores"] as const) {
+        if (node.counts[field] !== null) node.counts[field] += row[field];
+      }
+    }
+  }
+  const members = [...nodes.values()];
+  return buildTeamHierarchy(members, members);
 }
 
 // Build from authorized assignments, then prune matches. Ancestors remain as
 // context when a search/status/role filter matches only their descendants.
-export function buildTeamHierarchy(
-  members: TeamMember[],
-  matches: TeamMember[],
-): TeamHierarchyArea[] {
+export function buildTeamHierarchy<T extends HierarchyMember>(
+  members: T[],
+  matches: T[],
+): TeamHierarchyArea<T>[] {
   const matchIds = new Set(matches.filter((m) => !m.endedAt).map((m) => m.id));
-  const areas = new Map<number, TeamHierarchyArea>();
+  const areas = new Map<number, TeamHierarchyArea<T>>();
   const seen = new Set<string>();
   for (const member of members) {
     if (member.endedAt || seen.has(member.id)) continue;
@@ -53,7 +94,7 @@ export function buildTeamHierarchy(
     if (member.level === 4) coordination.managers.push(member);
     else coordination.members.push(member);
   }
-  const sortPeople = (people: TeamMember[]) =>
+  const sortPeople = (people: T[]) =>
     people.sort((a, b) => a.name.localeCompare(b.name, "pt-BR") || a.id.localeCompare(b.id));
   return [...areas.values()]
     .map((area) => ({

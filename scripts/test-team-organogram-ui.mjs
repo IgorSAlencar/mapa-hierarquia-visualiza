@@ -34,6 +34,11 @@ items[3].superiors = [
 ];
 let browser, vite;
 let networkMode = "ready";
+const previewHierarchy = {
+  area: { key: 51, region: "Sênior 01", name: "Helena Andrade" },
+  coordination: { key: 41, region: "Líder 01", name: "Ana Moraes" },
+  commercial: { key: 31, region: "Comercial 001", name: "Sofia Lima" },
+};
 try {
   vite = await createServer({
     server: { host: "127.0.0.1", port: 0, open: false },
@@ -59,6 +64,16 @@ try {
       return route.fulfill({ json: { user: { funcional: "100", nome: "Gabriela Santos", email: null,
         role: "admin", isAdmin: true, scope: null } } });
     if (url.pathname === "/api/gestao-equipe") return route.fulfill({ json: data });
+    if (url.pathname === "/api/gestao-equipe/organograma/previa-2027") {
+      return route.fulfill({ json: { period: 202611, snapshot: "2026-12-06", storesAvailable: true,
+        items: [{ code: "12", agencies: 1, pas: 1, stores: 1, hierarchy: previewHierarchy }] } });
+    }
+    if (url.pathname.startsWith("/api/gestao-equipe/organograma/previa-2027/51-41-31/")) {
+      const kind = url.pathname.split("/").at(-1);
+      return route.fulfill({ json: { preview2027: true, kind, total: 1, available: true, period: 202611, snapshot: "2026-12-06",
+        items: [{ code: "100", name: "Unidade Centro", agencyCode: "12", agencyName: "Agência Sul",
+          storeType: "Ilha", hierarchy: previewHierarchy }] } });
+    }
     if (url.pathname === "/api/gestao-equipe/organograma/rede") {
       if (networkMode === "error") return route.fulfill({ status: 503, json: { message: "Rede indisponível" } });
       return route.fulfill({ json: { period: 202611, snapshot: "2026-12-06 00:00:00", storesAvailable: networkMode !== "missing",
@@ -140,6 +155,27 @@ try {
   await mkdir("tmp", { recursive: true });
   await page.screenshot({ path: "tmp/team-organogram-overview-desktop.png", fullPage: true, animations: "disabled" });
   await page.getByRole("button", { name: "Abrir organograma de São Paulo", exact: true }).click();
+  await page.getByRole("button", { name: "Prévia 2027", exact: true }).click();
+  await page.getByRole("button", { name: "Abrir organograma de Líder 01, Sênior 01" }).click();
+  assert.deepEqual(await page.locator(".tm-org-role").allTextContents(), ["Gerente Sênior", "Gerente Líder", "Gerente Comercial"]);
+  assert.equal(await page.locator(".tm-org-person__situation").count(), 0);
+  const simulated = page.locator(".tm-org-person--regional");
+  assert.match(await simulated.locator(".tm-org-person__name").innerText(), /Sofia\s+Lima/i);
+  assert.equal(await simulated.locator(".tm-org-person__period").textContent(), "Comercial 001");
+  assert.deepEqual(await simulated.locator(".tm-org-network__value").allTextContents(), ["1", "1", "1"]);
+  await page.screenshot({ path: "tmp/team-organogram-preview-2027.png", animations: "disabled" });
+  for (const kind of ["PA", "BE"]) {
+    await simulated.getByRole("button", { name: new RegExp("Ver " + kind + " de Sofia Lima") }).click();
+    await page.getByText("12 - Agência Sul", { exact: true }).waitFor();
+    const table = await page.locator(".tm-network-table").innerText();
+    assert.match(table, /Helena Andrade/);
+    assert.match(table, /Ana Moraes/);
+    assert.match(table, /Sofia Lima/);
+    assert.match(table, /Comercial 001/);
+    await page.keyboard.press("Escape");
+    await page.locator(".tm-network-dialog").waitFor({ state: "hidden" });
+  }
+  await page.getByRole("button", { name: "Voltar à estrutura atual" }).click();
   assert.equal(await page.locator(".tm-org-person").count(), items.length, "organogram is not limited to table pagination");
   assert.equal(await page.locator(".tm-sidebar, .tm-topbar, .tm-metrics, .tm-filters, .tm-hero, .tm-footnote, .tm-table-footer").count(), 0, "only the expanded organogram and back button are shown");
   assert.equal(await page.locator(".tm-org-person:visible").count(), items.length, "all branches are expanded");

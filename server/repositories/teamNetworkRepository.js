@@ -2,6 +2,103 @@ import { pool, sql } from "../db/sqlServer.js";
 import { ApiError } from "../domain/apiError.js";
 import { previousTerritoryPeriod } from "../domain/territory.js";
 import { teamScope } from "./teamManagementRepository.js";
+import { preview2027SourceSql } from "./preview2027Sql.js";
+
+// The simulation changes ownership only. Apply current access rules by agency
+// before grouping, never by comparing simulated keys with the user's real keys.
+export async function getTeamPreview2027(user, selection = null, now = new Date(), request = pool.request()) {
+  const period = previousTerritoryPeriod(now);
+  request.input("networkPeriod", period);
+  const filters = [];
+  const kind = selection?.kind;
+  if (selection) {
+    if (!["AG", "PA", "BE"].includes(kind) || !/^\d{1,10}(?:-\d{1,10}){0,2}$/.test(selection.path))
+      throw new ApiError("Seleção da prévia inválida.");
+    const keys = ["areaKey", "coordinationKey", "commercialKey"];
+    selection.path.split("-").forEach((value, i) => {
+      if (Number(value) > 2147483647) throw new ApiError("Chave da prévia inválida.");
+      request.input(`key${i}`, sql.Int, Number(value));
+      filters.push(`AND p.${keys[i]} = @key${i}`);
+    });
+  }
+
+  const result = await request.query(`
+    SET NOCOUNT ON;
+    ${networkReferenceSql}
+    SELECT TRY_CONVERT(bigint, p.Cod_ag) AS COD_AG, LTRIM(RTRIM(p.Nome_ag)) AS agencyName,
+      p.CHAVE_GERENCIA_SENIOR AS areaKey, p.DESC_GERENCIA_SENIOR AS areaRegion,
+      p.NOME_GERENTE_SENIOR AS areaName,
+      p.CHAVE_GERENCIA_LIDER AS coordinationKey, p.DESC_GERENCIA_LIDER AS coordinationRegion,
+      p.NOME_GERENTE_LIDER AS coordinationName,
+      p.CHAVE_GERENCIA_COMERCIAL AS commercialKey, p.DESC_GERENCIA_COMERCIAL AS commercialRegion,
+      sup.NOME_FUNC AS commercialName
+    INTO #Preview ${preview2027SourceSql(request, user)};
+    CREATE UNIQUE CLUSTERED INDEX IX_Preview ON #Preview(COD_AG);
+
+    -- One parent agency per unit. The snapshot supplies no hierarchy keys here.
+    SELECT r.TIPO, r.COD, MIN(r.NOME) AS nome, MIN(p.COD_AG) AS COD_AG
+    INTO #Units FROM PADE.dbo.ESTRUTURA_REDES r
+    JOIN #Preview p ON p.COD_AG = TRY_CONVERT(bigint, CASE WHEN r.TIPO = 'AG' THEN r.COD ELSE r.COD_AG END)
+    WHERE r.DT_DATA = @Snapshot AND r.TIPO IN ('AG', 'PA')
+      AND (r.DT_ENCERRAMENTO IS NULL OR r.DT_ENCERRAMENTO > @Snapshot)
+    GROUP BY r.TIPO, r.COD;
+
+    SELECT s.CHAVE_LOJA, MIN(p.COD_AG) AS COD_AG,
+      MIN(NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(200), s.NOME_LOJA))), N'')) AS nome,
+      CASE WHEN MAX(CASE WHEN LTRIM(RTRIM(s.TIPO_POSTO)) = N'Tradicional' THEN 1 ELSE 0 END) = 1
+        THEN N'Tradicional' ELSE N'Ilha' END AS storeType
+    INTO #Stores FROM DATALAKE..DL_BRADESCO_EXPRESSO s
+    JOIN #Preview p ON p.COD_AG = TRY_CONVERT(bigint, s.COD_AG_LOJA)
+    WHERE LTRIM(RTRIM(s.TIPO_POSTO)) IN (N'Tradicional', N'Ilha')
+      AND EXISTS (SELECT 1 FROM DATAWAREHOUSE..TB_INDICADORES_BE i
+        WHERE i.PERIODO = @networkPeriod AND i.QTD_ATIVOS > 0 AND i.CHAVE_LOJA = s.CHAVE_LOJA)
+    GROUP BY s.CHAVE_LOJA OPTION (MAX_GRANT_PERCENT = 1);
+
+    SELECT CONVERT(varchar(19), @Snapshot, 120) AS snapshot, @StoresAvailable AS storesAvailable;
+    SELECT p.*, CONVERT(varchar(50), p.COD_AG) AS agencyCode,
+    ${kind === "BE" ? `
+      CONVERT(varchar(50), s.CHAVE_LOJA) AS code, COALESCE(s.nome, CONVERT(nvarchar(50), s.CHAVE_LOJA)) AS name, s.storeType
+      FROM #Preview p JOIN #Stores s ON s.COD_AG = p.COD_AG
+    ` : kind === "PA" ? `
+      CONVERT(varchar(50), r.COD) AS code, r.nome AS name
+      FROM #Preview p JOIN #Units r ON r.COD_AG = p.COD_AG AND r.TIPO = 'PA'
+    ` : `
+      CONVERT(varchar(50), p.COD_AG) AS code, p.agencyName AS name,
+      units.agencies, units.pas, stores.total AS activeStores, stores.traditional AS traditionalStores,
+      stores.total - stores.traditional AS islandStores
+      FROM #Preview p
+      OUTER APPLY (SELECT COUNT(CASE WHEN TIPO = 'AG' THEN 1 END) AS agencies,
+        COUNT(CASE WHEN TIPO = 'PA' THEN 1 END) AS pas FROM #Units u WHERE u.COD_AG = p.COD_AG) units
+      OUTER APPLY (SELECT COUNT(*) AS total, COUNT(CASE WHEN storeType = N'Tradicional' THEN 1 END) AS traditional
+        FROM #Stores s WHERE s.COD_AG = p.COD_AG) stores
+    `}
+    -- Filter after deduplication so a unit cannot change parent between summary and detail.
+    WHERE 1=1 ${kind === "AG" ? "AND units.agencies > 0" : ""} ${filters.join(" ")}
+    ORDER BY name, code;
+  `);
+  const [meta] = result.recordsets[0];
+  const rows = result.recordsets[1];
+  if (!selection) return { period, ...meta, items: rows.map(row => ({
+    code: row.code, hierarchy: networkHierarchy(row), agencies: row.agencies, pas: row.pas, stores: row.activeStores,
+  })) };
+  if (!meta.storesAvailable && kind === "AG") {
+    for (const row of rows) row.activeStores = row.traditionalStores = row.islandStores = null;
+  }
+  return { ...networkDetails(kind, period, meta, rows), preview2027: true };
+}
+
+const networkReferenceSql = `
+  DECLARE @Snapshot datetime2(0) = (SELECT MAX(DT_DATA) FROM PADE.dbo.ESTRUTURA_REDES);
+  DECLARE @StoresAvailable bit = CASE WHEN EXISTS (
+    SELECT 1 FROM DATAWAREHOUSE..TB_INDICADORES_BE WHERE PERIODO = @networkPeriod
+  ) THEN 1 ELSE 0 END;`;
+
+function networkHierarchy(row) {
+  return Object.fromEntries(["area", "coordination", "commercial"].map(level => [level, {
+    key: row[`${level}Key`], region: row[`${level}Region`]?.trim() || null,
+    name: row[`${level}Name`]?.trim() || null, employeeId: row[`${level}EmployeeId`] ?? null,
+  }]));
+}
 
 // Shared universe for counts and modal lists: current authorized assignment,
 // latest network snapshot, closures, previous-month active Tradicional/Ilha stores.
@@ -12,10 +109,7 @@ function networkSourceSql(scope, oneOwner = false) {
     INTO #NetworkOwners FROM TESTE.dbo.TB_EQUIPE_VINCULO v
     WHERE v.FIM_EM_UTC IS NULL AND ${scope} ${oneOwner ? "AND v.ID = @networkOwner" : ""};
 
-    DECLARE @Snapshot datetime2(0) = (SELECT MAX(DT_DATA) FROM PADE.dbo.ESTRUTURA_REDES);
-    DECLARE @StoresAvailable bit = CASE WHEN EXISTS (
-      SELECT 1 FROM DATAWAREHOUSE..TB_INDICADORES_BE WHERE PERIODO = @networkPeriod
-    ) THEN 1 ELSE 0 END;
+    ${networkReferenceSql}
 
     SELECT DISTINCT r.COD, r.TIPO, r.CHAVE_GERENCIA_AREA, r.CHAVE_COORDENACAO, r.CHAVE_SUPERVISAO
     INTO #NetworkUnits FROM PADE.dbo.ESTRUTURA_REDES r
@@ -147,15 +241,16 @@ export async function getTeamNetworkDetails(user, id, kind, now = new Date(), re
   `);
   const meta = result.recordsets[0][0];
   if (!meta.authorized) throw new ApiError("Vínculo não encontrado no seu escopo.", { status: 404, code: "TEAM_MEMBER_NOT_FOUND" });
+  return networkDetails(kind, period, meta, result.recordsets[1]);
+}
+
+function networkDetails(kind, period, meta, rows) {
   const available = kind === "BE" ? Boolean(meta.storesAvailable) : Boolean(meta.snapshot);
-  const items = available ? result.recordsets[1].map(row => ({
+  const items = available ? rows.map(row => ({
     code: row.code, name: row.name, agencyCode: row.agencyCode, agencyName: row.agencyName,
     ...(kind === "AG" ? { storeCounts: { total: row.activeStores, traditional: row.traditionalStores, island: row.islandStores } } : {}),
     ...(kind === "BE" ? { storeType: row.storeType } : {}),
-    hierarchy: Object.fromEntries(["area", "coordination", "commercial"].map(level => [level, {
-      key: row[`${level}Key`], region: row[`${level}Region`]?.trim() || null,
-      name: row[`${level}Name`]?.trim() || null, employeeId: row[`${level}EmployeeId`] ?? null,
-    }])),
+    hierarchy: networkHierarchy(row),
   })) : [];
   return { kind, period, snapshot: meta.snapshot, available, total: items.length, items };
 }

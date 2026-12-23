@@ -89,7 +89,7 @@ function geometryCoordinates(geometry) {
   throw new Error('Geometria municipal inválida.');
 }
 
-export function buildTerritoryData({ period, available, structure, stores, storePoints = [], agencyPoints = [], optionsStructure = structure, mesh }) {
+export function buildTerritoryData({ period, available, structure, stores, storePoints = [], agencyPoints = [], optionsStructure = structure, mesh, preview2027 = false }) {
   const colorNodes = new Map();
   for (const row of [...optionsStructure, ...structure]) {
     const key = Number(row.chaveSupervisao);
@@ -103,17 +103,28 @@ export function buildTerritoryData({ period, available, structure, stores, store
   }
   const colors = assignTerritoryColors([...colorNodes.values()]);
   const managers = new Map();
+  const previewSeats = new Map();
   const agencies = new Set();
   for (const row of structure) {
     const key = Number(row.chaveSupervisao);
     if (!Number.isSafeInteger(key) || key <= 0) continue;
     if (!managers.has(key)) managers.set(key, {
       chaveSupervisao: key, nome: String(row.nomeSupervisao || `Gerente Comercial ${key}`),
+      chaveCoordenacao: Number(row.chaveCoordenacao) || null,
+      chaveGerenciaArea: Number(row.chaveGerenciaArea) || null,
       gerenteComercial: String(row.nomeGerenteComercial || '').trim(), color: colors.get(key),
       agencies: new Set(), stores: new Set(), municipalities: new Set(), unmappedStores: new Set(), seats: new Map(),
     });
     const seat = coordinate(row.seatLng, row.seatLat);
     if (seat) managers.get(key).seats.set(seat.join(':'), seat);
+    if (preview2027 && seat && !previewSeats.has(key)) {
+      previewSeats.set(key, {
+        id: `preview-2027-seat-${key}`, kind: 'supervisor', commercialLevel: 'supervisor',
+        nome: managers.get(key).nome, personName: managers.get(key).gerenteComercial,
+        chaveEntidade: key, chaveGerenciaArea: row.chaveGerenciaArea, chaveCoordenacao: row.chaveCoordenacao,
+        codAg: row.codAgSede == null ? null : String(row.codAgSede), lngLat: seat,
+      });
+    }
     const agency = String(row.codAg);
     managers.get(key).agencies.add(agency);
     agencies.add(agency);
@@ -168,6 +179,7 @@ export function buildTerritoryData({ period, available, structure, stores, store
     }
     return {
       chaveSupervisao: manager.chaveSupervisao, nome: manager.nome,
+      chaveCoordenacao: manager.chaveCoordenacao, chaveGerenciaArea: manager.chaveGerenciaArea,
       gerenteComercial: manager.gerenteComercial, color: manager.color,
       municipalityCount: municipalityCodes.length, storeCount: manager.stores.size,
       agencyCount: manager.agencies.size, unmappedStoreCount: manager.unmappedStores.size,
@@ -196,6 +208,7 @@ export function buildTerritoryData({ period, available, structure, stores, store
   const byName = (a, b) => String(a.descricao).localeCompare(String(b.descricao), 'pt-BR');
   return {
     period, available, generatedAt: new Date().toISOString(),
+    ...(preview2027 ? { preview2027: true, previewSeats: [...previewSeats.values()] } : {}),
     summary: { managerCount: items.length, municipalityCount: allMunicipalities.size,
       storeCount: allStores.size, agencyCount: agencies.size, unmappedStoreCount: unmappedStores.size },
     missingGeometryCodes: [...missingGeometryCodes].sort(),

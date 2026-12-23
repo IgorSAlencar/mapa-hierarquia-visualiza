@@ -27,16 +27,16 @@ export async function getTerritorySimulationData({ user, chaveGerenciaArea, chav
     territory: buildTerritoryData({ ...snapshot, period, mesh }) };
 }
 
-export async function getTerritoryData({ user, chaveGerenciaArea = null, chaveCoordenacao = null, refresh = false, now = new Date() }) {
+export async function getTerritoryData({ user, chaveGerenciaArea = null, chaveCoordenacao = null, preview2027 = false, refresh = false, now = new Date() }) {
   const period = previousTerritoryPeriod(now);
   chaveGerenciaArea = territoryFilterKeys(chaveGerenciaArea);
   chaveCoordenacao = territoryFilterKeys(chaveCoordenacao);
-  const key = JSON.stringify([period, user?.isAdmin, user?.role, user?.funcional, user?.scope, chaveGerenciaArea, chaveCoordenacao]);
+  const key = JSON.stringify([period, user?.isAdmin, user?.role, user?.funcional, user?.scope, preview2027, chaveGerenciaArea, chaveCoordenacao]);
   const existing = cache.get(key);
   if (!refresh && existing && existing.expires > Date.now()) return existing.promise;
   const entry = { expires: Date.now() + TTL, promise: null };
   entry.promise = Promise.all([
-    fetchTerritorySnapshot({ period, user, chaveGerenciaArea, chaveCoordenacao }), loadMesh(),
+    fetchTerritorySnapshot({ period, user, chaveGerenciaArea, chaveCoordenacao, preview2027 }), loadMesh(),
   ]).then(([snapshot, mesh]) => buildTerritoryData({ ...snapshot, period, mesh }))
     .catch((error) => { if (cache.get(key) === entry) cache.delete(key); throw error; });
   cache.set(key, entry);

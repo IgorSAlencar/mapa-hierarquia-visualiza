@@ -39,6 +39,7 @@ router.get('/territorios-atuacao/simulacao', async (req, res) => {
 
 router.get('/territorios-atuacao', async (req, res) => {
   if (!canCompareTerritories(req.user)) return res.status(403).json({ message: 'Perfil sem acesso à comparação de territórios.' });
+  if (req.query.previa != null && req.query.previa !== '2027') return res.status(400).json({ message: 'Prévia inválida.' });
   const filters = {};
   try {
     for (const name of ['chaveGerenciaArea', 'chaveCoordenacao']) {
@@ -48,7 +49,7 @@ router.get('/territorios-atuacao', async (req, res) => {
     return res.status(400).json({ message: 'Filtro de estrutura inválido.' });
   }
   try {
-    const data = await getTerritoryData({ user: req.user, ...filters, refresh: req.query.refresh === '1' });
+    const data = await getTerritoryData({ user: req.user, ...filters, preview2027: req.query.previa === '2027', refresh: req.query.refresh === '1' });
     res.set('Cache-Control', 'private, no-store');
     res.json(data);
   } catch (error) {

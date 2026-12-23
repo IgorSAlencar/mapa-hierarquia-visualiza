@@ -45,6 +45,8 @@ test('distinct summaries, agencies without active stores, zero-store managers an
   });
   assert.deepEqual(data.summary, { managerCount: 3, municipalityCount: 2, storeCount: 3, agencyCount: 4, unmappedStoreCount: 0 });
   assert.equal(data.items[0].agencyCount, 2);
+  assert.equal(data.items[0].chaveGerenciaArea, 1);
+  assert.equal(data.items[0].chaveCoordenacao, 10);
   assert.equal(data.items[0].storeCount, 2);
   assert.equal(data.items[2].storeCount, 0);
   assert.equal(data.areas.features.length, 2);

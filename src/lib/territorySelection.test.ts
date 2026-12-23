@@ -2,6 +2,27 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { territoryFocusAfterMapChange, territoryKeyAtClick, territoryMarkerScope, toggleTerritoryFocus } from './territorySelection.ts';
 import type { TerritoryData, TerritoryMapState } from './territoryApi';
+import { territoryHierarchyColors } from './territoryHierarchyColors.ts';
+
+test('hierarchy colors use keys, stay stable across filters and never replace the manager palette', () => {
+  const data = {
+    options: { gerencias: [1, 2].map(chave => ({ chave, descricao: 'Área' })),
+      coordenacoes: [11, 12, 21].map(chave => ({ chave, descricao: 'Região' })) },
+    items: [11, 11, 12, 21].map((chaveCoordenacao, chaveSupervisao) => ({
+      chaveSupervisao, chaveCoordenacao, chaveGerenciaArea: Math.floor(chaveCoordenacao / 10), color: '#abc',
+    })),
+  } as TerritoryData;
+  const leaders = territoryHierarchyColors(data, 'coordination')!;
+  assert.deepEqual(leaders.groups.map(g => g.managerKeys), [[0, 1], [2], [3]]);
+  assert.equal(new Set(leaders.colorByManager.values()).size, 3);
+  const areas = territoryHierarchyColors(data, 'area')!;
+  assert.deepEqual(areas.groups.map(g => g.managerKeys), [[0, 1, 2], [3]]);
+  assert.equal(new Set(areas.colorByManager.values()).size, 2);
+  const narrowed = territoryHierarchyColors({ ...data, items: data.items.slice(3), preview2027: true }, 'coordination')!;
+  assert.equal(narrowed.colorByManager.get(3), leaders.colorByManager.get(3));
+  assert.equal(territoryHierarchyColors(data, 'commercial'), undefined);
+  assert.ok(data.items.every(item => item.color === '#abc'));
+});
 
 test('focused markers override bulk visibility in current, proposed and comparison views without changing checked regions', () => {
   const data = { items: [100, 200, 300].map(chaveSupervisao => ({ chaveSupervisao })) } as TerritoryData;

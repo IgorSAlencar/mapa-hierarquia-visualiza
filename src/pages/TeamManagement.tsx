@@ -687,6 +687,7 @@ export default function TeamManagement() {
   const [view, setView] = useState<View>("overview");
   const [organogramReturnView, setOrganogramReturnView] = useState<Exclude<View, "organogram">>("overview");
   const [organogramPath, setOrganogramPath] = useState<TeamHierarchyFocus[]>([]);
+  const [previewPath, setPreviewPath] = useState<TeamHierarchyFocus[] | null>(null);
   const [scope, setScope] = useState<Scope>({});
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
@@ -803,6 +804,7 @@ export default function TeamManagement() {
     if (next === "organogram") {
       if (view !== "organogram") setOrganogramReturnView(view);
       setOrganogramPath([]);
+      setPreviewPath(null);
       setView(next);
       return;
     }
@@ -904,12 +906,18 @@ export default function TeamManagement() {
     }
   };
   if (view === "organogram") {
+    const path = previewPath ?? organogramPath;
+    const setPath = previewPath ? setPreviewPath : setOrganogramPath;
     return (
       <main className="tm-app tm-org-screen" aria-label="Organograma da equipe">
         <button
           type="button"
           className="tm-org-back"
-          onClick={() => organogramPath.length ? setOrganogramPath((current) => current.slice(0, -1)) : setView(organogramReturnView)}
+          onClick={() => {
+            if (path.length) setPath(path.slice(0, -1));
+            else if (previewPath) setPreviewPath(null);
+            else setView(organogramReturnView);
+          }}
         >
           <ArrowLeft size={18} aria-hidden="true" />
           Voltar
@@ -924,15 +932,14 @@ export default function TeamManagement() {
             <p>{query.error.message}</p>
             <button className="tm-btn" onClick={() => void query.refetch()}>Tentar novamente</button>
           </div>
-        ) : scoped.length ? (
-          <TeamOrganogram members={members} matches={scoped} onSelect={setSelected}
-            focus={organogramPath[organogramPath.length - 1] ?? null}
-            onFocus={(next) => setOrganogramPath((current) => {
-              const last = current[current.length - 1];
-              return last?.area === next.area && last?.coordination === next.coordination ? current : [...current, next];
-            })} />
         ) : (
-          <div className="tm-org-message">Nenhum funcionário vinculado nesta hierarquia.</div>
+          <TeamOrganogram members={members} matches={scoped} onSelect={setSelected}
+            preview={previewPath !== null} onTogglePreview={() => setPreviewPath(previewPath ? null : [])}
+            focus={path[path.length - 1] ?? null}
+            onFocus={(next) => {
+              const last = path[path.length - 1];
+              if (last?.area !== next.area || last?.coordination !== next.coordination) setPath([...path, next]);
+            }} />
         )}
         {selected && (
           <MemberDetail

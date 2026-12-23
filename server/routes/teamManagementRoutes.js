@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { ApiError, sendApiError } from "../domain/apiError.js";
-import { getTeamNetwork, getTeamNetworkDetails } from "../repositories/teamNetworkRepository.js";
+import { getTeamNetwork, getTeamNetworkDetails, getTeamPreview2027 } from "../repositories/teamNetworkRepository.js";
 import {
   cancelTeamSituation,
   deleteTeamSituation,
@@ -58,6 +58,14 @@ router.get(
   handle(async (req, res) =>
     res.json(await teamVacationPeriod(req.query.inicio, Number(req.query.diasCorridos))),
   ),
+);
+router.get(
+  "/organograma/previa-2027",
+  handle(async (req, res) => res.json(await getTeamPreview2027(req.user))),
+);
+router.get(
+  "/organograma/previa-2027/:path/:kind",
+  handle(async (req, res) => res.json(await getTeamPreview2027(req.user, req.params))),
 );
 router.get(
   "/organograma/rede",

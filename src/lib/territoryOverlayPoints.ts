@@ -3,9 +3,10 @@ import type { TerritoryItem } from './territoryApi';
 
 /** Reuse commercial seat markers, scoped and colored by the visible territories. */
 export function territoryOverlaySeats(items: readonly TerritoryItem[], managerKeys: readonly number[], seats: readonly SqlMapPoint[],
-  levels: readonly CommercialSeatLevel[] = ['supervisor']): SqlMapPoint[] {
+  levels: readonly CommercialSeatLevel[] = ['supervisor'], colorByManager?: ReadonlyMap<number, string>): SqlMapPoint[] {
   const visible = new Set(managerKeys);
-  const colors = new Map(items.filter(item => visible.has(item.chaveSupervisao)).map(item => [item.chaveSupervisao, item.color]));
+  const colors = new Map(items.filter(item => visible.has(item.chaveSupervisao))
+    .map(item => [item.chaveSupervisao, colorByManager?.get(item.chaveSupervisao) ?? item.color]));
   const managers = seats.filter(point => point.commercialLevel === 'supervisor' && colors.has(Number(point.chaveEntidade)));
   const coordinators = new Set(managers.map(point => Number(point.chaveCoordenacao)).filter(key => Number.isSafeInteger(key) && key > 0));
   const areaManagers = new Set(managers.map(point => Number(point.chaveGerenciaArea)).filter(key => Number.isSafeInteger(key) && key > 0));

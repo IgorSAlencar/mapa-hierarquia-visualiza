@@ -60,6 +60,9 @@ export interface TeamNetwork {
   storesAvailable: boolean;
   items: TeamNetworkCounts[];
 }
+export interface TeamPreview2027 extends Omit<TeamNetwork, "items"> {
+  items: Array<Pick<TeamNetworkRow, "code" | "hierarchy"> & { agencies: number; pas: number; stores: number }>;
+}
 export type TeamNetworkKind = "AG" | "PA" | "BE";
 export interface TeamNetworkLeader {
   key: number | null;
@@ -78,6 +81,7 @@ export interface TeamNetworkRow {
 }
 export interface TeamNetworkDetails {
   kind: TeamNetworkKind;
+  preview2027?: boolean;
   period: number;
   snapshot: string | null;
   available: boolean;
@@ -120,6 +124,10 @@ export const fetchTeamMember = (id: string, signal?: AbortSignal) =>
   request<TeamDetail>(`/${id}`, { signal }).then(formatDetailLabels);
 export const fetchTeamNetwork = (signal?: AbortSignal) =>
   request<TeamNetwork>("/organograma/rede", { signal });
+export const fetchTeamPreview2027 = (signal?: AbortSignal) =>
+  request<TeamPreview2027>("/organograma/previa-2027", { signal });
+export const fetchTeamPreviewDetails = (path: string, kind: TeamNetworkKind, signal?: AbortSignal) =>
+  request<TeamNetworkDetails>(`/organograma/previa-2027/${encodeURIComponent(path)}/${kind}`, { signal });
 export const fetchTeamNetworkDetails = (id: string, kind: TeamNetworkKind, signal?: AbortSignal) =>
   request<TeamNetworkDetails>(`/organograma/rede/${encodeURIComponent(id)}/${kind}`, { signal });
 export const fetchTeamReturnDate = (end: string, signal?: AbortSignal) =>
