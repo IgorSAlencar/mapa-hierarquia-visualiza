@@ -114,7 +114,7 @@ export async function captureOrganogramScene(canvas: HTMLElement, background: Or
     const r = box(element), style = getComputedStyle(element);
     rectangle(r, style.backgroundColor, r.h / 2);
   }
-  for (const element of canvas.querySelectorAll(".tm-org-network__badge")) {
+  for (const element of canvas.querySelectorAll(".tm-org-network__badge, .tm-org-manager-count")) {
     const r = box(element), style = getComputedStyle(element);
     scene.elements.push({ kind: "ellipse", ...r, fill: hex(style.backgroundColor),
       stroke: hex(style.borderTopColor), strokeWidth: parseFloat(style.borderTopWidth) });
@@ -135,7 +135,7 @@ export async function captureOrganogramScene(canvas: HTMLElement, background: Or
   };
   const textSelectors = [".tm-org-area-label", ".tm-org-branch__head h3", ".tm-org-level-title", ".tm-org-level-hint", ".tm-org-overview-parent", ".tm-org-person__name > span", ".tm-org-person__name > strong",
     ".tm-org-role", ".tm-org-avatar > span", ".tm-org-person__situation > span", ".tm-org-person__period", ".tm-org-network__label", ".tm-org-network__value",
-    ".tm-org-placeholder strong", ".tm-org-placeholder > div > span:not(.tm-org-avatar)"].join(",");
+    ".tm-org-manager-count > span", ".tm-org-placeholder strong", ".tm-org-placeholder > div > span:not(.tm-org-avatar)"].join(",");
   for (const element of canvas.querySelectorAll(textSelectors)) {
     const style = getComputedStyle(element);
     const copy = element.closest<HTMLElement>(".tm-org-person__copy");

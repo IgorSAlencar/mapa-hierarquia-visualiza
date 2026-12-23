@@ -112,6 +112,17 @@ try {
   assert.equal(unmatched.items[0].hierarchy.commercial.name, null);
   assert.equal((await preview(supervisor, { path: "501-402", kind: "BE" })).total, 0);
   await assert.rejects(preview(admin, { path: "501-X", kind: "AG" }), /inválida/);
+  await new sql.Request(tx).batch(`
+    ALTER TABLE #FixturePreview ALTER COLUMN CHAVE_GERENCIA_SENIOR int NULL;
+    ALTER TABLE #FixturePreview ALTER COLUMN CHAVE_GERENCIA_LIDER int NULL;
+    ALTER TABLE #FixturePreview ALTER COLUMN CHAVE_GERENCIA_COMERCIAL int NULL;
+    UPDATE #FixturePreview SET CHAVE_GERENCIA_SENIOR=NULL,
+    CHAVE_GERENCIA_LIDER=NULL, CHAVE_GERENCIA_COMERCIAL=NULL WHERE COD_AG IN (1,4)`);
+  for (const path of ["0", "0-0", "0-0-0"]) {
+    const list = await preview(admin, { path, kind: "AG" });
+    assert.deepEqual(list.items.map(row => row.code).sort(), ["1", "4"]);
+    assert.deepEqual((await preview(supervisor, { path, kind: "AG" })).items.map(row => row.code), ["1"]);
+  }
   const details = (user, n, kind) => getTeamNetworkDetails(user, id(n), kind, reference, fixtureRequest());
   const data = await fixture(admin);
   const counts = (data, n) => { const { agencies, pas, stores } = data.items.find(row => row.id === id(n)); return [agencies, pas, stores]; };

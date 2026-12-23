@@ -77,6 +77,27 @@
 .tm-org-control[aria-pressed="true"] { background: #fff1f4; border-color: #cf8495; }
 .tm-org-control.tm-org-preview { color: #fff; background: #b71938; border-color: #b71938; }
 .tm-org-control.tm-org-preview:hover { background: #97132e; }
+.tm-org-control.tm-org-terra-toggle { padding: 0; width: 34px; min-height: 34px; justify-content: center; color: #806971; }
+.tm-org-manager-count {
+  position: absolute;
+  top: 77px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid #efc9d1;
+  background: #fff1f4;
+  color: #97132e;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: help;
+}
+.tm-org-manager-count:is(:hover, :focus-visible) { outline: 2px solid #b52a42; outline-offset: 2px; }
+.tm-org-person:has(.tm-org-manager-count) .tm-org-person__content { width: calc(100% - 22px); }
+.tm-org-person:has(.tm-org-manager-count) .tm-org-person__content::before { right: -54px; }
 .tm-org-zoom-controls { gap: 0; padding: 0 4px; }
 .tm-org-zoom-controls button { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; }
 .tm-org-zoom-controls button:disabled { opacity: 0.35; cursor: default; }

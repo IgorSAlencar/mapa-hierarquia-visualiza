@@ -29,15 +29,15 @@ export function buildPreviewHierarchy(data?: TeamPreview2027) {
     const { area, coordination, commercial } = row.hierarchy;
     const areaKey = area.key ?? 0;
     const coordinationKey = coordination.key ?? 0;
-    const areaLabel = area.region || `Sênior ${areaKey}`;
-    const coordinationLabel = coordination.region || `Líder ${coordinationKey}`;
+    const areaLabel = area.region || (areaKey ? `Sênior ${areaKey}` : "Sênior não identificado");
+    const coordinationLabel = coordination.region || (coordinationKey ? `Líder ${coordinationKey}` : "Líder não identificado");
     const areaId = String(areaKey);
     const leaderId = `${areaId}-${coordinationKey}`;
     const commercialLabel = commercial.region || `Comercial ${commercial.key ?? "sem identificação"}`;
     for (const [level, id, label, name] of [
       [5, areaId, areaLabel, area.name],
       [4, leaderId, coordinationLabel, coordination.name],
-      [3, `${leaderId}-${commercial.key}`, commercialLabel, commercial.name || commercialLabel],
+      [3, `${leaderId}-${commercial.key ?? 0}`, commercialLabel, commercial.name || commercialLabel],
     ] as const) {
       let node = nodes.get(id);
       if (!node) {

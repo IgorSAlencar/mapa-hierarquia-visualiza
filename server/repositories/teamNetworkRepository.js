@@ -18,7 +18,8 @@ export async function getTeamPreview2027(user, selection = null, now = new Date(
     selection.path.split("-").forEach((value, i) => {
       if (Number(value) > 2147483647) throw new ApiError("Chave da prévia inválida.");
       request.input(`key${i}`, sql.Int, Number(value));
-      filters.push(`AND p.${keys[i]} = @key${i}`);
+      // The preview groups missing keys and zero under the same unidentified card.
+      filters.push(`AND ISNULL(p.${keys[i]}, 0) = @key${i}`);
     });
   }
 
