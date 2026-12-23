@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { SelectField } from "@/components/ui/select-field";
+import TeamCalendar from "@/components/TeamCalendar";
+import TeamSeatEditor from "@/components/TeamSeatEditor";
+import TeamSeatsDialog from "@/components/TeamSeatsDialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
@@ -7,6 +11,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   CalendarDays,
+  CalendarRange,
   Download,
   Check,
   ChevronRight,
@@ -16,6 +21,8 @@ import {
   LayoutDashboard,
   Loader2,
   Network,
+  PanelLeftClose,
+  PanelLeftOpen,
   PencilLine,
   RefreshCw,
   Search,
@@ -71,6 +78,8 @@ const STATUS_ICONS = {
   licenca: Clock3,
 };
 type View = TeamView;
+const statusOptions = Object.entries(STATUS_LABEL).map(([value, label]) => ({ value, label }));
+const levelOptions = Object.entries(LEVEL_LABEL).map(([value, label]) => ({ value, label }));
 type Scope = TeamScope;
 function StatusBadge({ status }: { status: TeamStatus }) {
   const Icon = STATUS_ICONS[status];
@@ -288,6 +297,7 @@ function MemberDetail({
               </div>
               <StatusBadge status={member.situation.status} />
             </div>
+            {!member.endedAt && !editing && !deleting && <TeamSeatEditor member={member} />}
             {member.endedAt && (
               <div className="tm-info">
                 <History size={16} />
@@ -352,26 +362,15 @@ function MemberDetail({
               <form onSubmit={save} className="tm-form">
                 <label>
                   Situação <span>*</span>
-                  <select
-                    value={form.status}
-                    onChange={(e) => {
+                  <SelectField aria-label="Situação" accent="brand" disabled={saving}
+                    value={form.status} options={statusOptions}
+                    onValueChange={(value) => {
                       setPeriodMode("date");
                       setDuration("");
-                      if (e.target.value === "ativo") setIndefinite(false);
-                      setForm((current) => ({
-                        ...current,
-                        status: e.target.value as TeamStatus,
-                        end: "",
-                        returnDate: "",
-                      }));
+                      if (value === "ativo") setIndefinite(false);
+                      setForm(current => ({ ...current, status: value as TeamStatus, end: "", returnDate: "" }));
                     }}
-                  >
-                    {Object.entries(STATUS_LABEL).map(([key, label]) => (
-                      <option key={key} value={key}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </label>
                 {form.status !== "ativo" && form.status !== "ferias" && indefiniteOption}
                 {form.status === "ferias" && (
@@ -685,6 +684,8 @@ export default function TeamManagement() {
   const isCommercialManager = !user.isAdmin && user.role === "supervisor";
   const client = useQueryClient();
   const [view, setView] = useState<View>("overview");
+  const [compact, setCompact] = useState(true);
+  const sidebarAction = compact ? "Expandir painel lateral" : "Recolher painel lateral";
   const [organogramReturnView, setOrganogramReturnView] = useState<Exclude<View, "organogram">>("overview");
   const [organogramPath, setOrganogramPath] = useState<TeamHierarchyFocus[]>([]);
   const [previewPath, setPreviewPath] = useState<TeamHierarchyFocus[] | null>(null);
@@ -693,6 +694,9 @@ export default function TeamManagement() {
   const [status, setStatus] = useState("all");
   const [level, setLevel] = useState("all");
   const [selected, setSelected] = useState<string | null>(null);
+  const [ownLinks, setOwnLinks] = useState<TeamMember[]>([]);
+  const [seatMembers, setSeatMembers] = useState<TeamMember[] | null>(null);
+  const [openingAccount, setOpeningAccount] = useState(false);
   const [page, setPage] = useState(1);
   const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -702,8 +706,9 @@ export default function TeamManagement() {
   const [exportError, setExportError] = useState("");
   const former = view === "former";
   const query = useQuery({
-    queryKey: ["team-management", user.funcional, former],
-    queryFn: ({ signal }) => fetchTeam(former, signal),
+    queryKey: ["team-management", user.funcional, view === "calendar" ? "calendar" : former],
+    queryFn: async ({ signal }) => view === "calendar" ? fetchTeamExport(false, signal)
+      : { ...await fetchTeam(former, signal), events: [] },
     refetchOnWindowFocus: true,
     staleTime: 15000,
     refetchInterval: 60_000,
@@ -716,6 +721,21 @@ export default function TeamManagement() {
       ),
     [query.data, former],
   );
+  const openAccount = async () => {
+    setOpeningAccount(true);
+    try {
+      // Resolve the signed-in employee independently of table filters and historical records.
+      const active = former || !query.data ? (await fetchTeam(false)).items : members;
+      const own = active.filter(m => !m.endedAt && m.employeeId === Number(user.funcional));
+      if (own.length === 1) setSelected(own[0].id);
+      else if (own.length > 1) setOwnLinks(own);
+      else toast.info("Sua conta não possui vínculo gerencial ativo para alterar a sede.");
+    } catch {
+      toast.error("Não foi possível consultar sua sede. Tente novamente.");
+    } finally {
+      setOpeningAccount(false);
+    }
+  };
   const scoped = useMemo(
     () =>
       members.filter(
@@ -791,7 +811,7 @@ export default function TeamManagement() {
   }, [members, scope.area]);
   const areaLabel = members.find((m) => m.areaKey === scope.area)?.areaLabel;
   const coordinationLabel = members.find(
-    (m) => m.coordinationKey === scope.coordination,
+    (m) => m.coordinationKey === scope.coordination && (!scope.area || m.areaKey === scope.area),
   )?.coordinationLabel;
   const regionLabel = members.find((m) => m.regionKey === scope.region)?.label;
   const totalPages = Math.max(1, Math.ceil(filtered.length / 12));
@@ -920,7 +940,7 @@ export default function TeamManagement() {
           }}
         >
           <ArrowLeft size={18} aria-hidden="true" />
-          Voltar
+          <span>Voltar</span>
         </button>
         {query.isPending ? (
           <div className="tm-org-message" role="status">
@@ -954,10 +974,15 @@ export default function TeamManagement() {
   }
   return (
     <div className="tm-app">
-      <aside className="tm-sidebar" aria-label="Navegação de gestão de equipe">
+      <aside className={`tm-sidebar${compact ? " is-compact" : ""}`} aria-label="Navegação de gestão de equipe">
+        <button className="tm-sidebar-toggle" aria-label={sidebarAction} title={sidebarAction}
+          aria-expanded={!compact} aria-controls="tm-navigation" onClick={() => setCompact(value => !value)}>
+          {compact ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+        </button>
         <Link
           to="/equipe"
           className="tm-brand"
+          aria-label="Gestão de Equipe"
           onClick={() => {
             changeView("overview");
             setScope({});
@@ -971,7 +996,7 @@ export default function TeamManagement() {
           </span>
         </Link>
         <span className="tm-nav-label">ACOMPANHAMENTO</span>
-        <nav>
+        <nav id="tm-navigation">
           {(
             [
               { id: "overview", label: "Visão geral", icon: LayoutDashboard },
@@ -981,11 +1006,14 @@ export default function TeamManagement() {
                 label: "Férias e ausências",
                 icon: CalendarDays,
               },
+              { id: "calendar", label: "Calendário", icon: CalendarRange },
               { id: "former", label: "Vínculos anteriores", icon: History },
             ] as const
-          ).map((item) => (
+          ).filter(item => !isCommercialManager || item.id !== "absences").map((item) => (
             <button
               key={item.id}
+              aria-label={item.label}
+              title={item.label}
               className={view === item.id ? "is-active" : ""}
               aria-current={view === item.id ? "page" : undefined}
               onClick={() => changeView(item.id)}
@@ -997,15 +1025,16 @@ export default function TeamManagement() {
           ))}
         </nav>
         <div className="tm-sidebar-bottom">
-          <Link to="/" className="tm-back">
+          <Link to="/" className="tm-back" title="Voltar ao mapa">
             <ArrowLeft size={17} />
             Voltar ao mapa
           </Link>
-          <div className="tm-account">
+          <button type="button" className="tm-account" onClick={openAccount} disabled={openingAccount}
+            aria-haspopup="dialog" aria-label="Minha jornada e agência sede" title="Minha jornada e agência sede">
             <span className="tm-avatar tm-avatar--small">
-              {initials(user.nome)}
+              {openingAccount ? <Loader2 className="animate-spin" size={16}/> : initials(user.nome)}
             </span>
-            <div>
+            <span className="tm-account-copy">
               <strong>{user.nome}</strong>
               <small>
                 {user.isAdmin
@@ -1016,8 +1045,8 @@ export default function TeamManagement() {
                       ? LEVEL_LABEL[4]
                       : LEVEL_LABEL[3]}
               </small>
-            </div>
-          </div>
+            </span>
+          </button>
         </div>
       </aside>
       <div className="tm-workspace">
@@ -1031,7 +1060,7 @@ export default function TeamManagement() {
                 ? "Visão geral"
                 : view === "absences"
                     ? "Férias e ausências"
-                    : "Vínculos anteriores"}
+                    : view === "calendar" ? "Calendário" : "Vínculos anteriores"}
             </strong>
             {!isCommercialManager && <>
             <ChevronRight size={13} aria-hidden="true" />
@@ -1081,7 +1110,7 @@ export default function TeamManagement() {
           </Link>
         </header>
         <main className="tm-main">
-          <div className="tm-hero">
+          {view !== "calendar" && <div className="tm-hero">
             <div>
               <span className="tm-eyebrow">PESSOAS & TERRITÓRIOS</span>
               <h1>
@@ -1089,12 +1118,14 @@ export default function TeamManagement() {
                   ? "Vínculos anteriores da equipe."
                   : view === "absences"
                     ? "Planeje a presença da sua equipe."
-                    : "Sua equipe, de perto."}
+                    : isCommercialManager ? "Minha jornada" : "Sua equipe, de perto."}
               </h1>
               <p>
                 {former
                   ? "Consulte funcionários que já passaram pelas regiões da sua hierarquia."
-                  : "Acompanhe situações, organize ausências e cuide de cada jornada."}
+                  : isCommercialManager
+                    ? "Consulte sua situação atual e acompanhe suas férias e ausências."
+                    : "Acompanhe situações, organize ausências e cuide de cada jornada."}
               </p>
             </div>
             <div className="tm-reference">
@@ -1105,7 +1136,7 @@ export default function TeamManagement() {
               </strong>
               <small>Horário de Brasília</small>
             </div>
-          </div>
+          </div>}
           {query.isPending ? (
             <div className="tm-loading" role="status">
               <Loader2 className="animate-spin" size={25} />
@@ -1127,6 +1158,10 @@ export default function TeamManagement() {
                 Tentar novamente
               </button>
             </div>
+          ) : view === "calendar" ? (
+            <TeamCalendar members={members} scope={scope} onScope={isCommercialManager ? undefined : setScope}
+              events={query.data.events} today={query.data.date}
+              onSelect={setSelected} stale={query.isRefetchError} />
           ) : (
             <>
               {!isCommercialManager && <section
@@ -1263,7 +1298,7 @@ export default function TeamManagement() {
               )}
               <section
                 className="tm-team-section"
-                aria-label="Gerentes da equipe"
+                aria-label={isCommercialManager && !former ? "Minha situação" : "Gerentes da equipe"}
               >
                 <div className="tm-section-heading">
                   <div>
@@ -1272,15 +1307,22 @@ export default function TeamManagement() {
                         ? "Histórico de vínculos"
                         : view === "absences"
                           ? "Ausências e programações"
-                          : "Gerentes da equipe"}
-                      <span className="tm-count">{filtered.length}</span>
+                          : isCommercialManager ? "Minha situação" : "Gerentes da equipe"}
+                      {(!isCommercialManager || former) && <span className="tm-count">{filtered.length}</span>}
                     </h2>
                     <p>
                       {former
                         ? "Consulte a jornada de quem já esteve na sua hierarquia."
-                        : "Situação atual e próximos períodos de cada funcionário."}
+                        : isCommercialManager
+                          ? "Clique no seu nome para atualizar sua situação ou alterar sua agência sede."
+                          : "Situação atual e próximos períodos de cada funcionário."}
                     </p>
                   </div>
+                  <div className="tm-team-actions">
+                  {view === "overview" && (user.isAdmin || user.role === "gerente_area" || user.role === "coordenador") &&
+                    <button className="tm-btn tm-export" disabled={!scoped.length} onClick={() => setSeatMembers(scoped)}>
+                      <PencilLine size={15}/>Gerenciar sedes
+                    </button>}
                   <button
                     className="tm-btn tm-export"
                     disabled={exporting || filtered.length === 0}
@@ -1296,6 +1338,7 @@ export default function TeamManagement() {
                     <Download size={15} />
                     Exportar Excel
                   </button>
+                  </div>
                 </div>
                 <div className="tm-filters">
                   <label className="tm-search">
@@ -1308,30 +1351,10 @@ export default function TeamManagement() {
                       onChange={(e) => setSearch(e.target.value)}
                     />
                   </label>
-                  <select
-                    aria-label="Filtrar por situação"
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value)}
-                  >
-                    <option value="all">Todas as situações</option>
-                    {Object.entries(STATUS_LABEL).map(([key, label]) => (
-                      <option key={key} value={key}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                  {!isCommercialManager && <select
-                    aria-label="Filtrar por cargo"
-                    value={level}
-                    onChange={(e) => setLevel(e.target.value)}
-                  >
-                    <option value="all">Todos os cargos</option>
-                    {Object.entries(LEVEL_LABEL).map(([key, label]) => (
-                      <option key={key} value={key}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>}
+                  <SelectField accent="brand" aria-label="Filtrar por situação" value={status} onValueChange={setStatus}
+                    options={[{ value: "all", label: "Todas as situações" }, ...statusOptions]} />
+                  {!isCommercialManager && <SelectField accent="brand" aria-label="Filtrar por cargo" value={level} onValueChange={setLevel}
+                    options={[{ value: "all", label: "Todos os cargos" }, ...levelOptions]} />}
                   {(search || status !== "all" || level !== "all") && (
                     <button className="tm-clear" onClick={resetFilters}>
                       <X size={14} />
@@ -1580,6 +1603,19 @@ export default function TeamManagement() {
           onSaved={onMemberSaved}
         />
       )}
+      {seatMembers && <TeamSeatsDialog members={seatMembers} onClose={() => setSeatMembers(null)}/>}
+      <Dialog open={ownLinks.length > 0} onOpenChange={open => { if (!open) setOwnLinks([]); }}>
+        <DialogContent className="tm-detail">
+          <DialogHeader>
+            <DialogTitle>Minha agência sede</DialogTitle>
+            <DialogDescription>Escolha o vínculo que deseja consultar.</DialogDescription>
+          </DialogHeader>
+          {ownLinks.map(link => <button key={link.id} className="tm-btn" onClick={() => {
+            setOwnLinks([]);
+            setSelected(link.id);
+          }}>{LEVEL_LABEL[link.level]} · {link.label}</button>)}
+        </DialogContent>
+      </Dialog>
       <Dialog
         open={exportOpen}
         onOpenChange={(open) => {

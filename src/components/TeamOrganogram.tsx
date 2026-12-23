@@ -3,8 +3,8 @@ import { CalendarDays, Eye, EyeOff, FileDown, Maximize, Minus, Move, PaintBucket
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/context/AuthContext";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { buildPreviewHierarchy, buildTeamHierarchy, type PreviewMember, type TeamHierarchyArea, type TeamHierarchyFocus } from "@/lib/teamManagementHierarchy";
-import { fetchTeamNetwork, fetchTeamPreview2027, formatTeamDate, initials, LEVEL_LABEL, STATUS_LABEL, type TeamMember, type TeamNetworkCounts, type TeamNetwork, type TeamNetworkKind } from "@/lib/teamManagementApi";
+import { buildCommercialHierarchy, type DirectoryMember, buildPreviewHierarchy, buildTeamHierarchy, type PreviewMember, type TeamHierarchyArea, type TeamHierarchyFocus } from "@/lib/teamManagementHierarchy";
+import { fetchCommercialPeers, fetchTeamNetwork, fetchTeamPreview2027, formatTeamDate, initials, LEVEL_LABEL, STATUS_LABEL, type TeamMember, type TeamNetworkCounts, type TeamNetwork, type TeamNetworkKind } from "@/lib/teamManagementApi";
 import { PREVIEW_LEVEL_LABEL } from "@/lib/teamNetworkModel";
 import "./TeamOrganogram.css";
 import TeamOrganogramExportDialog from "./TeamOrganogramExportDialog";
@@ -12,14 +12,15 @@ import TeamNetworkDialog from "./TeamNetworkDialog";
 import { captureOrganogramScene, type OrganogramBackground } from "@/lib/teamOrganogramScene";
 
 type NetworkReference = Omit<TeamNetwork, "items">;
-type ChartMember = TeamMember | PreviewMember;
+type ChartMember = TeamMember | PreviewMember | DirectoryMember;
 
 // Count the full authorized branch, including descendants hidden by collapse.
 function managerTotals(areas: TeamHierarchyArea<ChartMember>[]) {
   const byId = new Map<string, ManagerCounts>();
   const count = (people: ChartMember[]) => {
-    const keys = new Set<number>();
+    const keys = new Set<number | string>();
     for (const person of people) {
+      if ("readOnly" in person) { keys.add(person.id); continue; }
       const key = "counts" in person ? Number(person.id.split("-").pop()) : person.employeeId;
       if (key > 0) keys.add(key);
     }
@@ -44,19 +45,34 @@ function managerTotals(areas: TeamHierarchyArea<ChartMember>[]) {
 
 type ManagerCounts = { commercial: number; leaders?: number; seniors?: number };
 function ManagerBadge({ totals, preview }: { totals: ManagerCounts; preview: boolean }) {
-  const lines = [
-    `${totals.commercial} · ${preview ? "Gerentes comerciais" : "Comercial 1"}`,
-    ...(totals.leaders == null ? [] : [`${totals.leaders} · ${preview ? "Gerentes líderes" : "Comercial 3"}`]),
-    ...(totals.seniors == null ? [] : [`${totals.seniors} · Gerentes seniores`]),
-  ];
+  const total = totals.commercial + (totals.leaders ?? 0) + (totals.seniors ?? 0);
+  const rows: [string, number][] = [];
+  if (totals.seniors != null) rows.push(["Gerente sênior", totals.seniors]);
+  if (totals.leaders != null) rows.push([preview ? "Gerente líder" : "Comercial 3", totals.leaders]);
+  rows.push([preview ? "Gerente comercial" : "Comercial 1", totals.commercial]);
   return <Tooltip delayDuration={120}>
     <TooltipTrigger asChild>
-      <button type="button" className="tm-org-manager-count" aria-label={lines.join(", ")}>
-        <span>{totals.commercial}</span>
+      <button type="button" className="tm-org-manager-count" aria-label={`Total de gerentes ${total}, ${rows.map(([label, count]) => `${label} ${count}`).join(", ")}`}>
+        <span>{total}</span>
       </button>
     </TooltipTrigger>
-    <TooltipContent sideOffset={6} className="z-[10000]">
-      {lines.map(line => <div key={line}>{line}</div>)}
+    <TooltipContent sideOffset={6} className="tm-org-manager-tooltip z-[10000]">
+      <table className="text-left text-sm tabular-nums">
+        <thead className="text-xs text-muted-foreground">
+          <tr><th className="pb-1 font-medium">Nível</th><th className="pb-1 pl-6 text-right font-medium">Qtd.</th></tr>
+        </thead>
+        <tbody>
+          {rows.map(([label, count]) => (
+            <tr key={label} className="border-t">
+              <th scope="row" className="py-1 font-normal">{label}</th>
+              <td className="pl-6 text-right font-semibold">{networkNumber.format(count)}</td>
+            </tr>
+          ))}
+        </tbody>
+        {rows.length > 1 && <tfoot className="border-t font-semibold">
+          <tr><th scope="row" className="pt-1">Total</th><td className="pt-1 text-right">{networkNumber.format(total)}</td></tr>
+        </tfoot>}
+      </table>
     </TooltipContent>
   </Tooltip>;
 }
@@ -113,9 +129,10 @@ function PersonCard({ totals, expanded, onExpand, member, context, showSituation
   networkLoading: boolean;
   onNetwork: (kind: TeamNetworkKind, trigger: HTMLButtonElement) => void;
 }) {
-  const action = onExpand ? `${expanded ? "Recolher" : "Mostrar"} ${member.level === 5 ? "líderes" : "gerentes comerciais"} de ${member.name}` : undefined;
-  const current = "counts" in member ? null : member;
-  const commercialNumber = !current && member.level === 3 ? member.label.match(/\b\d{1,4}$/)?.[0] : undefined;
+  const readOnly = "readOnly" in member;
+  const action = readOnly ? `${member.name} · ${member.label} · Somente leitura` : onExpand ? `${expanded ? "Recolher" : "Mostrar"} ${member.level === 5 ? "líderes" : "gerentes comerciais"} de ${member.name}` : undefined;
+  const current = "situation" in member ? member : null;
+  const commercialNumber = "counts" in member && member.level === 3 ? member.label.match(/\b\d{1,4}$/)?.[0] : undefined;
   const next = current && [...current.scheduled].sort((a, b) => a.start.localeCompare(b.start))[0];
   const absent = current && current.situation.status !== "ativo";
   const name = member.name.trim().split(/\s+/);
@@ -146,6 +163,7 @@ function PersonCard({ totals, expanded, onExpand, member, context, showSituation
     <button
       type="button"
       className="tm-org-person__open"
+      disabled={readOnly}
       aria-expanded={expanded}
       onClick={event => onExpand ? onExpand() : current ? onSelect(current.id) : onNetwork("AG", event.currentTarget)}
       title={action ?? (current ? `Funcional ${current.employeeId}${context ? " · Contexto da hierarquia" : ""}` : "Ver agências da prévia de 2027")}
@@ -158,12 +176,12 @@ function PersonCard({ totals, expanded, onExpand, member, context, showSituation
           {name.length > 0 && <span>{name.join(" ")}</span>}
           <strong>{lastName}</strong>
         </span>
-        <span className="tm-org-role">{!current ? PREVIEW_LEVEL_LABEL[member.level] : member.level === 3 ? member.label : LEVEL_LABEL[member.level]}</span>
+        <span className="tm-org-role">{"counts" in member ? PREVIEW_LEVEL_LABEL[member.level] : member.level === 3 ? member.label : LEVEL_LABEL[member.level]}</span>
         </span>
       </span>
       <span className="tm-org-person__footer">
       {onExpand && <span className="tm-org-person__period">{expanded ? "− Recolher" : member.level === 5 ? "+ Líderes" : "+ Comerciais"}</span>}
-      {!current && member.level === 3 && member.name !== member.label &&
+      {"counts" in member && member.level === 3 && member.name !== member.label &&
         <span className="tm-org-person__period">{member.label}</span>}
       {current && showSituations && <span className="tm-org-person__meta">
         <span className="tm-org-person__situation">
@@ -220,9 +238,20 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
     staleTime: 60_000,
     retry: false,
   });
-  const hierarchy = useMemo<TeamHierarchyArea<ChartMember>[]>(() => preview
-    ? buildPreviewHierarchy(simulation.data) : buildTeamHierarchy(members, matches),
-    [preview, simulation.data, members, matches]);
+  const peerView = !preview && !user.isAdmin && user.role === "supervisor";
+  const peers = useQuery({
+    queryKey: ["commercial-peers", user.funcional, members.map(m => m.id)],
+    queryFn: ({signal}) => fetchCommercialPeers(signal),
+    enabled: peerView && members.length > 0,
+    refetchInterval: peerView ? 60_000 : false,
+    retry: 1,
+  });
+  const hierarchy = useMemo<TeamHierarchyArea<ChartMember>[]>(() => {
+    if (preview) return buildPreviewHierarchy(simulation.data);
+    if (peerView) return buildCommercialHierarchy(
+      members.filter(m => m.employeeId === Number(user.funcional)), peers.data ?? []);
+    return buildTeamHierarchy(members, matches);
+  }, [preview, simulation.data, peerView, user.funcional, peers.data, members, matches]);
   const visibleHierarchy = useMemo(() => focus ? hierarchy.filter((area) => area.key === focus.area).map((area) => ({
     ...area, coordinations: focus.coordination === undefined ? area.coordinations : area.coordinations.filter((coordination) => coordination.key === focus.coordination),
   })) : hierarchy, [hierarchy, focus]);
@@ -243,7 +272,7 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
     catch { return "pattern"; }
   });
   const [exportOpen, setExportOpen] = useState(false);
-  const [networkSelection, setNetworkSelection] = useState<{ member: ChartMember; kind: TeamNetworkKind } | null>(null);
+  const [networkSelection, setNetworkSelection] = useState<{ member: TeamMember | PreviewMember; kind: TeamNetworkKind } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [autoFit, setAutoFit] = useState(Boolean(focus));
   const [fitRevision, setFitRevision] = useState(0);
@@ -266,7 +295,7 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
     anchorRef.current = null;
     dragRef.current = null;
     setPanning(false);
-    setAutoFit(preview || Boolean(focus));
+    setAutoFit(preview || peerView || Boolean(focus));
     setExpanded(new Set(focus && preview ? [String(focus.area), ...(focus.coordination == null ? [] : [`${focus.area}-${focus.coordination}`])] : []));
     setZoom(1);
     setFitRevision((current) => current + 1);
@@ -274,7 +303,7 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
       viewportRef.current.scrollLeft = 0;
       viewportRef.current.scrollTop = 0;
     }
-  }, [focus, preview]);
+  }, [focus, preview, peerView]);
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
@@ -369,12 +398,12 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
     });
   };
   const person = (member: ChartMember) => (
-    <PersonCard key={member.id} member={member} context={!preview && !matchIds.has(member.id)} showSituations={showSituations} showPortfolio={showPortfolio} onSelect={onSelect}
+    <PersonCard key={member.id} member={member} context={!preview && !peerView && !matchIds.has(member.id)} showSituations={showSituations} showPortfolio={showPortfolio && !("readOnly" in member)} onSelect={onSelect}
       totals={managerCounts.get(member.id)}
       expanded={preview && member.level !== 3 ? expanded.has(member.id) : undefined}
       onExpand={preview && member.level !== 3 ? () => toggleBranch(member.id) : undefined}
       counts={"counts" in member ? member.counts : networkById.get(member.id)} network={preview ? simulation.data : network.data} networkLoading={!preview && network.isPending}
-      onNetwork={(kind, trigger) => { networkTriggerRef.current = trigger; setNetworkSelection({ member, kind }); }} />
+      onNetwork={(kind, trigger) => { if ("readOnly" in member) return; networkTriggerRef.current = trigger; setNetworkSelection({ member, kind }); }} />
   );
   const areaLabel = (area: typeof hierarchy[number]) => (
     <button type="button" className="tm-org-area-label tm-org-region-trigger"
@@ -388,16 +417,16 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
 
   const renderArea = (area: typeof hierarchy[number]) => (
     <section className="tm-org-area" key={area.key} aria-label={area.label}>
-      <div className="tm-org-root">
+      {!peerView && <div className="tm-org-root">
         {areaLabel(area)}
         {area.managers.length ? area.managers.map(person) : <UnavailableManager level={5} />}
-      </div>
+      </div>}
       {(!preview || expanded.has(String(area.key))) && area.coordinations.length > 0 && (
-        <ul className="tm-org-branches" aria-label={`Equipes de ${area.label}`}>
+        <ul className={peerView ? "tm-org-branches tm-org-peers" : "tm-org-branches"} aria-label={`Equipes de ${area.label}`}>
           {area.coordinations.map((coordination) => (
             <li className="tm-org-branch" key={coordination.key}>
               <div className="tm-org-branch__head">
-                {coordinationLabel(area, coordination)}
+                {peerView ? <h3>{coordination.label}</h3> : coordinationLabel(area, coordination)}
                 {coordination.managers.length ? coordination.managers.map(person) : <UnavailableManager level={4} />}
               </div>
               {(!preview || expanded.has(`${area.key}-${coordination.key}`)) && coordination.members.length > 0 && (
@@ -425,11 +454,13 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
         <button type="button" className="tm-org-control tm-org-preview" aria-pressed={preview} onClick={onTogglePreview}>
           <CalendarDays size={16} aria-hidden="true" />{preview ? "Voltar à estrutura atual" : "Prévia 2027"}
         </button>
-        {preview && <span className="tm-org-preview-label" role="status">Prévia 2027 · Simulação</span>}
         {preview && <button type="button" className="tm-org-control tm-org-terra-toggle"
           title={terraAction} aria-label={terraAction} onClick={() => setShowTerra(value => !value)}>
-          {showTerra ? <EyeOff size={15} /> : <Eye size={15} />}
+          {showTerra ? <EyeOff size={19} /> : <Eye size={19} />}
         </button>}
+        {peerView && (peers.isLoading || peers.isError) && <span className="tm-org-peer-note" role="status">
+          {peers.isError ? "Não foi possível atualizar os colegas." : "Carregando equipe…"}
+        </span>}
         {visibleHierarchy.length > 0 && <>
         {preview && <button type="button" className="tm-org-control" aria-pressed={allOpen}
           onClick={() => { setAutoFit(true); setExpanded(new Set(allOpen ? [] : branches)); }}>
@@ -462,8 +493,8 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
         onPointerDown={startPan} onPointerMove={movePan} onPointerUp={endPan} onPointerCancel={endPan}
         onLostPointerCapture={() => { dragRef.current = null; setPanning(false); }}>
         <div className="tm-org-stage" style={{ width: geometry.width * zoom, height: geometry.height * zoom + 112 }}>
-        <div className={`tm-org-canvas ${!focus && !preview ? "tm-org-canvas--overview" : ""}`} ref={canvasRef} style={{ transform: `scale(${zoom})`, left }}>
-          {!visibleHierarchy.length ? null : !focus && !preview ? <>
+        <div className={`tm-org-canvas ${!focus && !preview && !peerView ? "tm-org-canvas--overview" : ""}`} ref={canvasRef} style={{ transform: `scale(${zoom})`, left }}>
+          {!visibleHierarchy.length ? null : !focus && !preview && !peerView ? <>
             <section className="tm-org-overview-level" aria-label="Gerentes de gestão">
               <h2 className="tm-org-level-title">Ger. Gestão</h2>
               <p className="tm-org-level-hint">Selecione a faixa vermelha para abrir o organograma da região.</p>

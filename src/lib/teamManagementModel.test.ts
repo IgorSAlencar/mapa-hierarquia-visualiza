@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { filterTeamMembers, vacationSegments } from "./teamManagementModel.ts";
+import { absenceSegments, filterTeamMembers, vacationSegments } from "./teamManagementModel.ts";
 import type { TeamEvent, TeamMember } from "./teamManagementApi.ts";
 const event = (
   id: string,
@@ -24,6 +24,21 @@ const event = (
   cancelledAt: null,
   cancelledBy: null,
   cancellationReason: null,
+});
+test("calendar uses effective periods across leave types, returns and leap days", () => {
+  const events = [
+    event("a","licenca","2023-12-20"),
+    event("b","ferias","2024-02-29","2024-03-14"),
+    { ...event("c","ativo","2024-03-02"), cancelledAt:"2024-03-01" },
+    event("d","afastado","2024-03-05"),
+    event("e","ativo","2024-03-10"),
+  ];
+  assert.deepEqual(absenceSegments(events, 2024).map(e => [e.status,e.start,e.end]), [
+    ["licenca","2024-01-01","2024-02-28"],
+    ["ferias","2024-02-29","2024-03-04"],
+    ["afastado","2024-03-05","2024-03-09"],
+  ]);
+  assert.deepEqual(vacationSegments(events, 2024).map(e => e.eventId), ["b"]);
 });
 test("vacation calendar clips across years and stops at early return", () => {
   const segments = vacationSegments(

@@ -1,6 +1,6 @@
 import type { TeamEvent, TeamMember } from "./teamManagementApi";
 
-export type TeamView = "overview" | "organogram" | "absences" | "former";
+export type TeamView = "overview" | "organogram" | "absences" | "calendar" | "former";
 export type TeamScope = {
   area?: number;
   coordination?: number;
@@ -57,6 +57,16 @@ export function vacationSegments(
   events: TeamEvent[],
   year: number,
 ): VacationSegment[] {
+  return absenceSegments(events, year)
+    .filter(entry => entry.status === "ferias")
+    .map(({ employeeId, eventId, start, end, indefinite }) => ({ employeeId, eventId, start, end, indefinite }));
+}
+export interface AbsenceSegment extends VacationSegment {
+  status: Exclude<TeamEvent["status"], "ativo">;
+  actualStart: string;
+  actualEnd: string | null;
+}
+export function absenceSegments(events: TeamEvent[], year: number): AbsenceSegment[] {
   if (!Number.isInteger(year) || year < 1900 || year > 9998)
     throw new Error("Informe um ano entre 1900 e 9998.");
   const first = `${year}-01-01`,
@@ -67,7 +77,7 @@ export function vacationSegments(
     if (!byEmployee.has(event.employeeId)) byEmployee.set(event.employeeId, []);
     byEmployee.get(event.employeeId)!.push(event);
   }
-  const segments: VacationSegment[] = [];
+  const segments: AbsenceSegment[] = [];
   for (const [employeeId, entries] of byEmployee) {
     entries.sort(
       (a, b) =>
@@ -81,18 +91,18 @@ export function vacationSegments(
     );
     for (let i = 0; i < effective.length; i++) {
       const entry = effective[i];
-      if (entry.status !== "ferias") continue;
+      if (entry.status === "ativo") continue;
       const next = effective[i + 1];
-      const end = [
-        entry.end || last,
-        next ? dayBefore(next.start) : last,
-        last,
-      ].sort()[0];
+      const actualEnd = next && (!entry.end || next.start <= entry.end) ? dayBefore(next.start) : entry.end;
+      const end = actualEnd && actualEnd < last ? actualEnd : last;
       const start = entry.start < first ? first : entry.start;
       if (end >= start)
         segments.push({
           employeeId,
           eventId: entry.id,
+          status: entry.status,
+          actualStart: entry.start,
+          actualEnd,
           start,
           end,
           indefinite: !entry.end && !next,

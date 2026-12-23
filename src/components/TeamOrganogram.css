@@ -16,7 +16,9 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 11px 18px;
+  min-height: 44px;
+  padding: 0 18px;
+  line-height: 1;
   border: 1px solid #e6dce0;
   border-radius: 24px;
   background: #fff;
@@ -25,6 +27,7 @@
   font-size: 14px;
   font-weight: 600;
 }
+.tm-org-back > span { text-box: trim-both cap alphabetic; }
 .tm-org-back:hover { background: #fff1f4; border-color: #cc092f; }
 .tm-org-message {
   height: 100%;
@@ -53,7 +56,6 @@
 }
 .tm-org-controls > * { flex: none; }
 .tm-org-empty { position: absolute; inset: 0; text-align: center; }
-.tm-org-preview-label { font-size: 13px; color: #9d1531; font-weight: 650; }
 @media (max-width: 680px) {
   .tm-org-back { left: 8px; padding-inline: 12px; }
   .tm-org-controls { right: 8px; max-width: calc(100% - 114px); }
@@ -77,27 +79,38 @@
 .tm-org-control[aria-pressed="true"] { background: #fff1f4; border-color: #cf8495; }
 .tm-org-control.tm-org-preview { color: #fff; background: #b71938; border-color: #b71938; }
 .tm-org-control.tm-org-preview:hover { background: #97132e; }
-.tm-org-control.tm-org-terra-toggle { padding: 0; width: 34px; min-height: 34px; justify-content: center; color: #806971; }
+.tm-org-control.tm-org-terra-toggle { padding: 0; width: 44px; justify-content: center; }
 .tm-org-manager-count {
   position: absolute;
-  top: 77px;
+  /* Center on the 92px name panel, independently of the portfolio footer. */
+  top: calc(18px + 92px / 2);
+  transform: translateY(-50%);
   right: 14px;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
   border-radius: 50%;
-  border: 1px solid #efc9d1;
-  background: #fff1f4;
+  border: 1px solid #f3dce1;
+  background: #fcf0f3;
   color: #97132e;
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 1;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   cursor: help;
 }
+.tm-org-manager-count > span {
+  display: block;
+  text-align: center;
+  text-box: trim-both cap alphabetic;
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: 0;
+}
 .tm-org-manager-count:is(:hover, :focus-visible) { outline: 2px solid #b52a42; outline-offset: 2px; }
-.tm-org-person:has(.tm-org-manager-count) .tm-org-person__content { width: calc(100% - 22px); }
-.tm-org-person:has(.tm-org-manager-count) .tm-org-person__content::before { right: -54px; }
+.tm-org-person:has(.tm-org-manager-count) .tm-org-person__content { width: calc(100% - 28px); }
+.tm-org-person:has(.tm-org-manager-count) .tm-org-person__content::before { right: -60px; }
 .tm-org-zoom-controls { gap: 0; padding: 0 4px; }
 .tm-org-zoom-controls button { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; }
 .tm-org-zoom-controls button:disabled { opacity: 0.35; cursor: default; }
@@ -239,6 +252,12 @@
 .tm-org-person__copy { display: flex; flex: none; flex-direction: column; align-items: flex-start; gap: 6px; width: 100%; transform-origin: left center; }
 .tm-org-person__open { display: block; width: 100%; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
 .tm-org-person__open:focus-visible { outline: 2px solid #b52a42; outline-offset: 6px; border-radius: 8px; }
+.tm-org-peer-note { color:#6e5962; font-size:13px; font-weight:550; }
+.tm-org-peers > .tm-org-branch { padding-top:0; }
+.tm-org-peers > .tm-org-branch::before,.tm-org-peers > .tm-org-branch::after { display:none; }
+.tm-org-peers .tm-org-person__open:disabled { opacity:1; cursor:default; }
+.tm-org-peers .tm-org-person__open:disabled .tm-org-person__content::before { border-color:#eee7e9; box-shadow:3px 5px 10px #34202a0b; }
+.tm-org-peers .tm-org-person__open:enabled .tm-org-person__content::before { border:2px solid #b71938; }
 .tm-org-person__footer { display: flex; align-items: flex-start; min-height: 32px; width: calc(100% + 20px); margin-top: 10px; padding-right: 112px; }
 .tm-org-person--no-portfolio .tm-org-person__footer { padding-right: 0; }
 .tm-org-person__meta { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; }

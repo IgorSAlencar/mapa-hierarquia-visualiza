@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { getTeamSeat, updateTeamSeat, updateTeamSeats } from "../repositories/teamSeatRepository.js";
 import { ApiError, sendApiError } from "../domain/apiError.js";
 import { getTeamNetwork, getTeamNetworkDetails, getTeamPreview2027 } from "../repositories/teamNetworkRepository.js";
 import {
@@ -9,6 +10,8 @@ import {
   teamVacationPeriod,
   getTeamMember,
   listTeam,
+  listCommercialPeers,
+  listPeerVacations,
   saveTeamSituation,
 } from "../repositories/teamManagementRepository.js";
 
@@ -59,6 +62,12 @@ router.get(
     res.json(await teamVacationPeriod(req.query.inicio, Number(req.query.diasCorridos))),
   ),
 );
+router.get("/calendario/pares", handle(async (req, res) => {
+  res.json(await listPeerVacations(req.user, Number(req.query.ano)));
+}));
+router.get("/organograma/pares", handle(async (req, res) => {
+  res.json(await listCommercialPeers(req.user));
+}));
 router.get(
   "/organograma/previa-2027",
   handle(async (req, res) => res.json(await getTeamPreview2027(req.user))),
@@ -75,6 +84,18 @@ router.get(
   "/organograma/rede/:id/:kind",
   handle(async (req, res) => res.json(await getTeamNetworkDetails(req.user, req.params.id, req.params.kind))),
 );
+router.get("/sedes", handle(async (req, res) => {
+  res.json(await getTeamSeat(req.user, null, true));
+}));
+router.put("/sedes", handle(async (req, res) => {
+  res.json(await updateTeamSeats(req.user, req.body?.changes));
+}));
+router.get("/:id/sede", handle(async (req, res) => {
+  res.json(await getTeamSeat(req.user, req.params.id, req.query.agencias === "1"));
+}));
+router.put("/:id/sede", handle(async (req, res) => {
+  res.json(await updateTeamSeat(req.user, req.params.id, req.body));
+}));
 router.get(
   "/:id",
   handle(async (req, res) =>

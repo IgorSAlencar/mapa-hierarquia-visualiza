@@ -51,13 +51,13 @@ export default function TeamOrganogramExportDialog({ open, onOpenChange, getScen
           <DialogDescription>Inclui toda a hierarquia aberta, inclusive os cartões fora da área visível. Preserva o fundo e a exibição das situações.</DialogDescription>
         </DialogHeader>
         <div className="tm-org-export-options">
-          <label>Papel<SelectField aria-label="Tamanho do papel" value={paper} disabled={busy}
+          <label>Papel<SelectField accent="brand" aria-label="Tamanho do papel" value={paper} disabled={busy}
             onValueChange={(value) => setPaper(value as PaperSize)}
             options={[{ value: "A4", label: "A4" }, { value: "A3", label: "A3" }]} /></label>
-          <label>Orientação<SelectField aria-label="Orientação da página" value={orientation} disabled={busy}
+          <label>Orientação<SelectField accent="brand" aria-label="Orientação da página" value={orientation} disabled={busy}
             onValueChange={(value) => setOrientation(value as PaperOrientation)}
             options={[{ value: "landscape", label: "Paisagem" }, { value: "portrait", label: "Retrato" }]} /></label>
-          <label>Arquivo<SelectField aria-label="Formato de exportação" value={format} disabled={busy} onValueChange={setFormat}
+          <label>Arquivo<SelectField accent="brand" aria-label="Formato de exportação" value={format} disabled={busy} onValueChange={setFormat}
             options={[{ value: "jpeg", label: "JPEG · alta resolução" }, { value: "pdf", label: "PDF · pronto para imprimir" }, { value: "pptx", label: "PowerPoint · editável" }]} /></label>
         </div>
         <div className="tm-org-export-preview">

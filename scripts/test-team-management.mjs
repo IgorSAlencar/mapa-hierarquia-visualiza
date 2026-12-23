@@ -1,3 +1,4 @@
+import { chooseSelectValue } from "./ui-select.mjs";
 // Real HTTP -> authorization -> SQL Server -> UI in a disposable database.
 // Production-qualified SQL is redirected to this database through a test-only
 // DB-module adapter. No runtime flags or authentication bypass are shipped.
@@ -116,6 +117,11 @@ try {
       SELECT 100+n,100000+n,N'Teste Exportação '+CAST(n AS nvarchar(3)),NULL
       FROM (VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9),(10),(11)) ids(n);
   `);
+  await isolatedPool.request().batch(`
+    CREATE TABLE dbo.TB_COORD_AG_IGOR(COD_AG varchar(20), NOME_AG varchar(100), LATITUDE float, LONGITUDE float);
+    INSERT dbo.TB_COORD_AG_IGOR VALUES ('28','Bilac',-21,-50),('300','Iacri',-22,-51);
+    ${["GA","COORDENADOR","SUP"].map(name => `ALTER TABLE dbo.TB_COORD_${name} ADD COD_AG varchar(20), NOME_AG varchar(100), LAT float, LON float;`).join("\n")}
+  `);
   const migrations = await Promise.all(
     ["10_gestao_equipe.sql", "11_gestao_equipe_periodo_indeterminado.sql"].map(
       async (file) =>
@@ -224,6 +230,44 @@ try {
   await call("coord", "/periodo-ferias?inicio=2026-12-24&diasCorridos=5", null, null, 422);
   await pool.request().query("INSERT INTO MESU..TB_DIA_UTIL VALUES ('2026-12-28',1)");
   const all = await call("admin");
+  const directory = await call("sup", "/organograma/pares");
+  assert.deepEqual(directory.items.map(m => m.key).sort((a,b) => a-b),
+    [21,31,32,...Array.from({length:12},(_,i) => 100+i)]);
+  for (const item of directory.items) {
+    assert.deepEqual(Object.keys(item).sort(), ["areaKey","coordinationKey","key","label","level","name"]);
+    assert.equal(item.coordinationKey,21);
+  }
+  await call("coord", "/organograma/pares", null, null, 403);
+  const peerId = all.items.find(m => m.key === 31 && m.level === 3).id;
+  await call("sup", "/" + peerId, null, null, 404);
+  await call("sup", "/" + peerId + "/sede", {code:"28",previous:null}, null, 403, "PUT");
+  for (const [role, code, table] of [["sup",30001,"SUP"],["coord",20001,"COORDENADOR"],["ga",10001,"GA"]]) {
+    const path = "/" + all.items.find(m => m.employeeId === code).id + "/sede";
+    const info = await call(role, path + "?agencias=1");
+    assert.equal(info.agencies.length, 2);
+    if (role === "sup") {
+      await call("coord", path);
+      await call("ga", path);
+    }
+    await call(role, path, {code:"999",previous:null}, null, 409, "PUT");
+    assert.deepEqual(await call(role, path, {code:"28",previous:null}, null, 200, "PUT"), {code:"28",name:"Bilac"});
+    await call("admin", path, {code:"300",previous:null}, null, 409, "PUT");
+    await call("admin", path, {code:"300",previous:"28"}, null, 200, "PUT");
+    const saved = await isolatedPool.request().query(`SELECT COD_AG,NOME_AG,LAT,LON FROM dbo.TB_COORD_${table} WHERE COD_FUNC=${code}`);
+    assert.deepEqual(saved.recordset, [{COD_AG:"300",NOME_AG:"Iacri",LAT:-22,LON:-51}]);
+  }
+  const changeFor = employeeId => ({ id: all.items.find(m => m.employeeId === employeeId).id, code:"28",previous:"300" });
+  const changes = [changeFor(30001),changeFor(20001)];
+  await call("sup","/sedes",null,null,403);
+  await call("sup","/sedes",{changes:[changes[0]]},null,403,"PUT");
+  await call("coord","/sedes",{changes:[changes[0], changeFor(30002)]},null,403,"PUT");
+  await call("ga","/sedes",{changes:[changes[0],{...changes[1],previous:null}]},null,409,"PUT");
+  const beforeBatch = await call("coord","/sedes");
+  assert.equal(beforeBatch.seats.find(s => s.id === changes[0].id).code,"300");
+  assert.equal(beforeBatch.seats.some(s => s.id === changeFor(30002).id),false);
+  assert.equal((await call("coord","/sedes",{changes},null,200,"PUT")).updated,2);
+  const afterBatch = await call("admin","/sedes");
+  assert.ok(changes.every(c => afterBatch.seats.find(s => s.id === c.id).code === "28"));
   const durationMember = all.items.find((m) => m.employeeId === 30002);
   const durationSaved = await call("admin", `/${durationMember.id}/situacoes`, {
     status: "ferias", start: "2026-11-27", end: "2030-01-01", calendarDays: 5,
@@ -339,10 +383,18 @@ try {
   assert.equal(saved.member.situation.status, "ferias");
   assert.equal(saved.events[0].authorId, Number(users.coord.funcional));
   const firstVacationId = saved.events[0].id;
+  const peerCalendar = "/calendario/pares?ano=" + day(0).slice(0,4);
+  await call("coord", peerCalendar, null, null, 403);
+  const peerRows = (await call("sup", peerCalendar)).items;
+  assert.equal(peerRows.length, 14);
+  assert.ok(peerRows.every(row => Object.keys(row).sort().join() === "label,name,periods"));
+  const peerVacation = rows => rows.find(row => row.name === members[0].name).periods;
+  assert.deepEqual(peerVacation(peerRows), [{ start: day(0), end: day(14) }]);
   const overriding = await call("coord", `/${members[0].id}/situacoes`, {
     status: "afastado", start: day(0), end: day(1),
   }, saved.member.version, 201);
   assert.equal(overriding.member.situation.status, "afastado");
+  assert.deepEqual(peerVacation((await call("sup", peerCalendar)).items), []);
   const overridingId = overriding.events.find((entry) => entry.status === "afastado").id;
   saved = await call("coord", `/${members[0].id}/situacoes/${overridingId}`, null, overriding.member.version, 200, "DELETE");
   assert.equal(saved.member.situation.status, "ferias", "deleting the current event recalculates the prior situation");
@@ -358,6 +410,7 @@ try {
   assert.equal(saved.member.situation.status, "ativo");
   assert.ok(saved.events[0].cancelledAt);
   const cancelledEventId = saved.events[0].id;
+  assert.deepEqual(peerVacation((await call("sup", peerCalendar)).items), []);
   const deletionPath = `/${members[0].id}/situacoes/${cancelledEventId}`;
   await call(null, deletionPath, null, saved.member.version, 401, "DELETE");
   await call("sup", deletionPath, null, saved.member.version, 403, "DELETE");
@@ -708,9 +761,7 @@ try {
     await page.keyboard.press("Escape");
     await calendar("Fim").waitFor({ state: "hidden" });
     await page.setViewportSize({ width: 1440, height: 1080 });
-    await dialog
-      .getByLabel("Situação", { exact: false })
-      .selectOption("licenca");
+    await chooseSelectValue(page, dialog.getByLabel("Situação", { exact: true }), "licenca");
     await pickDate("Fim", day(44), day(30));
     await dateButton("Fim").click();
     await calendar("Fim")
@@ -1041,7 +1092,7 @@ try {
       .getByRole("heading", { name: "Jornada do funcionário", exact: true })
       .waitFor();
     await page.getByRole("button", { name: "Atualizar situação", exact: true }).click();
-    await dialog.getByRole("combobox").selectOption("ferias");
+    await chooseSelectValue(page, dialog.getByRole("combobox"), "ferias");
     await dialog.getByRole("radio", { name: "Informar dias corridos", exact: true }).check();
     await dialog.getByRole("spinbutton", { name: /Dias corridos/ }).fill("5");
     await dialog.getByRole("textbox", { name: /Observação/ }).fill("Férias próprias pela interface");

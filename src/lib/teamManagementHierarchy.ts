@@ -1,9 +1,21 @@
-import type { TeamMember, TeamNetworkCounts, TeamPreview2027 } from "./teamManagementApi";
+import type { CommercialPeer, TeamMember, TeamNetworkCounts, TeamPreview2027 } from "./teamManagementApi";
 export interface TeamHierarchyFocus { area: number; coordination?: number }
 
 type HierarchyMember = Pick<TeamMember, "id" | "name" | "level" | "label" | "areaKey" | "areaLabel" | "coordinationKey" | "coordinationLabel" | "endedAt">;
 export interface PreviewMember extends HierarchyMember {
   counts: TeamNetworkCounts;
+}
+export type DirectoryMember = HierarchyMember & { readOnly: true; key: number };
+
+export function buildCommercialHierarchy(own: TeamMember[], directory: CommercialPeer[]) {
+  const people: (TeamMember | DirectoryMember)[] = [...own];
+  for (const [index, peer] of directory.entries()) {
+    const parent = own.find(m => m.areaKey === peer.areaKey && m.coordinationKey === peer.coordinationKey);
+    if (!parent) continue;
+    people.push({ ...peer, id: `peer-${peer.level}-${peer.key}-${index}`, readOnly: true, endedAt: null,
+      areaLabel: parent.areaLabel, coordinationLabel: parent.coordinationLabel });
+  }
+  return buildTeamHierarchy(people, people);
 }
 
 export interface TeamHierarchyCoordination<T = TeamMember> {

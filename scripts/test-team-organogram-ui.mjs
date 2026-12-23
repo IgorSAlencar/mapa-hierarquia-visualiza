@@ -57,13 +57,42 @@ try {
       if (event.data?.type === "organogram-print-test") window.__organogramPrintedHtml = event.data.html;
     });
   });
+  let seatWrites = 0;
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/sedes")) {
+      if (route.request().method() === "PUT") {
+        seatWrites++;
+        const {changes} = route.request().postDataJSON();
+        assert.deepEqual(changes.map(c => c.id).sort(), ["100","300"]);
+        assert.ok(changes.every(c => c.previous === "28" && c.code === "300"));
+        return route.fulfill({json:{updated:2}});
+      }
+      return route.fulfill({json:{seats:items.map(m=>({id:m.id,code:"28",name:"Bilac"})),
+        agencies:[{code:"28",name:"Bilac"},{code:"300",name:"Iacri"}]}});
+    }
+    if (url.pathname.endsWith("/sede")) {
+      const agencies = [{code:"28",name:"Bilac"}, {code:"300", name:"Iacri"}];
+      if (route.request().method() === "PUT") {
+        assert.deepEqual(route.request().postDataJSON(), {code:"300", previous:"28"});
+        return route.fulfill({json:agencies[1]});
+      }
+      return route.fulfill({json:{seat:agencies[0], agencies:url.searchParams.get("agencias")==="1" ? agencies : []}});
+    }
     const data = { date: "2026-12-02", generatedAt: "2026-12-02T12:00:00Z", items };
     if (url.pathname === "/api/auth/me")
       return route.fulfill({ json: { user: { funcional: "100", nome: "Gabriela Santos", email: null,
         role: "admin", isAdmin: true, scope: null } } });
     if (url.pathname === "/api/gestao-equipe") return route.fulfill({ json: data });
+    if (url.pathname === "/api/gestao-equipe/exportacao") {
+      const events = [
+        [300,"ferias","2026-12-01","2026-12-15"], [301,"licenca","2026-11-20","2026-12-05"],
+        [302,"afastado","2026-12-27",null], [302,"ativo","2027-01-03",null],
+        [100,"ferias","2026-12-11","2026-12-23"], [200,"licenca","2026-12-14","2026-12-16"],
+        [400,"afastado","2026-12-06","2026-12-09"], [401,"ferias","2026-12-19","2026-12-31"],
+      ].map(([employeeId,status,start,end], i) => ({ employeeId,status,start,end,id:String(i),revision:1 }));
+      return route.fulfill({ json: { ...data, events } });
+    }
     if (url.pathname === "/api/gestao-equipe/organograma/previa-2027") {
       return route.fulfill({ json: { period: 202611, snapshot: "2026-12-06", storesAvailable: true,
         items: [{ code: "12", agencies: 1, pas: 1, stores: 1, hierarchy: previewHierarchy }] } });
@@ -101,7 +130,119 @@ try {
     return route.fulfill({ json: {} });
   });
   await page.goto(`${origin}/equipe`);
+  await page.getByRole("button", {name:"Expandir painel lateral"}).waitFor();
+  assert.equal(await page.locator(".tm-sidebar").evaluate(el => el.offsetWidth), 76);
+  const checkAccount = async target => {
+    await page.locator(target).click();
+    const account = page.getByRole("dialog");
+    await account.getByRole("button", {name:"Alterar sede"}).waitFor();
+    assert.match(await account.locator(".tm-person-card").innerText(), /Gabriela Santos/i);
+    await page.keyboard.press("Escape");
+    await account.waitFor({state:"hidden"});
+  };
+  await checkAccount(".tm-account .tm-avatar");
+  const checkSidebar = async (label) => {
+    const trigger = page.getByRole("combobox", { name:label, exact:true });
+    await trigger.waitFor();
+    const position = () => page.evaluate(() => {
+      const { x, y, width } = document.querySelector(".tm-sidebar").getBoundingClientRect();
+      return { x, y, width, scroll: window.scrollY };
+    });
+    const before = await position();
+    await trigger.click();
+    await page.getByRole("listbox").waitFor();
+    assert.deepEqual(await position(), before, "opening " + label);
+    await page.keyboard.press("Escape");
+    await page.getByRole("listbox").waitFor({state:"hidden"});
+    assert.deepEqual(await position(), before, "closing " + label);
+  };
+  await page.locator(".tm-table tbody tr").first().waitFor();
+  await checkSidebar("Filtrar por situação");
+  await page.evaluate(() => window.scrollTo(0, 280));
+  assert.ok(await page.evaluate(() => window.scrollY > 0));
+  await checkSidebar("Filtrar por cargo");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.getByRole("button", {name:"Expandir painel lateral"}).click();
+  await page.waitForFunction(() => document.querySelector(".tm-sidebar").offsetWidth === 250);
+  await page.getByRole("button", {name:"Calendário",exact:true}).click();
+  await page.locator(".tc-block").first().waitFor();
+  assert.equal(await page.locator("button.tc-id").count(), items.length);
+  assert.equal(await page.locator(".tc-block.ferias").count(), 3);
+  await page.screenshot({path:"tmp/calendar-team.png"});
+  const periodButton = page.locator(".tc-period");
+  const picker = page.getByRole("dialog", {name:"Escolher período"});
+  await periodButton.click();
+  await picker.getByRole("button", {name:"Escolher ano, 2026"}).click();
+  await picker.getByRole("button", {name:"2027", exact:true}).click();
+  await picker.getByRole("button", {name:"Fevereiro"}).click();
+  assert.equal(await periodButton.innerText(), "Fevereiro 2027");
+  assert.equal(await page.locator(".tc-head .tc-track b").count(), 28);
+  await page.getByRole("button", {name:"Hoje",exact:true}).click();
+  const areaFilter = page.getByLabel("Região de gestão", {exact:true});
+  const teamFilter = page.getByLabel("Região Comercial 3", {exact:true});
+  await chooseSelectValue(page, areaFilter, "1");
+  assert.equal(await page.locator("button.tc-id").count(), items.length);
+  await chooseSelectValue(page, teamFilter, "1-11");
+  assert.deepEqual(await page.locator(".tc-name strong").allTextContents(), ["Ana Moura","Pedro Souza","Ricardo Almeida"]);
+  await page.getByRole("button", {name:"Meses",exact:true}).click();
+  await page.locator(".tc-month").first().waitFor();
+  await periodButton.click();
+  await picker.getByRole("button", {name:"2027",exact:true}).click();
+  assert.equal(await periodButton.innerText(), "2027");
+  await page.getByRole("button", {name:"Hoje",exact:true}).click();
+  assert.equal(await page.locator("button.tc-id").count(), 3);
+  await chooseSelectValue(page, areaFilter, "all");
+  assert.equal(await teamFilter.getAttribute("data-select-value"), "all");
+  assert.equal(await page.locator("button.tc-id").count(), items.length);
+  await page.screenshot({path:"tmp/calendar-year.png", animations:"disabled"});
+  await page.getByLabel("Buscar no calendário").fill("Luiza");
+  await checkAccount(".tm-account strong");
+  await page.getByRole("button", {name:"Luiza Carvalho, Dezembro, 5 dias"}).click();
+  await page.getByRole("button", {name:"Próximo mês"}).click();
+  assert.equal(await page.locator(".tc-block").innerText(), "2");
+  await page.getByRole("button",{name:"Recolher painel lateral"}).click();
+  await page.waitForFunction(() => document.querySelector(".tm-sidebar").offsetWidth === 76);
+  await chooseSelectValue(page, page.getByLabel("Nível do gerente"), "3");
+  await chooseSelectValue(page, page.getByLabel("Ausências no período"), "ferias");
+  await page.locator(".tc .tm-empty").waitFor();
+  await page.getByRole("button",{name:"Expandir painel lateral"}).click();
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize({width:1440,height:1080});
   await page.getByRole("button", { name: "Visão geral", exact: true }).click();
+  await chooseSelectValue(page, page.getByLabel("Filtrar por situação", {exact:true}), "ferias");
+  await chooseSelectValue(page, page.getByLabel("Filtrar por cargo", {exact:true}), "3");
+  assert.equal(await page.locator(".tm-table tbody tr").count(), 1);
+  await page.locator(".tm-clear").click();
+  await page.getByRole("button",{name:"Gerenciar sedes"}).click();
+  const batch = page.locator(".tm-batch");
+  await batch.locator("tbody tr").first().waitFor();
+  assert.equal(await batch.locator("tbody tr").count(),items.length);
+  assert.deepEqual(await batch.locator("th").allTextContents(), ["Gerente","Sede atual","Nova sede"]);
+  assert.equal(await batch.locator(".tm-batch-person small").first().innerText(), "Centro");
+  assert.ok(await batch.locator("th:not(:first-child),td:last-child").evaluateAll(cells =>
+    cells.every(cell => getComputedStyle(cell).textAlign === "center")));
+  for (const name of ["Ana Moura","Gabriela Santos"]) {
+    await batch.getByRole("button",{name:"Nova sede de "+name}).click();
+    await page.locator(".tm-batch-picker input").fill("iac");
+    await page.getByRole("option",{name:/Iacri/}).click();
+  }
+  assert.ok(await batch.locator("td:nth-child(2)").evaluateAll(cells =>
+    cells.every(cell => getComputedStyle(cell).textAlign === "left")));
+  assert.deepEqual(await batch.locator("tbody tr").first().locator(".tm-batch-agency").allTextContents(), ["28 - Bilac","300 - Iacri"]);
+  await page.screenshot({path:"tmp/team-seats.png",animations:"disabled"});
+  await batch.getByLabel("Filtrar gerentes e sedes").fill("Ana Moura");
+  assert.equal(await batch.locator("tbody tr").count(),1);
+  await batch.getByRole("button",{name:"Revisar alterações"}).click();
+  assert.equal(await batch.locator("tbody tr").count(),2);
+  assert.equal(seatWrites,0);
+  await page.screenshot({path:"tmp/team-seats-review.png",animations:"disabled"});
+  await batch.getByRole("button",{name:"Voltar à edição"}).click();
+  await batch.getByRole("button",{name:"Revisar alterações"}).click();
+  assert.equal(seatWrites,0);
+  await batch.getByRole("button",{name:"Confirmar 2 alterações"}).click();
+  await batch.waitFor({state:"hidden"});
+  assert.equal(seatWrites,1);
   assert.equal(await page.getByRole("button", { name: "Minha equipe", exact: true }).count(), 0);
   await page.getByLabel("Buscar funcionário, funcional ou região", { exact: true }).fill("Ana Moura");
   assert.equal(await page.locator(".tm-table tbody tr").count(), 1);
@@ -156,14 +297,46 @@ try {
   await page.screenshot({ path: "tmp/team-organogram-overview-desktop.png", fullPage: true, animations: "disabled" });
   await page.getByRole("button", { name: "Abrir organograma de São Paulo", exact: true }).click();
   const managerBadges = page.locator(".tm-org-manager-count");
-  assert.deepEqual(await managerBadges.allTextContents(), ["16", "2", "14"]);
+  assert.ok(await page.locator(".tm-org-back").evaluate(button => {
+    const center = element => {
+      const box = element.getBoundingClientRect();
+      return box.top + box.height / 2;
+    };
+    return ["svg", "span"].every(tag => Math.abs(center(button.querySelector(tag)) - center(button)) < 1);
+  }), "back arrow and label are vertically centered");
+  assert.deepEqual(await managerBadges.allTextContents(), ["18", "2", "14"]);
   await managerBadges.first().hover();
-  await page.getByRole("tooltip").filter({ hasText: "2 · Comercial 3" }).waitFor();
+  const breakdown = page.getByRole("tooltip").locator("tbody");
+  const checkManagerFont = async () => {
+    const font = await page.locator(".tm-org-person__name").first().evaluate(el => getComputedStyle(el).fontFamily);
+    const cells = page.locator(".tm-org-manager-tooltip :is(th, td):visible");
+    await cells.first().waitFor();
+    assert.ok(await cells.evaluateAll((elements, expected) =>
+      elements.length > 0 && elements.every(el => getComputedStyle(el).fontFamily === expected), font));
+  };
+  await breakdown.waitFor();
+  await checkManagerFont();
+  assert.deepEqual(await breakdown.locator("th, td").allTextContents(), ["Comercial 3", "2", "Comercial 1", "16"]);
   await page.getByRole("button", { name: "Prévia 2027", exact: true }).click();
   await page.getByText("Rafael Terra", { exact: true }).waitFor();
-  assert.deepEqual(await managerBadges.allTextContents(), ["1", "1"]);
+  assert.deepEqual(await managerBadges.allTextContents(), ["3", "2"]);
+  for (const badge of await managerBadges.all()) {
+    const aligned = await badge.evaluate(element => {
+      const card = element.closest(".tm-org-person");
+      const panel = card.querySelector(".tm-org-person__content").getBoundingClientRect();
+      const circle = element.getBoundingClientRect();
+      const digits = element.querySelector("span").getBoundingClientRect();
+      const centered = Math.abs(digits.left + digits.width / 2 - circle.left - circle.width / 2) < 1
+        && Math.abs(digits.top + digits.height / 2 - circle.top - circle.height / 2) < 1;
+      return centered && Math.abs(circle.top + circle.height / 2 - panel.top - panel.height / 2) < 1
+        && circle.left > panel.right && circle.right < card.getBoundingClientRect().right;
+    });
+    assert.ok(aligned, "manager count is centered inside the card and clear of the name");
+  }
   await managerBadges.first().hover();
-  await page.getByRole("tooltip").filter({ hasText: "1 · Gerentes seniores" }).waitFor();
+  await breakdown.filter({ hasText: "Gerente sênior" }).waitFor();
+  await checkManagerFont();
+  assert.deepEqual(await breakdown.locator("th, td").allTextContents(), ["Gerente sênior", "1", "Gerente líder", "1", "Gerente comercial", "1"]);
   await page.getByRole("button", { name: "Ocultar Rafael Terra Junqueira" }).click();
   assert.equal(await page.getByText("Rafael Terra", { exact: true }).count(), 0);
   assert.equal(await managerBadges.count(), 1);
@@ -181,7 +354,7 @@ try {
   assert.equal(await page.locator(".tm-org-person__situation").count(), 0);
   const simulated = page.locator(".tm-org-person--regional");
   assert.equal(await simulated.locator(".tm-org-manager-count").count(), 0);
-  assert.equal(await managerBadges.count(), 3);
+  assert.deepEqual(await managerBadges.allTextContents(), ["3", "2", "1"]);
   assert.match(await simulated.locator(".tm-org-person__name").innerText(), /Sofia\s+Lima/i);
   assert.equal(await simulated.locator(".tm-org-person__period").textContent(), "Comercial 001");
   assert.deepEqual(await simulated.locator(".tm-org-network__value").allTextContents(), ["1", "1", "1"]);
@@ -418,8 +591,15 @@ try {
   await ana.click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("heading", { name: "Jornada do funcionário", exact: true }).waitFor();
+  await dialog.getByRole("button", {name:"Alterar sede"}).click();
+  await dialog.getByLabel("Buscar agência sede").fill("iac");
+  await dialog.getByRole("button", {name:/300.*Iacri/}).click();
+  await dialog.getByRole("button", {name:"Salvar sede"}).click();
+  await dialog.getByText("300 · Iacri", {exact:true}).waitFor();
   await dialog.getByRole("button", { name: "Atualizar situação", exact: true }).click();
   await dialog.getByRole("heading", { name: "Atualizar situação", exact: true }).waitFor();
+  await chooseSelectValue(page, dialog.getByRole("combobox", {name:"Situação"}), "licenca");
+  assert.equal(await dialog.getByRole("combobox", {name:"Situação"}).getAttribute("data-select-value"), "licenca");
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Voltar", exact: true }).click();
@@ -574,6 +754,52 @@ try {
   await page.getByText("Nenhum funcionário vinculado nesta hierarquia.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Voltar", exact: true }).click();
   await page.getByRole("button", { name: "Organograma", exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", {name:"Férias e ausências",exact:true}).count(), 1);
+  items = [person(300, "Ana Moura", 3, 1, 11, "Centro")];
+  await page.route("**/api/gestao-equipe/organograma/pares", route => route.fulfill({json:{items:[
+    {name:"Ricardo Almeida",level:4,key:11,areaKey:1,coordinationKey:11,label:"Capital"},
+    {name:"Pedro Souza",level:3,key:301,areaKey:1,coordinationKey:11,label:"Jardins"},
+  ]}}));
+  await page.route("**/api/auth/me", route => route.fulfill({json:{user:{
+    funcional:"300", nome:"Ana Moura", role:"supervisor", isAdmin:false, scope:null,
+  }}}));
+  await page.reload();
+  await page.getByRole("heading", {name:"Minha jornada",exact:true}).waitFor();
+  await page.getByRole("heading", {name:"Minha situação",exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Gerenciar sedes"}).count(),0);
+  assert.equal(await page.getByRole("button", {name:"Férias e ausências",exact:true}).count(), 0);
+  assert.equal(await page.getByRole("button", {name:"Calendário",exact:true}).count(), 1);
+  await page.route("**/api/gestao-equipe/calendario/pares?*", route => route.fulfill({json:{items:[
+    {name:"Pedro Souza",label:"Jardins",periods:[{start:"2026-12-03",end:"2026-12-12"}]},
+    {name:"João Lima",label:"Norte",periods:[]},
+  ]}}));
+  await page.getByRole("button",{name:"Calendário",exact:true}).click();
+  const peerLine = page.locator(".tc-line").filter({hasText:"Pedro Souza"});
+  await peerLine.waitFor();
+  await page.mouse.move(0, 0);
+  const ownRow = page.locator(".tc-line.tc-own");
+  assert.equal(await ownRow.count(), 1);
+  assert.match(await ownRow.innerText(), /Ana Moura.*|ANA MOURA/);
+  assert.equal(await ownRow.locator(".tc-id").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(255, 241, 244)");
+  assert.equal(await page.locator(".tc-filters").count(),0);
+  assert.equal(await page.locator(".tc-id:disabled").count(),2);
+  assert.equal(await peerLine.locator(".tc-total").innerText(),"10");
+  await peerLine.locator(".tc-block").click({force:true});
+  assert.equal(await page.getByRole("dialog").count(),0);
+  await page.getByRole("button",{name:"Meses",exact:true}).click();
+  assert.equal(await peerLine.locator(".tc-month strong").innerText(),"10");
+  assert.equal(await ownRow.locator(".tc-month").count(), 12);
+  await page.locator("button.tc-id:enabled").click();
+  await page.getByRole("dialog").getByRole("button",{name:"Alterar sede"}).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({state:"hidden"});
+  await page.getByRole("button", {name:"Organograma",exact:true}).click();
+  await page.locator(".tm-org-peers .tm-org-person__open:disabled").first().waitFor();
+  assert.equal(await page.locator(".tm-org-person").count(), 3);
+  assert.equal(await page.locator(".tm-org-person__open:disabled").count(), 2);
+  assert.equal(await page.locator(".tm-org-person:has(button:disabled) .tm-org-network").count(), 0);
+  await page.getByRole("button", {name:/Abrir jornada de Ana Moura/}).click();
+  await page.getByRole("dialog").getByRole("button",{name:"Alterar sede"}).waitFor();
   assert.deepEqual(errors, []);
   console.log("Organogram desktop UI: background toggle, A4/A3 JPEG and editable PowerPoint downloads, preview, print flow, four-column teams, zoom/pan, journey, back navigation and no browser errors passed.");
 } finally {

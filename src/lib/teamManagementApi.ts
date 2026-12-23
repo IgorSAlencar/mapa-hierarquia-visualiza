@@ -122,6 +122,35 @@ export const fetchTeam = (former: boolean, signal?: AbortSignal) =>
   }));
 export const fetchTeamMember = (id: string, signal?: AbortSignal) =>
   request<TeamDetail>(`/${id}`, { signal }).then(formatDetailLabels);
+export type CommercialPeer = Pick<TeamMember, "key" | "areaKey" | "coordinationKey" | "name" | "label"> & { level: 3 | 4 };
+export const fetchCommercialPeers = async (signal?: AbortSignal) => {
+  const { items } = await request<{ items: CommercialPeer[] }>("/organograma/pares", { signal });
+  return items.map(item => ({ ...item, label: formatHierarchyLabel(item.label) }));
+};
+export type TeamAgency = { code: string; name: string };
+export type TeamSeat = { code: string | null; name: string | null };
+export const fetchTeamSeats = (signal?: AbortSignal) =>
+  request<{ seats: (TeamSeat & { id: string })[]; agencies: TeamAgency[] }>("/sedes", { signal });
+export const saveTeamSeats = (changes: {id:string; code:string; previous:string | null}[]) =>
+  request<{updated:number}>("/sedes", {
+    method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({changes}),
+  });
+export const fetchTeamSeat = (id: string, list: boolean, signal?: AbortSignal) =>
+  request<{ seat: TeamSeat; agencies: TeamAgency[] }>(`/${id}/sede?agencias=${list ? 1 : 0}`, { signal });
+export const saveTeamSeat = (id: string, code: string, previous: string | null) =>
+  request<TeamAgency>(`/${id}/sede`, {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code, previous }),
+  });
+interface PeerCalendarRow {
+  name: string;
+  label: string;
+  periods: { start: string; end: string | null }[];
+}
+export async function fetchPeerVacations(year: number, signal?: AbortSignal) {
+  const { items } = await request<{ items: PeerCalendarRow[] }>(`/calendario/pares?ano=${year}`, { signal });
+  return items.map(row => ({ ...row, label: formatHierarchyLabel(row.label) }));
+}
 export const fetchTeamNetwork = (signal?: AbortSignal) =>
   request<TeamNetwork>("/organograma/rede", { signal });
 export const fetchTeamPreview2027 = (signal?: AbortSignal) =>

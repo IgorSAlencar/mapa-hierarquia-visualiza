@@ -182,6 +182,74 @@ async function read(user, { id, former = false } = {}) {
   });
   return { date: today, items, events };
 }
+// Only for read-only projections. The server derives the branch from the session.
+async function commercialBranch(user) {
+  if (user?.isAdmin || user?.role !== "supervisor" || !Number.isInteger(Number(user.funcional)) || Number(user.funcional) <= 0)
+    throw new ApiError("Consulta exclusiva do gerente comercial.", { status: 403 });
+  await synchronize();
+  const request = pool.request();
+  const scope = teamScope(request, user, "me");
+  const branch = `v.FIM_EM_UTC IS NULL AND v.COD_FUNC<>@scopeActor
+      AND v.CHAVE_COORDENACAO>0 AND v.CHAVE_GERENCIA_AREA>0
+      AND EXISTS (
+        SELECT 1 FROM TESTE.dbo.TB_EQUIPE_VINCULO me
+        WHERE me.FIM_EM_UTC IS NULL AND me.NIVEL=3 AND ${scope}
+          AND me.CHAVE_GERENCIA_AREA=v.CHAVE_GERENCIA_AREA
+          AND me.CHAVE_COORDENACAO=v.CHAVE_COORDENACAO
+      )`;
+  return { request, branch };
+}
+
+export async function listPeerVacations(user, year) {
+  if (!Number.isInteger(year) || year < 1900 || year > 9998) throw new ApiError("Ano inválido.");
+  const { request, branch } = await commercialBranch(user);
+  request.input("year", sql.Int, year);
+  // Resolve returns and replacements before projecting vacation dates only.
+  const { recordset } = await request.query(`
+    WITH peers AS (
+      SELECT v.ID, v.COD_FUNC, v.DESCRICAO, e.NOME
+      FROM TESTE.dbo.TB_EQUIPE_VINCULO v
+      JOIN TESTE.dbo.TB_EQUIPE_FUNCIONARIO e ON e.COD_FUNC=v.COD_FUNC
+      WHERE v.NIVEL=3 AND ${branch}
+    ), revisions AS (
+      SELECT p.COD_FUNC, s.INICIO, s.FIM, s.SITUACAO,
+        ROW_NUMBER() OVER (PARTITION BY p.COD_FUNC,s.INICIO ORDER BY s.REVISAO DESC,s.REGISTRADO_EM_UTC DESC,s.ID DESC) AS rn
+      FROM peers p JOIN TESTE.dbo.TB_EQUIPE_SITUACAO s ON s.VINCULO_ID=p.ID AND s.COD_FUNC=p.COD_FUNC
+      WHERE NOT EXISTS (SELECT 1 FROM TESTE.dbo.TB_EQUIPE_CANCELAMENTO c WHERE c.SITUACAO_ID=s.ID)
+    ), effective AS (
+      SELECT *, LEAD(INICIO) OVER (PARTITION BY COD_FUNC ORDER BY INICIO) AS nextStart FROM revisions WHERE rn=1
+    ), vacations AS (
+      SELECT COD_FUNC, INICIO, CASE WHEN nextStart IS NOT NULL AND (FIM IS NULL OR nextStart<=FIM)
+        THEN DATEADD(day,-1,nextStart) ELSE FIM END AS lastDay
+      FROM effective WHERE SITUACAO='ferias'
+    )
+    SELECT p.COD_FUNC, p.NOME, p.DESCRICAO, f.INICIO, f.lastDay
+    FROM peers p LEFT JOIN vacations f ON f.COD_FUNC=p.COD_FUNC
+      AND f.INICIO<=DATEFROMPARTS(@year,12,31) AND (f.lastDay IS NULL OR f.lastDay>=DATEFROMPARTS(@year,1,1))
+    ORDER BY p.NOME,p.COD_FUNC,p.DESCRICAO,f.INICIO`);
+  const people = new Map();
+  for (const row of recordset) {
+    if (!people.has(row.COD_FUNC)) people.set(row.COD_FUNC, { name: row.NOME, label: row.DESCRICAO, periods: [] });
+    const person = people.get(row.COD_FUNC);
+    const start = date(row.INICIO);
+    if (start && !person.periods.some(period => period.start === start))
+      person.periods.push({ start, end: date(row.lastDay) });
+  }
+  return { items: [...people.values()] };
+}
+
+export async function listCommercialPeers(user) {
+  const { request, branch } = await commercialBranch(user);
+  const { recordset } = await request.query(`
+    SELECT v.NIVEL AS level, v.CHAVE AS [key], e.NOME AS name, v.DESCRICAO AS label,
+      v.CHAVE_GERENCIA_AREA AS areaKey, v.CHAVE_COORDENACAO AS coordinationKey
+    FROM TESTE.dbo.TB_EQUIPE_VINCULO v
+    JOIN TESTE.dbo.TB_EQUIPE_FUNCIONARIO e ON e.COD_FUNC=v.COD_FUNC
+    WHERE v.NIVEL IN (3,4) AND ${branch}
+    ORDER BY v.NIVEL DESC, e.NOME, v.CHAVE`);
+  return { items: recordset };
+}
+
 export async function listTeam(user, former) {
   await synchronize();
   const { date, items } = await read(user, { former });
