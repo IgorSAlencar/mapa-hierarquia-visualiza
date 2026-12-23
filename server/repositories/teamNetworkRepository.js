@@ -22,9 +22,22 @@ export async function getTeamPreview2027(user, selection = null, now = new Date(
     });
   }
 
-  const result = await request.query(`
+  const start = Date.now();
+  let stage = "conexao/compilacao";
+  const timings = {};
+  const progress = ({ message }) => {
+    if (!message.startsWith("preview27/")) return;
+    stage = message.slice(10);
+    timings[stage] = Date.now() - start;
+  };
+  request.on?.("info", progress);
+  let result;
+  try {
+    result = await request.query(`
     SET NOCOUNT ON;
+    RAISERROR('preview27/referencias', 10, 1) WITH NOWAIT;
     ${networkReferenceSql}
+    RAISERROR('preview27/hierarquia', 10, 1) WITH NOWAIT;
     SELECT TRY_CONVERT(bigint, p.Cod_ag) AS COD_AG, LTRIM(RTRIM(p.Nome_ag)) AS agencyName,
       p.CHAVE_GERENCIA_SENIOR AS areaKey, p.DESC_GERENCIA_SENIOR AS areaRegion,
       p.NOME_GERENTE_SENIOR AS areaName,
@@ -36,15 +49,17 @@ export async function getTeamPreview2027(user, selection = null, now = new Date(
     CREATE UNIQUE CLUSTERED INDEX IX_Preview ON #Preview(COD_AG);
 
     -- One parent agency per unit. The snapshot supplies no hierarchy keys here.
-    SELECT r.TIPO, r.COD, MIN(r.NOME) AS nome, MIN(p.COD_AG) AS COD_AG
+    RAISERROR('preview27/agencias-pa', 10, 1) WITH NOWAIT;
+    SELECT r.TIPO, r.COD, ${kind === "PA" ? "MIN(r.NOME) AS nome," : ""} MIN(p.COD_AG) AS COD_AG
     INTO #Units FROM PADE.dbo.ESTRUTURA_REDES r
     JOIN #Preview p ON p.COD_AG = TRY_CONVERT(bigint, CASE WHEN r.TIPO = 'AG' THEN r.COD ELSE r.COD_AG END)
     WHERE r.DT_DATA = @Snapshot AND r.TIPO IN ('AG', 'PA')
       AND (r.DT_ENCERRAMENTO IS NULL OR r.DT_ENCERRAMENTO > @Snapshot)
     GROUP BY r.TIPO, r.COD;
 
+    RAISERROR('preview27/lojas', 10, 1) WITH NOWAIT;
     SELECT s.CHAVE_LOJA, MIN(p.COD_AG) AS COD_AG,
-      MIN(NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(200), s.NOME_LOJA))), N'')) AS nome,
+      ${kind === "BE" ? "MIN(NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(200), s.NOME_LOJA))), N'')) AS nome," : ""}
       CASE WHEN MAX(CASE WHEN LTRIM(RTRIM(s.TIPO_POSTO)) = N'Tradicional' THEN 1 ELSE 0 END) = 1
         THEN N'Tradicional' ELSE N'Ilha' END AS storeType
     INTO #Stores FROM DATALAKE..DL_BRADESCO_EXPRESSO s
@@ -54,6 +69,7 @@ export async function getTeamPreview2027(user, selection = null, now = new Date(
         WHERE i.PERIODO = @networkPeriod AND i.QTD_ATIVOS > 0 AND i.CHAVE_LOJA = s.CHAVE_LOJA)
     GROUP BY s.CHAVE_LOJA OPTION (MAX_GRANT_PERCENT = 1);
 
+    RAISERROR('preview27/totais', 10, 1) WITH NOWAIT;
     SELECT CONVERT(varchar(19), @Snapshot, 120) AS snapshot, @StoresAvailable AS storesAvailable;
     SELECT p.*, CONVERT(varchar(50), p.COD_AG) AS agencyCode,
     ${kind === "BE" ? `
@@ -64,18 +80,28 @@ export async function getTeamPreview2027(user, selection = null, now = new Date(
       FROM #Preview p JOIN #Units r ON r.COD_AG = p.COD_AG AND r.TIPO = 'PA'
     ` : `
       CONVERT(varchar(50), p.COD_AG) AS code, p.agencyName AS name,
-      units.agencies, units.pas, stores.total AS activeStores, stores.traditional AS traditionalStores,
-      stores.total - stores.traditional AS islandStores
+      ISNULL(units.agencies, 0) AS agencies, ISNULL(units.pas, 0) AS pas,
+      ISNULL(stores.total, 0) AS activeStores, ISNULL(stores.traditional, 0) AS traditionalStores,
+      ISNULL(stores.total - stores.traditional, 0) AS islandStores
       FROM #Preview p
-      OUTER APPLY (SELECT COUNT(CASE WHEN TIPO = 'AG' THEN 1 END) AS agencies,
-        COUNT(CASE WHEN TIPO = 'PA' THEN 1 END) AS pas FROM #Units u WHERE u.COD_AG = p.COD_AG) units
-      OUTER APPLY (SELECT COUNT(*) AS total, COUNT(CASE WHEN storeType = N'Tradicional' THEN 1 END) AS traditional
-        FROM #Stores s WHERE s.COD_AG = p.COD_AG) stores
+      LEFT JOIN (SELECT COD_AG, COUNT(CASE WHEN TIPO = 'AG' THEN 1 END) AS agencies,
+        COUNT(CASE WHEN TIPO = 'PA' THEN 1 END) AS pas FROM #Units GROUP BY COD_AG) units ON units.COD_AG = p.COD_AG
+      LEFT JOIN (SELECT COD_AG, COUNT(*) AS total, COUNT(CASE WHEN storeType = N'Tradicional' THEN 1 END) AS traditional
+        FROM #Stores GROUP BY COD_AG) stores ON stores.COD_AG = p.COD_AG
     `}
     -- Filter after deduplication so a unit cannot change parent between summary and detail.
     WHERE 1=1 ${kind === "AG" ? "AND units.agencies > 0" : ""} ${filters.join(" ")}
     ORDER BY name, code;
-  `);
+    `);
+  } catch (error) {
+    console.error("[previa-2027]", { stage, code: error.code, number: error.number, line: error.lineNumber, elapsedMs: Date.now() - start, startedAtMs: timings });
+    throw error;
+  } finally {
+    request.off?.("info", progress);
+  }
+  if (Date.now() - start >= 5000 || process.env.DEBUG_PREVIEW_2027 === "1") {
+    console.info("[previa-2027]", { elapsedMs: Date.now() - start, startedAtMs: timings });
+  }
   const [meta] = result.recordsets[0];
   const rows = result.recordsets[1];
   if (!selection) return { period, ...meta, items: rows.map(row => ({

@@ -163,7 +163,7 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
     queryFn: ({ signal }) => fetchTeamPreview2027(signal),
     enabled: preview,
     staleTime: 60_000,
-    retry: 1,
+    retry: false,
   });
   const hierarchy = useMemo<TeamHierarchyArea<ChartMember>[]>(() => preview
     ? buildPreviewHierarchy(simulation.data) : buildTeamHierarchy(members, matches),
