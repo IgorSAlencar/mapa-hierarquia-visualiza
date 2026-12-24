@@ -1,5 +1,5 @@
 import type { OrganogramPage, OrganogramScene, SceneShape, SceneText } from "./teamOrganogramScene";
-import { fitOrganogramPage, organogramSvg, paperMillimeters, xmlEscape } from "./teamOrganogramScene";
+import { fitOrganogramPage, ORGANOGRAM_SLIDE, organogramSvg, paperMillimeters, xmlEscape } from "./teamOrganogramScene";
 
 export const ORGANOGRAM_DPI = 300;
 
@@ -102,10 +102,10 @@ function nativeGeometry(shape: SceneShape) {
   return `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="l" t="t" r="r" b="b"/><a:pathLst><a:path w="100000" h="100000" fill="none">${path}</a:path></a:pathLst></a:custGeom>`;
 }
 
-export async function buildOrganogramPowerPoint(scene: OrganogramScene, page: OrganogramPage, template: ArrayBuffer, backgroundPng?: Uint8Array) {
+export async function buildOrganogramPowerPoint(scene: OrganogramScene, template: ArrayBuffer, backgroundPng?: Uint8Array) {
   const { default: JSZip } = await import("jszip");
   const zip = await JSZip.loadAsync(template);
-  const fit = fitOrganogramPage(scene, page), emu = (value: number) => Math.round(value * fit.scale * 36000);
+  const fit = fitOrganogramPage(scene, ORGANOGRAM_SLIDE), emu = (value: number) => Math.round(value * fit.scale * 36000);
   const shapeXml = (element: SceneShape | SceneText, index: number) => {
     const x = Math.round(fit.x * 36000) + emu(element.x), y = Math.round(fit.y * 36000) + emu(element.y);
     const w = Math.max(1, emu(element.w)), h = Math.max(1, emu(element.h));
@@ -125,7 +125,7 @@ export async function buildOrganogramPowerPoint(scene: OrganogramScene, page: Or
   const root = `<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>`;
   zip.file("ppt/slides/slide1.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld xmlns:a="${DRAWING_NS}" xmlns:r="${REL_NS}" xmlns:p="${PRESENTATION_NS}"><p:cSld name="Organograma"><p:bg><p:bgPr>${bg}<a:effectLst/></p:bgPr></p:bg><p:spTree>${root}${scene.elements.map(shapeXml).join("")}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`);
   const presentation = await zip.file("ppt/presentation.xml")!.async("string");
-  zip.file("ppt/presentation.xml", presentation.replace(/<p:sldSz\b[^>]*\/?\s*>/, `<p:sldSz cx="${Math.round(fit.width * 36000)}" cy="${Math.round(fit.height * 36000)}" type="custom"/>`));
+  zip.file("ppt/presentation.xml", presentation.replace(/<p:sldSz\b[^>]*\/?\s*>/, `<p:sldSz cx="${Math.round(fit.width * 36000)}" cy="${Math.round(fit.height * 36000)}"/>`));
   if (backgroundPng) {
     zip.file("ppt/media/organogram-background.png", backgroundPng);
     const rels = await zip.file("ppt/slides/_rels/slide1.xml.rels")!.async("string");
@@ -133,21 +133,21 @@ export async function buildOrganogramPowerPoint(scene: OrganogramScene, page: Or
     const types = await zip.file("[Content_Types].xml")!.async("string");
     if (!types.includes('Extension="png"')) zip.file("[Content_Types].xml", types.replace("</Types>", '<Default Extension="png" ContentType="image/png"/></Types>'));
   }
-  zip.file("docProps/core.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>Organograma da equipe</dc:title><dc:creator>Gestão de Equipe</dc:creator><dc:description>${page.paper} ${page.orientation}; formas e textos editáveis</dc:description></cp:coreProperties>`);
+  zip.file("docProps/core.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>Organograma da equipe</dc:title><dc:creator>Gestão de Equipe</dc:creator><dc:description>Slide panorâmico 16:9, com formas e textos editáveis</dc:description></cp:coreProperties>`);
   return zip.generateAsync({ type: "blob", mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation", compression: "DEFLATE" });
 }
 
-export async function exportOrganogramPowerPoint(scene: OrganogramScene, page: OrganogramPage) {
+export async function exportOrganogramPowerPoint(scene: OrganogramScene) {
   const response = await fetch(`${import.meta.env.BASE_URL}organogram-blank.pptx`);
   if (!response.ok) throw new Error("Não foi possível carregar o modelo de exportação do PowerPoint.");
   let background: Uint8Array | undefined;
   if (scene.background === "pattern") {
-    const size = paperMillimeters(page);
-    const canvas = await svgCanvas(organogramSvg({ ...scene, elements: [] }, page), size.width / 25.4 * ORGANOGRAM_DPI, size.height / 25.4 * ORGANOGRAM_DPI);
+    const size = ORGANOGRAM_SLIDE;
+    const canvas = await svgCanvas(organogramSvg({ ...scene, elements: [] }, size), size.width / 25.4 * ORGANOGRAM_DPI, size.height / 25.4 * ORGANOGRAM_DPI);
     try { background = new Uint8Array(await (await canvasBlob(canvas, "image/png")).arrayBuffer()); }
     finally { canvas.width = canvas.height = 0; }
   }
-  return buildOrganogramPowerPoint(scene, page, await response.arrayBuffer(), background);
+  return buildOrganogramPowerPoint(scene, await response.arrayBuffer(), background);
 }
 
 export function downloadOrganogram(blob: Blob, filename: string) {

@@ -30,13 +30,16 @@ export type PaperSize = "A4" | "A3";
 export type PaperOrientation = "landscape" | "portrait";
 export interface OrganogramPage { paper: PaperSize; orientation: PaperOrientation }
 
+export const ORGANOGRAM_SLIDE = { width: 338.6666666666667, height: 190.5 }; // 13⅓ × 7½ inches
+type PageDimensions = typeof ORGANOGRAM_SLIDE;
+
 export const xmlEscape = (value: string) => value.replace(/[<>&"']/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" })[c]!);
 export function paperMillimeters(page: OrganogramPage) {
   const [short, long] = page.paper === "A4" ? [210, 297] : [297, 420];
   return page.orientation === "landscape" ? { width: long, height: short } : { width: short, height: long };
 }
-export function fitOrganogramPage(scene: OrganogramScene, page: OrganogramPage) {
-  const paper = paperMillimeters(page);
+export function fitOrganogramPage(scene: OrganogramScene, page: OrganogramPage | PageDimensions) {
+  const paper = "paper" in page ? paperMillimeters(page) : page;
   const scale = Math.min((paper.width - 20) / scene.width, (paper.height - 20) / scene.height);
   return { ...paper, scale, x: (paper.width - scene.width * scale) / 2, y: (paper.height - scene.height * scale) / 2 };
 }
@@ -174,7 +177,7 @@ export function arcSvg(shape: SceneShape) {
   return `M ${shape.x + rx + rx * k} ${shape.y + ry + ry * k} A ${rx} ${ry} 0 1 1 ${shape.x + rx + rx * k} ${shape.y + ry - ry * k}`;
 }
 
-export function organogramSvg(scene: OrganogramScene, page?: OrganogramPage) {
+export function organogramSvg(scene: OrganogramScene, page?: OrganogramPage | PageDimensions) {
   const layout = page ? fitOrganogramPage(scene, page) : { width: scene.width, height: scene.height, x: 0, y: 0, scale: 1 };
   const shapes = scene.elements.map((element, index) => {
     const r = element;

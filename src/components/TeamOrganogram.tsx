@@ -255,6 +255,14 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
   const visibleHierarchy = useMemo(() => focus ? hierarchy.filter((area) => area.key === focus.area).map((area) => ({
     ...area, coordinations: focus.coordination === undefined ? area.coordinations : area.coordinations.filter((coordination) => coordination.key === focus.coordination),
   })) : hierarchy, [hierarchy, focus]);
+  const exportArea = visibleHierarchy.length === 1 ? visibleHierarchy[0] : undefined;
+  const exportCoordination = exportArea?.coordinations.length === 1 ? exportArea.coordinations[0].label : undefined;
+  const exportFilename = [
+    "Organograma",
+    exportArea?.label,
+    exportCoordination === exportArea?.label ? undefined : exportCoordination,
+    preview ? "Prévia 2027" : undefined,
+  ].filter(Boolean).join(" - ");
   const matchIds = useMemo(() => new Set(matches.map((m) => m.id)), [matches]);
   const overviewColumns = hierarchy.map((area) => {
     const count = Math.max(1, area.coordinations.length);
@@ -543,7 +551,7 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
               <button className="tm-btn" onClick={() => void simulation.refetch()}>Tentar novamente</button></>
             : "Nenhuma agência disponível nesta prévia para o seu acesso."}
         </div>}
-      <TeamOrganogramExportDialog open={exportOpen} onOpenChange={setExportOpen} getScene={getScene} />
+      <TeamOrganogramExportDialog open={exportOpen} onOpenChange={setExportOpen} getScene={getScene} suggestedFilename={exportFilename} />
       {networkSelection && <TeamNetworkDialog key={`${networkSelection.member.id}:${networkSelection.kind}`}
         member={networkSelection.member} kind={networkSelection.kind} onClose={() => setNetworkSelection(null)}
         onRestoreFocus={() => networkTriggerRef.current?.focus({ preventScroll: true })} />}
