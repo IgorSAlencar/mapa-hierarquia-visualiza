@@ -225,6 +225,9 @@ body[data-scroll-locked]:has(.tm-sidebar) {
   min-width: 0;
 }
 .tm-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
   min-height: 70px;
   background: #fff;
   border-bottom: 1px solid var(--tm-line);

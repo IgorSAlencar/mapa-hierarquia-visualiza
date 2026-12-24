@@ -146,7 +146,7 @@ try {
     await trigger.waitFor();
     const position = () => page.evaluate(() => {
       const { x, y, width } = document.querySelector(".tm-sidebar").getBoundingClientRect();
-      return { x, y, width, scroll: window.scrollY };
+      return { x, y, width, scroll: window.scrollY, header: document.querySelector(".tm-topbar").getBoundingClientRect().top };
     });
     const before = await position();
     await trigger.click();
@@ -157,6 +157,13 @@ try {
     assert.deepEqual(await position(), before, "closing " + label);
   };
   await page.locator(".tm-table tbody tr").first().waitFor();
+  const checkStickyHeader = async () => {
+    for (const y of [420, 180, 0]) {
+      await page.evaluate(top => window.scrollTo(0, top), y);
+      assert.equal(await page.locator(".tm-topbar").evaluate(el => el.getBoundingClientRect().top), 0);
+    }
+  };
+  await checkStickyHeader();
   await checkSidebar("Filtrar por situação");
   await page.evaluate(() => window.scrollTo(0, 280));
   assert.ok(await page.evaluate(() => window.scrollY > 0));
@@ -164,6 +171,7 @@ try {
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.getByRole("button", {name:"Expandir painel lateral"}).click();
   await page.waitForFunction(() => document.querySelector(".tm-sidebar").offsetWidth === 250);
+  await checkStickyHeader();
   await page.getByRole("button", {name:"Calendário",exact:true}).click();
   await page.locator(".tc-block").first().waitFor();
   assert.equal(await page.locator("button.tc-id").count(), items.length);
