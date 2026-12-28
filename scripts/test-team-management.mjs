@@ -118,9 +118,9 @@ try {
       FROM (VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9),(10),(11)) ids(n);
   `);
   await isolatedPool.request().batch(`
-    CREATE TABLE dbo.TB_COORD_AG_IGOR(COD_AG varchar(20), NOME_AG varchar(100), LATITUDE float, LONGITUDE float);
+    CREATE TABLE dbo.TB_COORD_AG_IGOR(COD_AG int, NOME_AG varchar(100), LATITUDE float, LONGITUDE float);
     INSERT dbo.TB_COORD_AG_IGOR VALUES ('28','Bilac',-21,-50),('300','Iacri',-22,-51);
-    ${["GA","COORDENADOR","SUP"].map(name => `ALTER TABLE dbo.TB_COORD_${name} ADD COD_AG varchar(20), NOME_AG varchar(100), LAT float, LON float;`).join("\n")}
+    ${["GA","COORDENADOR","SUP"].map(name => `ALTER TABLE dbo.TB_COORD_${name} ADD COD_AG ${name === "SUP" ? "varchar(20)" : "int"}, NOME_AG varchar(100), LAT float, LON float;`).join("\n")}
   `);
   const migrations = await Promise.all(
     ["10_gestao_equipe.sql", "11_gestao_equipe_periodo_indeterminado.sql"].map(
@@ -254,7 +254,7 @@ try {
     await call("admin", path, {code:"300",previous:null}, null, 409, "PUT");
     await call("admin", path, {code:"300",previous:"28"}, null, 200, "PUT");
     const saved = await isolatedPool.request().query(`SELECT COD_AG,NOME_AG,LAT,LON FROM dbo.TB_COORD_${table} WHERE COD_FUNC=${code}`);
-    assert.deepEqual(saved.recordset, [{COD_AG:"300",NOME_AG:"Iacri",LAT:-22,LON:-51}]);
+    assert.deepEqual(saved.recordset, [{COD_AG:table === "SUP" ? "300" : 300,NOME_AG:"Iacri",LAT:-22,LON:-51}]);
   }
   const changeFor = employeeId => ({ id: all.items.find(m => m.employeeId === employeeId).id, code:"28",previous:"300" });
   const changes = [changeFor(30001),changeFor(20001)];
@@ -994,10 +994,7 @@ try {
         `Application overflow at ${width}: ${JSON.stringify(overflow)}`,
       );
     }
-    await page
-      .getByRole("button", { name: "Férias e ausências", exact: true })
-      .click();
-    assert.ok((await page.locator(".tm-table tbody tr").count()) >= 3);
+    assert.equal(await page.getByRole("button", { name: "Férias e ausências", exact: true }).count(), 0);
     await page
       .getByRole("button", { name: "Vínculos anteriores", exact: true })
       .click();

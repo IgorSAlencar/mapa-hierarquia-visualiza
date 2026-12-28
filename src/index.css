@@ -1313,3 +1313,20 @@
     padding: 0.45rem 0.125rem;
   }
 }
+
+.municipality-selection-popup .mapboxgl-popup-content {
+  padding: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 6px 18px rgb(15 23 42 / 12%);
+}
+
+.municipality-selection-popup .mapboxgl-popup-close-button {
+  top: 4px;
+  right: 4px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: #475569;
+  font-size: 16px;
+}

@@ -1,6 +1,6 @@
 import type { TeamEvent, TeamMember } from "./teamManagementApi";
 
-export type TeamView = "overview" | "organogram" | "absences" | "calendar" | "former";
+export type TeamView = "overview" | "organogram" | "calendar" | "former";
 export type TeamScope = {
   area?: number;
   coordination?: number;
@@ -32,9 +32,6 @@ export function filterTeamMembers(
       (!scope.region || m.regionKey === scope.region) &&
       (status === "all" || m.situation.status === status) &&
       (level === "all" || String(m.level) === level) &&
-      (view !== "absences" ||
-        m.situation.status !== "ativo" ||
-        m.scheduled.length > 0) &&
       normalized(
         `${m.name} ${m.employeeId} ${m.label} ${m.areaLabel} ${m.coordinationLabel} ${(m.superiors ?? []).map((s) => `${s.name} ${s.region}`).join(" ")}`,
       ).includes(term),

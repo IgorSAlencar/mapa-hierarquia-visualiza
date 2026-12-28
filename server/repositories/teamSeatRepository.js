@@ -34,13 +34,14 @@ export async function getTeamSeat(user, id, list = false) {
   const scope = seatScope(request, user, !id);
   if (id) request.input("id", sql.UniqueIdentifier, id);
   const sources = [...levels].map(([level, [table, key]]) => `
-    SELECT ${level} AS NIVEL, ${key} AS CHAVE, COD_FUNC, COD_AG, NOME_AG FROM TESTE.dbo.${table}`).join(" UNION ALL ");
+    SELECT ${level} AS NIVEL, ${key} AS CHAVE, COD_FUNC, CONVERT(varchar(20), COD_AG) AS COD_AG, NOME_AG
+    FROM TESTE.dbo.${table}`).join(" UNION ALL ");
   const { recordsets } = await request.query(`
     SELECT v.ID AS id, TRIM(t.COD_AG) AS code, TRIM(t.NOME_AG) AS name
     FROM TESTE.dbo.TB_EQUIPE_VINCULO v
     JOIN (${sources}) t ON t.NIVEL=v.NIVEL AND t.CHAVE=v.CHAVE AND t.COD_FUNC=v.COD_FUNC
     WHERE v.FIM_EM_UTC IS NULL AND ${scope} ${id ? "AND v.ID=@id" : ""};
-    ${list ? `SELECT TRIM(COD_AG) AS code, TRIM(NOME_AG) AS name
+    ${list ? `SELECT TRIM(CONVERT(varchar(20), COD_AG)) AS code, TRIM(NOME_AG) AS name
       FROM TESTE.dbo.TB_COORD_AG_IGOR WHERE ${validAgency} ORDER BY TRY_CONVERT(int,COD_AG);` : ""}`);
   const agencies = recordsets[1] ?? [];
   if (!id) return { seats: recordsets[0], agencies };
@@ -80,7 +81,7 @@ async function writeSeats(user, changes, batch) {
       FROM TESTE.dbo.${table} t
       JOIN #targets v ON v.NIVEL=${level} AND v.COD_FUNC=t.COD_FUNC AND v.CHAVE=t.${key}
       JOIN #agencies a ON a.code=v.code
-      WHERE TRIM(t.COD_AG)=v.previous OR (t.COD_AG IS NULL AND v.previous IS NULL);`).join("\n");
+      WHERE TRIM(CONVERT(varchar(20), t.COD_AG))=v.previous OR (t.COD_AG IS NULL AND v.previous IS NULL);`).join("\n");
     const {recordsets} = await request.query(`
       SET NOCOUNT ON;
       SELECT v.ID,v.NIVEL,v.CHAVE,v.COD_FUNC,c.code,c.previous INTO #targets
@@ -88,10 +89,10 @@ async function writeSeats(user, changes, batch) {
       JOIN TESTE.dbo.TB_EQUIPE_VINCULO v ON v.ID=c.id
       WHERE v.FIM_EM_UTC IS NULL AND ${scope};
       SELECT COUNT(*) AS authorized FROM #targets;
-      SELECT TRIM(COD_AG) AS code, TRIM(NOME_AG) AS name, LATITUDE, LONGITUDE
+      SELECT TRIM(CONVERT(varchar(20), COD_AG)) AS code, TRIM(NOME_AG) AS name, LATITUDE, LONGITUDE
       INTO #agencies FROM TESTE.dbo.TB_COORD_AG_IGOR WHERE ${validAgency}
-        AND TRIM(COD_AG) IN (SELECT code FROM #targets)
-      GROUP BY TRIM(COD_AG),TRIM(NOME_AG),LATITUDE,LONGITUDE;
+        AND TRIM(CONVERT(varchar(20), COD_AG)) IN (SELECT code FROM #targets)
+      GROUP BY TRIM(CONVERT(varchar(20), COD_AG)),TRIM(NOME_AG),LATITUDE,LONGITUDE;
       DELETE FROM #agencies WHERE code IN (SELECT code FROM #agencies GROUP BY code HAVING COUNT(*)>1);
       DECLARE @saved TABLE (id uniqueidentifier, code varchar(20), name nvarchar(max));
       ${updates}

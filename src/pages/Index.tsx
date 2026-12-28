@@ -217,6 +217,7 @@ const Index = () => {
   const [heatmapPeriod, setHeatmapPeriod] = useState<number | null>(null);
   const [heatmapData, setHeatmapData] = useState<ProductionHeatmapData | null>(null);
   const [heatmapUf, setHeatmapUf] = useState<string | null>(null);
+  const [returnToTerritoryOnHeatmapExit, setReturnToTerritoryOnHeatmapExit] = useState(false);
   const [heatmapMunicipality, setHeatmapMunicipality] = useState<{ code: string; name: string } | null>(null);
   const [heatmapStateLabel, setHeatmapStateLabel] = useState<string | null>(null);
   const [heatmapStoresPanelExpanded, setHeatmapStoresPanelExpanded] = useState(false);
@@ -578,7 +579,7 @@ const Index = () => {
     setTerritoryMapError(null);
   };
 
-  const handleSelectSection = (section: NavigatorSection | null) => {
+  const handleSelectSection = (section: NavigatorSection | null, returnToTerritory = false) => {
     if (section === 'pade-equipe' && !canOpenPadePanel(user)) return;
     if (section !== 'pade-equipe') {
       setPadeInitialPath([]);
@@ -594,6 +595,7 @@ const Index = () => {
     const leavingComparar = activeSection === 'comparar' && section !== 'comparar';
     const leavingPlanner = activeSection === 'planejar' && section !== 'planejar';
     const leavingHeatmap = activeSection === 'heatmap' && section !== 'heatmap';
+    setReturnToTerritoryOnHeatmapExit(leavingHeatmap && returnToTerritory);
     if (section === 'heatmap' && activeSection !== 'heatmap') {
       setHeatmapMetricId('');
       setHeatmapData(null);
@@ -1097,7 +1099,7 @@ const Index = () => {
             setHeatmapRetryTick((tick) => tick + 1);
           }}
           onBack={() => handleSelectSection(null)}
-          onClose={() => handleSelectSection(null)}
+          onClose={() => handleSelectSection(null, true)}
           sidePanelExpanded={heatmapStoresPanelExpanded}
         />
       )}
@@ -1275,6 +1277,7 @@ const Index = () => {
           fitInitialAgencyScope={!user?.isAdmin}
           initialTerritoryRole={user?.role}
           productionHeatmapActive={activeSection === 'heatmap'}
+          returnToTerritoryOnHeatmapExit={returnToTerritoryOnHeatmapExit}
           productionHeatmapRows={heatmapRows}
           productionHeatmapScale={heatmapScale}
           productionHeatmapMetric={

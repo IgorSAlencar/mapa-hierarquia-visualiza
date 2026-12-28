@@ -997,19 +997,12 @@ export default function TeamManagement() {
         </Link>
         <span className="tm-nav-label">ACOMPANHAMENTO</span>
         <nav id="tm-navigation">
-          {(
-            [
+          {([
               { id: "overview", label: "Visão geral", icon: LayoutDashboard },
               { id: "organogram", label: "Organograma", icon: Network },
-              {
-                id: "absences",
-                label: "Férias e ausências",
-                icon: CalendarDays,
-              },
               { id: "calendar", label: "Calendário", icon: CalendarRange },
               { id: "former", label: "Vínculos anteriores", icon: History },
-            ] as const
-          ).filter(item => !isCommercialManager || item.id !== "absences").map((item) => (
+          ] as const).map((item) => (
             <button
               key={item.id}
               aria-label={item.label}
@@ -1058,9 +1051,7 @@ export default function TeamManagement() {
             <strong>
               {view === "overview"
                 ? "Visão geral"
-                : view === "absences"
-                    ? "Férias e ausências"
-                    : view === "calendar" ? "Calendário" : "Vínculos anteriores"}
+                : view === "calendar" ? "Calendário" : "Vínculos anteriores"}
             </strong>
             {!isCommercialManager && <>
             <ChevronRight size={13} aria-hidden="true" />
@@ -1116,9 +1107,7 @@ export default function TeamManagement() {
               <h1>
                 {former
                   ? "Vínculos anteriores da equipe."
-                  : view === "absences"
-                    ? "Planeje a presença da sua equipe."
-                    : isCommercialManager ? "Minha jornada" : "Sua equipe, de perto."}
+                  : isCommercialManager ? "Minha jornada" : "Sua equipe, de perto."}
               </h1>
               <p>
                 {former
@@ -1305,9 +1294,7 @@ export default function TeamManagement() {
                     <h2>
                       {former
                         ? "Histórico de vínculos"
-                        : view === "absences"
-                          ? "Ausências e programações"
-                          : isCommercialManager ? "Minha situação" : "Gerentes da equipe"}
+                        : isCommercialManager ? "Minha situação" : "Gerentes da equipe"}
                       {(!isCommercialManager || former) && <span className="tm-count">{filtered.length}</span>}
                     </h2>
                     <p>

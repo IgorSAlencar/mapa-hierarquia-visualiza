@@ -778,7 +778,7 @@ try {
   await page.getByText("Nenhum funcionário vinculado nesta hierarquia.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Voltar", exact: true }).click();
   await page.getByRole("button", { name: "Organograma", exact: true }).waitFor();
-  assert.equal(await page.getByRole("button", {name:"Férias e ausências",exact:true}).count(), 1);
+  assert.equal(await page.getByRole("button", {name:"Férias e ausências",exact:true}).count(), 0);
   items = [person(300, "Ana Moura", 3, 1, 11, "Centro")];
   await page.route("**/api/gestao-equipe/organograma/pares", route => route.fulfill({json:{items:[
     {name:"Ricardo Almeida",level:4,key:11,areaKey:1,coordinationKey:11,label:"Capital"},

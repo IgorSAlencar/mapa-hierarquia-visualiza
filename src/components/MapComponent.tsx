@@ -2613,6 +2613,7 @@ interface MapComponentProps {
   initialTerritoryRole?: 'admin' | 'gerente_area' | 'coordenador' | 'supervisor';
   territoryFocusTick?: number;
   productionHeatmapActive?: boolean;
+  returnToTerritoryOnHeatmapExit?: boolean;
   productionHeatmapRows?: ProductionHeatmapRow[];
   productionHeatmapScale?: ProductionQuantileScale;
   productionHeatmapMetric?: ProductionHeatmapMetric | null;
@@ -2895,6 +2896,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   initialTerritoryRole,
   territoryFocusTick = 0,
   productionHeatmapActive = false,
+  returnToTerritoryOnHeatmapExit = false,
   productionHeatmapRows = [],
   productionHeatmapScale = { thresholds: [], ranges: [] },
   productionHeatmapMetric = null,
@@ -2975,6 +2977,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const hierarchyFilter = hierarchyFilterStableRef.current.value;
 
   const mapContainer = useRef<HTMLDivElement>(null);
+  const municipalityPreviewRef = useRef<mapboxgl.Popup | null>(null);
   const map = useRef<mapboxgl.Map | null>(null);
   const mapMarkersRef = useRef(mapMarkers);
   mapMarkersRef.current = mapMarkers;
@@ -4979,6 +4982,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
     plannerResultsPanelExpanded ||
     (statePanelExpanded && !plannerMode) ||
     productionStoresPanelExpanded;
+  const rightMapControlsClass = statePanelExpanded && !plannerMode
+    ? 'right-[calc(min(96vw,420px)+0.75rem)]'
+    : 'right-[calc(min(96vw,480px)+0.75rem)]';
 
   useEffect(() => {
     onProductionStoresPanelExpandedChange?.(productionStoresPanelExpanded);
@@ -5487,8 +5493,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   useEffect(() => {
     let active = true;
     setSqlExpressoMetrics(null);
-    if (!selectedStateUf) {
-      setSqlExpressoMetrics(null);
+    if (!selectedStateUf || productionHeatmapActive) {
       return () => {
         active = false;
       };
@@ -5512,7 +5517,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     return () => {
       active = false;
     };
-  }, [selectedStateUf, selectedMunicipalityIbge]);
+  }, [selectedStateUf, selectedMunicipalityIbge, productionHeatmapActive]);
 
   const clusterClickHandlerRef = useRef<((e: mapboxgl.MapLayerMouseEvent) => void) | null>(null);
   const regionOverlayClickHandlerRef = useRef<((e: mapboxgl.MapLayerMouseEvent) => void) | null>(null);
@@ -5522,7 +5527,10 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
   useEffect(() => {
     municipalityMeshVisibleRef.current = municipalityMeshVisible;
-  }, [municipalityMeshVisible]);
+    if (!municipalityMeshVisible || productionHeatmapActive) {
+      municipalityPreviewRef.current?.remove();
+    }
+  }, [municipalityMeshVisible, productionHeatmapActive]);
 
   useEffect(() => {
     compareSupervisionAreasRef.current = compareSupervisionAreas;
@@ -6153,7 +6161,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
     };
   }, [applyAgencyFetchResult, fitMapToLngLatPoints, loadStoreOverlayPoints, syncOverlayGeoJsonSource]);
 
-  const clearSelectedState = () => {
+  const clearSelectedState = ({ fitBrazil = true }: { fitBrazil?: boolean } = {}) => {
+    municipalityPreviewRef.current?.remove();
     setPopulationScope(null);
     resetAgencyStoreFilterSync();
     const m = map.current;
@@ -6195,12 +6204,16 @@ const MapComponent: React.FC<MapComponentProps> = ({
     setStatePanelMinimized(false);
     setSqlExpressoMetrics(null);
     selectedStateCodeRef.current = null;
-    if (m?.isStyleLoaded()) {
+    if (fitBrazil && m?.isStyleLoaded()) {
       fitMapToBrazilOverview(m, { duration: 650 });
     }
   };
 
-  // Ao sair do mapa de produção: limpa foco/malha e impede abrir Performance comercial.
+  const productionHeatmapTerritoryOriginRef = useRef<{
+    state: GeoJSON.Feature;
+    municipality: GeoJSON.Feature | null;
+    meshVisible: boolean;
+  } | null>(null);
   const wasProductionHeatmapActiveRef = useRef(false);
   useEffect(() => {
     if (productionHeatmapActive) {
@@ -6211,8 +6224,17 @@ const MapComponent: React.FC<MapComponentProps> = ({
     wasProductionHeatmapActiveRef.current = false;
     productionHeatmapPopupRef.current?.remove();
     productionHeatmapPopupRef.current = null;
+    const origin = productionHeatmapTerritoryOriginRef.current;
+    productionHeatmapTerritoryOriginRef.current = null;
+    if (returnToTerritoryOnHeatmapExit && origin && selectStateFeatureRef.current) {
+      clearSelectedState({ fitBrazil: false });
+      setMunicipalityMeshVisible(origin.meshVisible);
+      selectStateFeatureRef.current(origin.state);
+      if (origin.municipality) selectMunicipalityFeatureRef.current?.(origin.municipality);
+      return;
+    }
     clearSelectedState();
-  }, [productionHeatmapActive]);
+  }, [productionHeatmapActive, returnToTerritoryOnHeatmapExit]);
 
   const initializeMap = async () => {
     if (!mapContainer.current) return;
@@ -7030,6 +7052,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           const applyStateSelection = (f: GeoJSON.Feature) => {
             const stateId = resolveStateId(f.properties);
             if (!stateId) return;
+            municipalityPreviewRef.current?.remove();
 
             resetAgencyStoreFilterSyncRef.current();
 
@@ -7205,6 +7228,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           const selectMunicipalityFeature = (feature: GeoJSON.Feature) => {
             const source = m.getSource('selected-municipality') as mapboxgl.GeoJSONSource | undefined;
             if (!source) return;
+            municipalityPreviewRef.current?.remove();
 
             resetAgencyStoreFilterSyncRef.current();
 
@@ -7231,6 +7255,56 @@ const MapComponent: React.FC<MapComponentProps> = ({
           };
 
           selectMunicipalityFeatureRef.current = selectMunicipalityFeature;
+
+          const previewMunicipality = (feature: GeoJSON.Feature, lngLat: mapboxgl.LngLat) => {
+            const uf = selectedStateCodeRef.current;
+            const name = municipalityNameFromProperties(feature.properties);
+            if (!uf || !name) return;
+            const ibge = resolveMunicipalityIbgeCode(feature.properties);
+            if (ibge && !String(ibge).startsWith(UF_TO_IBGE_CODE[uf])) return;
+
+            municipalityPreviewRef.current?.remove();
+            const popup = new mapboxgl.Popup({
+              className: 'municipality-selection-popup',
+              closeOnClick: true,
+              maxWidth: '250px',
+              offset: 12,
+            });
+            const content = document.createElement('div');
+            content.className = 'min-w-[176px] p-3 pr-7 font-sans';
+            const context = document.createElement('p');
+            context.className = 'text-[11px] font-medium text-teal-700';
+            context.textContent = `Município · ${uf}`;
+            const title = document.createElement('p');
+            title.className = 'mt-0.5 break-words text-sm font-semibold leading-snug text-slate-900';
+            title.textContent = name;
+            const select = document.createElement('button');
+            select.type = 'button';
+            select.className = 'mt-2.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700';
+            select.textContent = 'Selecionar';
+            select.setAttribute('aria-label', `Selecionar ${name}`);
+            select.onclick = () => {
+              popup.remove();
+              if (selectedStateCodeRef.current === uf && municipalityMeshVisibleRef.current &&
+                  !productionHeatmapActiveRef.current && !territoryPanelActiveRef.current) {
+                selectMunicipalityFeature(feature);
+              }
+            };
+            content.append(context, title, select);
+            popup.on('close', () => {
+              if (municipalityPreviewRef.current === popup) municipalityPreviewRef.current = null;
+            });
+            municipalityPreviewRef.current = popup;
+            popup.setLngLat(lngLat).setDOMContent(content).addTo(m);
+            const popupElement = popup.getElement();
+            popupElement.querySelector('.mapboxgl-popup-close-button')?.setAttribute('aria-label', 'Fechar prévia do município');
+            popupElement.addEventListener('keydown', (event) => {
+              if (event.key !== 'Escape') return;
+              event.stopPropagation();
+              popup.remove();
+              m.getCanvas().focus();
+            });
+          };
 
           const onMapClick = async (e: mapboxgl.MapMouseEvent) => {
             if (territoryPanelActiveRef.current) return;
@@ -7272,12 +7346,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
                 layers: ['municipalities-context-fill'],
               })[0] as GeoJSON.Feature | undefined;
               if (renderedMunicipality) {
-                selectMunicipalityFeature(
-                  resolveFullMunicipalityFromRenderedHit(
-                    renderedMunicipality,
-                    municipalitiesRawFcRef.current
-                  )
-                );
+                // O handler da camada trata a seleção quando o clique atinge um polígono.
                 return;
               }
             }
@@ -7312,6 +7381,15 @@ const MapComponent: React.FC<MapComponentProps> = ({
             if (!geom || geom.type !== 'Point') return;
             const coords = geom.coordinates as [number, number];
             const cityName = String(city.properties?.name ?? city.properties?.name_pt ?? 'Cidade');
+
+            if (!productionHeatmapActiveRef.current) {
+              const normalizedCity = normalizeText(cityName);
+              const match = municipalitiesRawFcRef.current.features.find((feature) =>
+                normalizeText(municipalityNameFromProperties(feature.properties)) === normalizedCity
+              );
+              if (match) previewMunicipality(match, e.lngLat);
+              return;
+            }
 
             resetAgencyStoreFilterSyncRef.current();
             setSelectedCityLabel(cityName);
@@ -7521,8 +7599,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
                 .addTo(m);
               return;
             }
-            selectMunicipalityFeature(
-              resolveFullMunicipalityFromRenderedHit(direct, municipalitiesRawFcRef.current)
+            previewMunicipality(
+              resolveFullMunicipalityFromRenderedHit(direct, municipalitiesRawFcRef.current),
+              e.lngLat
             );
           };
 
@@ -9939,7 +10018,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           treatmentPanelOpen
             ? 'right-4'
             : rightSidePanelExpanded
-              ? 'right-[calc(min(96vw,480px)+0.75rem)]'
+              ? rightMapControlsClass
               : 'right-4'
         )}
       >
@@ -10062,6 +10141,18 @@ const MapComponent: React.FC<MapComponentProps> = ({
               >
                 <span className="text-xl leading-none">-</span>
               </Button>
+              {territoryState?.presentation !== 'performance' && (
+                <Button
+                  type="button"
+                  size="icon"
+                  onClick={handleResetMapView2d}
+                  title="Vista superior e norte para cima"
+                  aria-label="Reiniciar o mapa para vista 2D de cima, sem rotação"
+                  className="h-10 w-10 rounded-full border border-slate-200/90 bg-white text-slate-600 shadow-sm hover:bg-slate-50 hover:text-slate-900"
+                >
+                  <span className="text-[10px] font-bold leading-none tracking-tight">2D</span>
+                </Button>
+              )}
             </div>
           </div>
         </div>
@@ -10082,7 +10173,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           treatmentPanelOpen
             ? 'right-4'
             : rightSidePanelExpanded
-              ? 'right-[calc(min(96vw,480px)+0.75rem)]'
+              ? rightMapControlsClass
               : 'right-4'
         )}
       >
@@ -10334,16 +10425,6 @@ const MapComponent: React.FC<MapComponentProps> = ({
             <Button
               type="button"
               size="icon"
-              onClick={handleResetMapView2d}
-              title="Vista superior e norte para cima"
-              aria-label="Reiniciar o mapa para vista 2D de cima, sem rotação"
-              className="h-10 w-10 rounded-full border border-slate-200/90 bg-white text-slate-600 shadow-sm hover:bg-slate-50 hover:text-slate-900"
-            >
-              <span className="text-[10px] font-bold leading-none tracking-tight">2D</span>
-            </Button>
-            <Button
-              type="button"
-              size="icon"
               onClick={() => {
                 if (hasMapSelection) {
                   clearSelectedState();
@@ -10476,10 +10557,16 @@ const MapComponent: React.FC<MapComponentProps> = ({
           }}
           population={regionPopulation}
           onClose={clearSelectedState}
+          onBackToState={selectedStateFeature ? () => selectStateFeatureRef.current?.(selectedStateFeature) : undefined}
           onOpenProductivitySheet={() => {
-            if (!selectedStateUf || !selectedStateLabel) return;
+            if (!selectedStateUf || !selectedStateLabel || !selectedStateFeature || !onProductionHeatmapRequest) return;
+            productionHeatmapTerritoryOriginRef.current = {
+              state: selectedStateFeature,
+              municipality: selectedMunicipalityFeature,
+              meshVisible: municipalityMeshVisible,
+            };
             setPopulationScope(null);
-            onProductionHeatmapRequest?.({
+            onProductionHeatmapRequest({
               uf: selectedStateUf, label: selectedStateLabel,
               municipalityCode: selectedMunicipalityIbge == null ? undefined : String(selectedMunicipalityIbge),
               municipalityName: selectedCityLabel ?? undefined,

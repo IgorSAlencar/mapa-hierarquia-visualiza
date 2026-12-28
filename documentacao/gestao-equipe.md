@@ -54,7 +54,6 @@ e cinzas da guideline do projeto, com cores secundárias para as situações.
   As saídas incluem toda a hierarquia aberta,
   independentemente do zoom e da posição da tela, respeitando situações ocultas
   e o fundo escolhido; controles de navegação não entram na saída.
-- **Férias e ausências:** situações não ativas e programações futuras.
 - **Vínculos anteriores:** passagens encerradas, preservadas após a troca do
   responsável na estrutura comercial.
 - **Acompanhar:** situação, períodos, retorno e histórico individual.

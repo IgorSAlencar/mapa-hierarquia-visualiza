@@ -74,18 +74,9 @@ export function buildProductionHeatmapExcelModel(
     'Última transação',
     'Longitude',
     'Latitude',
-    'Chave GA',
-    'Gerência de área',
-    'Gerente de área',
-    'Nome de guerra - GA',
-    'Chave coordenação',
-    'Coordenação',
-    'Coordenador',
-    'Nome de guerra - coordenação',
-    'Chave supervisão',
-    'Supervisão',
-    'Supervisor',
-    'Nome de guerra - supervisão',
+    'Gerente de Gestão',
+    'Gerente Comercial III',
+    'Gerente Comercial',
     ...periodLabels.map((label) => `Produção ${label}`),
   ];
 
@@ -121,18 +112,9 @@ function productionExcelRow(
     excelDate(store.dataUltimaTransacao),
     store.longitude ?? '',
     store.latitude ?? '',
-    nullableText(store.chaveGerenciaArea),
     nullableText(store.descGerenciaArea),
-    nullableText(store.gerenteArea),
-    nullableText(store.gerenteAreaGuerra),
-    nullableText(store.chaveCoordenacao),
     nullableText(store.descCoordenacao),
-    nullableText(store.coordenador),
-    nullableText(store.coordenadorGuerra),
-    nullableText(store.chaveSupervisao),
     nullableText(store.descSupervisao),
-    nullableText(store.supervisor),
-    nullableText(store.supervisorGuerra),
     store.valueM0,
     store.valueM1,
     store.valueM2,
@@ -141,16 +123,23 @@ function productionExcelRow(
 }
 
 export function productionHeatmapExcelFilename(data: ProductionHeatmapStoresExportData): string {
-  const scope = data.scope === 'municipality'
-    ? data.municipalityName || data.municipalityCode || data.uf
-    : data.uf;
-  const safe = `${data.metric.id}_${scope}_${data.period}`
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-zA-Z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .toLowerCase();
-  return `mapa-producao-lojas_${safe || data.period}.xlsx`;
+  const municipality = data.scope === 'municipality'
+    ? data.municipalityName || data.municipalityCode
+    : '';
+  const unit = data.metric.unit === 'currency' ? 'valor' : 'quantidade';
+  const year = Math.trunc(data.period / 100);
+  const month = data.period % 100;
+  const period = Number.isInteger(data.period) && month >= 1 && month <= 12
+    ? new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+      .format(new Date(Date.UTC(year, month - 1, 1)))
+    : String(data.period);
+  const name = ['Mapa de Produção das Lojas', data.metric.label, unit, municipality, data.uf, period]
+    .filter(Boolean)
+    .join(' ')
+    .replace(/[<>:"/\\|?*_\p{Dash_Punctuation}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return `${name}.xlsx`;
 }
 
 export async function exportProductionHeatmapStoresToExcel(
@@ -201,9 +190,10 @@ export async function exportProductionHeatmapStoresToExcel(
   worksheet.autoFilter = { from: { row: headerRowNumber, column: 1 }, to: { row: headerRowNumber, column: lastColumn } };
 
   const widths = [10, 37, 16, 30, 17, 28, 20, 24, 8, 18, 20, 15, 18, 17, 28, 18, 13, 13,
-    14, 24, 24, 20, 18, 24, 24, 25, 18, 24, 24, 24, 18, 18, 18, 18];
+    28, 28, 28, 18, 18, 18, 18];
   widths.forEach((width, index) => { worksheet.getColumn(index + 1).width = width; });
 
+  const productionColumns = model.periodLabels.map((_, offset) => lastColumn - 3 + offset);
   const valueFormat = data.metric.unit === 'currency' ? '"R$" #,##0.00' : '#,##0';
   const lastRow = worksheet.rowCount;
   for (let rowNumber = headerRowNumber + 1; rowNumber <= lastRow; rowNumber += 1) {
@@ -214,7 +204,7 @@ export async function exportProductionHeatmapStoresToExcel(
     row.getCell(5).numFmt = '@';
     row.getCell(7).numFmt = '@';
     row.getCell(16).numFmt = 'dd/mm/yyyy';
-    [31, 32, 33, 34].forEach((column) => {
+    productionColumns.forEach((column) => {
       row.getCell(column).numFmt = valueFormat;
       row.getCell(column).alignment = { vertical: 'middle', horizontal: 'right' };
     });
@@ -225,7 +215,7 @@ export async function exportProductionHeatmapStoresToExcel(
     row.getCell(2).alignment = { vertical: 'middle', wrapText: true };
   }
 
-  [31, 32, 33, 34].forEach((column, offset) => {
+  productionColumns.forEach((column, offset) => {
     worksheet.getCell(headerRowNumber, column).fill = {
       type: 'pattern',
       pattern: 'solid',

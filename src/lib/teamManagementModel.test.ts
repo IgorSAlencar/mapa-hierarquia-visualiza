@@ -143,7 +143,7 @@ test("scope, former employees, accent-insensitive search and superior search mat
     0,
   );
   assert.equal(
-    filterTeamMembers([member], { ...filters, view: "absences" }).length,
+    filterTeamMembers([member], { ...filters, status: "ferias" }).length,
     0,
   );
 });

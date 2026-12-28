@@ -60,6 +60,7 @@ function fixture(metric: (typeof PRODUCTION_HEATMAP_METRICS)[number]): Productio
 
 test('cada um dos 20 indicadores ocupa as quatro colunas mensais sem trocar o indicador', () => {
   assert.equal(PRODUCTION_HEATMAP_METRICS.length, 20);
+  const filenames = new Set<string>();
   for (const metric of PRODUCTION_HEATMAP_METRICS) {
     const data = fixture(metric);
     const model = buildProductionHeatmapExcelModel(data);
@@ -71,8 +72,28 @@ test('cada um dos 20 indicadores ocupa as quatro colunas mensais sem trocar o in
       "Produção out'25",
     ]);
     assert.deepEqual(model.rows[0].slice(-4), [12, 8, 4, 2]);
-    assert.match(productionHeatmapExcelFilename(data), new RegExp(metric.id.toLowerCase()));
+    const unit = metric.unit === 'currency' ? 'valor' : 'quantidade';
+    const filename = productionHeatmapExcelFilename(data);
+    assert.ok(filename.endsWith(` ${unit} São Paulo SP janeiro de 2026.xlsx`));
+    assert.doesNotMatch(filename, /[\p{Dash_Punctuation}_]/u);
+    filenames.add(filename);
   }
+  assert.equal(filenames.size, PRODUCTION_HEATMAP_METRICS.length);
+});
+
+test('hierarquia exporta somente o nome da região em cada nível comercial', () => {
+  const model = buildProductionHeatmapExcelModel(fixture(PRODUCTION_HEATMAP_METRICS[0]));
+  assert.deepEqual(model.headers.slice(18, -4), [
+    'Gerente de Gestão',
+    'Gerente Comercial III',
+    'Gerente Comercial',
+  ]);
+  assert.deepEqual(model.rows[0].slice(18, -4), [
+    'GA São Paulo',
+    'Coordenação Centro',
+    'Supervisão Centro',
+  ]);
+  assert.equal(model.rows[0].length, model.headers.length);
 });
 
 test('legendas usam competências escritas e distinguem os três estados', () => {

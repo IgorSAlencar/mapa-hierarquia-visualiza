@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Check, ChevronDown, MapPin, Search, Undo2, Clock3 } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, MapPin, Search, SlidersHorizontal, Undo2, Clock3 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -11,6 +11,10 @@ import { fetchTeamSeats, saveTeamSeats, initials, LEVEL_LABEL, type TeamMember, 
 import "./TeamSeatsDialog.css";
 
 const clean = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+const coordinationValue = (member: TeamMember) => `${member.areaKey}/${member.coordinationKey}`;
+const regionOptions = (labels: Map<string, string>) => [...labels]
+  .map(([value, label]) => ({value, label}))
+  .sort((a, b) => a.label.localeCompare(b.label, "pt-BR", {numeric:true}));
 function AgencyName({code,name}: {code:string|null; name:string|null}) {
   return <span className="tm-batch-agency">{[code, name].filter(Boolean).join(" - ") || "Não cadastrada"}</span>;
 }
@@ -47,11 +51,49 @@ function AgencyPicker({ agencies, name, selected, onChoose }: {
   </Popover>;
 }
 
+function RegionPicker({label, value, options, onChange}: {
+  label: string;
+  value: string;
+  options: {value: string; label: string}[];
+  onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const entries = [{value:"", label:"Todas as regiões"}, ...options];
+  const selectedLabel = entries.find(option => option.value === value)?.label ?? entries[0].label;
+
+  return <div className="tm-batch-region-field">
+    <span>{label}</span>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" className="tm-batch-region-select" aria-label={`${label}: ${selectedLabel}`}>
+          <span>{selectedLabel}</span><ChevronDown size={14} aria-hidden="true"/>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent className="tm-batch-region-options" align="start" collisionPadding={12} aria-label={label}>
+        <Command filter={(_value, search, keywords) =>
+          clean(keywords?.[0] ?? "").includes(clean(search)) ? 1 : 0}>
+          <CommandInput autoFocus aria-label={`Buscar ${label}`} placeholder="Digite para buscar"/>
+          <CommandList>
+            <CommandEmpty>Nenhuma região encontrada.</CommandEmpty>
+            {entries.map(option => <CommandItem key={option.value} value={option.value || "all"} keywords={[option.label]}
+              onSelect={() => { onChange(option.value); setOpen(false); }}>
+              <span>{option.label}</span>
+              {option.value === value && <Check size={15} aria-label="Selecionada"/>}
+            </CommandItem>)}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  </div>;
+}
+
 export default function TeamSeatsDialog({ members, onClose }: {members:TeamMember[];onClose:()=>void}) {
   const {user} = useAuth();
   const client = useQueryClient();
   const [search,setSearch] = useState("");
   const [level,setLevel] = useState("all");
+  const [area,setArea] = useState("");
+  const [coordination,setCoordination] = useState("");
   const [draft,setDraft] = useState<Record<string,TeamAgency>>({});
   const [mode,setMode] = useState<"edit"|"review"|"discard">("edit");
   const query = useQuery({
@@ -66,10 +108,29 @@ export default function TeamSeatsDialog({ members, onClose }: {members:TeamMembe
       return seat ? [{member, seat}] : [];
     }).sort((a,b) => a.member.name.localeCompare(b.member.name,"pt-BR",{numeric:true}));
   },[query.data,members]);
+  const regions = useMemo(() => {
+    const areas = new Map<string, string>();
+    const coordinations = new Map<string, string>();
+    if (user.isAdmin) {
+      for (const {member} of rows) {
+        const areaValue = String(member.areaKey);
+        if (member.areaKey) areas.set(areaValue, member.areaLabel || `${LEVEL_LABEL[5]} ${member.areaKey}`);
+        if (member.coordinationKey && (!area || area === areaValue)) {
+          const label = member.coordinationLabel || `${LEVEL_LABEL[4]} ${member.coordinationKey}`;
+          const areaLabel = member.areaLabel || (member.areaKey ? `${LEVEL_LABEL[5]} ${member.areaKey}` : "");
+          coordinations.set(coordinationValue(member), !area && areaLabel ? `${label} · ${areaLabel}` : label);
+        }
+      }
+    }
+    return {areas:regionOptions(areas), coordinations:regionOptions(coordinations)};
+  }, [area, rows, user.isAdmin]);
+  const regionFilterActive = Boolean(area || coordination);
   const changes = rows.filter(({member}) => draft[member.id]).map(({member,seat}) =>
     ({id:member.id,previous:seat.code,code:draft[member.id].code}));
   const visible = rows.filter(({member:m,seat}) => mode !== "edit" ? !!draft[m.id] :
     (level === "all" || String(m.level) === level) &&
+    (!user.isAdmin || ((!area || String(m.areaKey) === area) &&
+      (!coordination || coordinationValue(m) === coordination))) &&
     clean([m.name,m.employeeId,m.label,m.areaLabel,m.coordinationLabel,seat.code,seat.name].join(" ")).includes(clean(search)));
   const save = useMutation({
     mutationFn:saveTeamSeats,
@@ -98,9 +159,8 @@ export default function TeamSeatsDialog({ members, onClose }: {members:TeamMembe
     <DialogContent className="tm-batch">
       <DialogHeader className="tm-batch-header">
         <span className="tm-batch-icon"><MapPin size={22}/></span>
-        <span className="tm-batch-step">{mode === "discard" ? "ALTERAÇÕES PENDENTES" : mode === "edit" ? "01 / 02  ·  SELEÇÃO" : "02 / 02  ·  CONFIRMAÇÃO"}</span>
         <DialogTitle>{mode === "edit" ? "Gerenciar sedes" : mode === "review" ? "Revisar alterações" : "Descartar alterações?"}</DialogTitle>
-        <DialogDescription>{mode === "edit" ? "Selecione as novas agências. As sedes só mudam após sua confirmação." :
+        <DialogDescription>{mode === "edit" ? "Selecione as novas agências." :
           mode === "review" ? "Ao confirmar, o sistema atualizará o código, o nome e as coordenadas de cada sede no mapa." :
           "As alterações abaixo ainda não foram salvas."}</DialogDescription>
       </DialogHeader>
@@ -111,6 +171,26 @@ export default function TeamSeatsDialog({ members, onClose }: {members:TeamMembe
             aria-label="Filtrar gerentes e sedes" placeholder="Nome, funcional, região ou sede atual"/></label>
           <SelectField accent="brand" aria-label="Nível da equipe" value={level} onValueChange={setLevel}
             options={[{value:"all",label:"Todos os níveis"},...[5,4,3].filter(l=>rows.some(r=>r.member.level===l)).map(value=>({value,label:LEVEL_LABEL[value]}))]}/>
+          {user.isAdmin && <Popover>
+            <PopoverTrigger asChild>
+              <button type="button" className="tm-batch-region-button" data-active={regionFilterActive}
+                aria-label={regionFilterActive ? "Filtros de região ativos" : "Filtros de região"}>
+                <SlidersHorizontal size={15} aria-hidden="true"/>Filtros
+              </button>
+            </PopoverTrigger>
+            <PopoverContent className="tm-batch-region-panel" align="end" collisionPadding={12} aria-label="Filtros de região">
+              <RegionPicker label="Gerência de Gestão" value={area} options={regions.areas}
+                onChange={value => {
+                  if (value === area) return;
+                  setArea(value);
+                  setCoordination("");
+                }}/>
+              <RegionPicker label="Gerência Comercial III" value={coordination}
+                options={regions.coordinations} onChange={setCoordination}/>
+              {regionFilterActive && <button type="button" className="tm-batch-region-button"
+                onClick={() => { setArea(""); setCoordination(""); }}>Limpar filtros</button>}
+            </PopoverContent>
+          </Popover>}
           <span>{visible.length} de {rows.length} gerentes</span>
         </div>}
         <div className="tm-batch-scroll" key={mode}>
