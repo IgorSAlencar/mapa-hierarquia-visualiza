@@ -14,11 +14,25 @@
   backdrop-filter: none !important;
 }
 
-/* Mantém o WebGL em uma camada estável quando overlays transparentes mudam.
- * A promoção fica apenas no canvas, sem alterar a pilha dos popups/painéis. */
+/* O mapa ocupa todo o recorte. Não propague a invalidação da pintura do
+ * WebGL para os controles e nem recorte os menus pelo tamanho dos botões. */
+[data-map-canvas] {
+  contain: paint;
+}
+
 [data-map-canvas] .mapboxgl-canvas {
   transform: translateZ(0);
   backface-visibility: hidden;
+}
+
+/* Mantenha a composição estável antes, durante e depois de cada hover.
+ * A legenda fica em um portal do Radix, fora de data-map-surface. */
+[data-map-search-controls],
+[data-map-top-controls],
+[data-map-bottom-controls],
+[data-territory-region-legend] {
+  isolation: isolate;
+  will-change: transform;
 }
 
 /* Design system para aplicação de mapa comercial */

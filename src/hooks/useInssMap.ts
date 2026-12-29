@@ -62,6 +62,7 @@ export function useInssMap({
   styleUrl,
   searchEnabled = false,
   selection,
+  onRouteToPoint,
 }: {
   mapRef: RefObject<mapboxgl.Map | null>;
   version: number;
@@ -69,6 +70,7 @@ export function useInssMap({
   styleUrl: string;
   searchEnabled?: boolean;
   selection?: { id: string; tick: number } | null;
+  onRouteToPoint?: (lngLat: [number, number], label: string) => boolean;
 }) {
   const query = useQuery({
     queryKey: ["inss-map"],
@@ -161,6 +163,7 @@ export function useInssMap({
     const pointClick = (event: mapboxgl.MapLayerMouseEvent) => {
       const point = byId.get(String(event.features?.[0]?.properties?.id));
       if (!point) return;
+      if (event.originalEvent.shiftKey && onRouteToPoint?.(point.lngLat, point.name)) return;
       openPopup(point);
     };
     const enter = () => {
@@ -192,7 +195,7 @@ export function useInssMap({
         if (map.getLayer(id)) map.removeLayer(id);
       if (map.getSource(SOURCE)) map.removeSource(SOURCE);
     };
-  }, [mapRef, version, enabled, styleUrl, query.data, selection]);
+  }, [mapRef, version, enabled, styleUrl, query.data, selection, onRouteToPoint]);
   return {
     data: query.data,
     loading: enabled && query.isFetching,

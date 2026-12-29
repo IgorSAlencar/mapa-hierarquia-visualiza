@@ -1,5 +1,6 @@
 import {
   fetchAgencyCoordinates,
+  fetchPartnerCoordinates,
   fetchAgencyDetail,
   fetchCommercialSeatDetail,
   fetchStoreBusinessDailyHistory,
@@ -16,12 +17,59 @@ import {
 } from '../repositories/mapDataRepository.js';
 import { normalizeStoreCertificationRows } from './storeCertificationNormalizer.js';
 import { normalizeStoreProductionRows } from './storeProductionNormalizer.js';
+import { partnerAreas } from '../domain/territory.js';
+import { loadMesh } from './territoryService.js';
 import {
   getProductionHeatmapMetric,
   normalizeProductionHeatmapPeriods,
   productionHeatmapPeriodWindow,
   PRODUCTION_HEATMAP_METRICS,
 } from '../domain/productionMetrics.js';
+
+export async function getPartnerMapPoints({ hierarchy, user }) {
+  const [links, offices, staff, consultants, municipalities, agencies, stores] = await fetchPartnerCoordinates({ hierarchy, user });
+  const byCode = new Map(offices.map(row => [row.codMult, row]));
+  const points = [];
+  for (const [kind, rows] of [['multiplicador', offices], ['funcionario', staff], ['consultor', consultants]]) {
+    for (const row of rows) {
+      const lngLat = validCoordinate(row);
+      if (!lngLat) continue;
+      const office = byCode.get(row.codMult);
+      const address = kind === 'multiplicador' ? row.endereco : [
+        [row.endereco, row.numero, row.complemento].filter(Boolean).join(', '),
+        row.bairro, [row.municipio, row.uf].filter(Boolean).join('/'),
+      ].filter(Boolean).join(' - ');
+      points.push({
+        kind, lngLat, nome: row.nome, codMult: row.codMult,
+        endereco: [address, row.cep].filter(Boolean).join(' · '),
+        municipio: row.municipio, uf: row.uf,
+        nomeMult: office?.nome ?? row.nomeMult,
+        responsavel: office?.responsavel ?? row.multiplicador,
+        codEmpresa: row.codEmpresa, empresa: row.empresa,
+      });
+    }
+  }
+  let areas = {};
+  if (municipalities.length) {
+    try {
+      areas = partnerAreas(municipalities, await loadMesh());
+    } catch (error) {
+      console.warn('Malha dos parceiros indisponível. Mantendo os marcadores.', error);
+    }
+  }
+  // Uma agência pode atender mais de um multiplicador. Deduplicar somente dentro de cada carteira.
+  const agenciesByCode = Object.groupBy(agencies, row => row.codMult);
+  const storesByCode = Object.groupBy(stores, row => row.codMult);
+  const unique = items => [...new Map(items.map(point => [point.id, point])).values()];
+  const networks = {};
+  for (const code of new Set(links.map(link => link.codMult))) {
+    networks[code] = {
+      agencies: unique(agencyMapPoints(agenciesByCode[code] ?? [])),
+      stores: unique(storeMapPoints(storesByCode[code] ?? [], { popupReady: true })),
+    };
+  }
+  return { points, links, areas, networks };
+}
 
 function validCoordinate(row) {
   if (row == null || typeof row !== 'object') return null;
@@ -110,7 +158,10 @@ function formatAgencyAddress(row) {
 
 export async function getAgencyMapPoints({ bbox = null, limit = null, hierarchy = null, user = null } = {}) {
   const rows = await fetchAgencyCoordinates({ bbox, limit, hierarchy, user });
+  return agencyMapPoints(rows);
+}
 
+function agencyMapPoints(rows) {
   return rows
     .map((row, index) => {
       const lngLat = validCoordinate(row);
@@ -204,6 +255,10 @@ export async function getStoreMapPoints({
     ? openRows.filter((row) => normalizeCodAg(row.COD_AG) === targetCodAg)
     : openRows;
 
+  return storeMapPoints(scopedRows, { mapOnly, popupReady });
+}
+
+function storeMapPoints(scopedRows, { mapOnly = false, popupReady = false }) {
   return scopedRows
     .map((row, index) => {
       const lngLat = validCoordinate(row);
@@ -634,5 +689,9 @@ export async function getCommercialSeatDetail(commercialLevel, chaveEntidade, us
     upperSuperiorWarName: normalizeText(row.superiorAcimaNomeGuerra),
     agencyCount: Math.max(0, numberOrNull(row.qtdAgencias) ?? 0),
     storeCount: Math.max(0, numberOrNull(row.qtdLojas) ?? 0),
+    ...(commercialLevel === 'supervisor' && {
+      activeStoreCount: row.qtdLojasAtivas == null ? null : numberOrNull(row.qtdLojasAtivas),
+      activeStorePeriod: row.activeStorePeriod,
+    }),
   };
 }

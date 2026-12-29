@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/apiClient";
+import type { QueryClient } from "@tanstack/react-query";
 
 export type TeamStatus = "ativo" | "ferias" | "afastado" | "licenca";
 export interface TeamEvent {
@@ -129,6 +130,14 @@ export const fetchCommercialPeers = async (signal?: AbortSignal) => {
 };
 export type TeamAgency = { code: string; name: string };
 export type TeamSeat = { code: string | null; name: string | null };
+export type OwnSeat = TeamSeat & { id: string; regionKey: number };
+export function invalidateTeamSeatQueries(client: QueryClient) {
+  for (const key of ["team-seat", "team-seats", "territory-commercial-seats", "territory-marker-details", "pade-territories", "territory-simulation"]) {
+    void client.invalidateQueries({ queryKey: [key] });
+  }
+}
+export const fetchOwnSeats = (signal?: AbortSignal) =>
+  request<{ seats: OwnSeat[]; agencies: TeamAgency[] }>("/minhas-sedes", { signal });
 export const fetchTeamSeats = (signal?: AbortSignal) =>
   request<{ seats: (TeamSeat & { id: string })[]; agencies: TeamAgency[] }>("/sedes", { signal });
 export const saveTeamSeats = (changes: {id:string; code:string; previous:string | null}[]) =>

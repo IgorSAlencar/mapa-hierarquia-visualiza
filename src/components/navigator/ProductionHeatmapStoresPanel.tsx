@@ -115,6 +115,7 @@ interface ProductionHeatmapStoresPanelProps {
    * o detalhe de um município. Usa `tick` para reaplicar o mesmo código.
    */
   municipalitySelectRequest?: { row: ProductionHeatmapRow; tick: number } | null;
+  municipalityListRequest?: number;
 }
 
 function rankAccent(rank: number): {
@@ -166,6 +167,7 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
   selectedStoreKey = null,
   onMunicipalityDetailChange,
   municipalitySelectRequest = null,
+  municipalityListRequest = 0,
 }) => {
   const [animateIn, setAnimateIn] = useState(false);
   const [selectedMunicipality, setSelectedMunicipality] = useState<ProductionHeatmapRow | null>(
@@ -196,7 +198,7 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
   const selectedMunicipalityUfRef = useRef<string | null>(null);
   selectedMunicipalityUfRef.current =
     String(selectedMunicipality?.uf ?? '').trim().toUpperCase() || null;
-  const scopeResetKey = `${metric.id}|${period ?? ''}`;
+  const scopeResetKey = `${metric.id}|${period ?? ''}|${municipalityListRequest}`;
   const prevScopeResetKeyRef = useRef(scopeResetKey);
 
   useEffect(() => {
@@ -205,14 +207,14 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
     return () => window.clearTimeout(timer);
   }, [contextLabel, selectedMunicipality?.municipalityCode]);
 
-  // Troca de escopo/período/métrica: volta à lista de municípios (dados já no heatmap).
+  // Um pedido explícito da barra ou uma troca de escopo/período/métrica volta à lista.
   // Clique no município a partir do Brasil não reseta: o UF novo é o do município aberto.
   useEffect(() => {
-    const metricOrPeriodChanged = prevScopeResetKeyRef.current !== scopeResetKey;
+    const resetRequested = prevScopeResetKeyRef.current !== scopeResetKey;
     prevScopeResetKeyRef.current = scopeResetKey;
     const selectedUf = selectedMunicipalityUfRef.current;
     const municipalityOpenedStateScope =
-      !metricOrPeriodChanged &&
+      !resetRequested &&
       Boolean(normalizedScopeUf) &&
       selectedUf === normalizedScopeUf;
     if (municipalityOpenedStateScope) return;

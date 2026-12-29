@@ -1,10 +1,8 @@
 import type { Position, SimulationData, SimulationResult } from './territorySimulation';
+import { straightLineKm as measureKm } from '../../shared/territoryRadius.js';
 
 export function straightLineKm(a: Position, b: Position): number {
-  const rad = Math.PI / 180;
-  const h = Math.sin((a[1] - b[1]) * rad / 2) ** 2
-    + Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin((a[0] - b[0]) * rad / 2) ** 2;
-  return 6371.0088 * 2 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, h))));
+  return measureKm(a, b);
 }
 
 /** Always compare with the registered original seat, including across consolidation rounds. */

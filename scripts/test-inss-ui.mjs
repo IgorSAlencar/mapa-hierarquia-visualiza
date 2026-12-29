@@ -286,7 +286,7 @@ try {
   await page.mouse.click(900, 650);
   assert.equal(await storesMenu.isVisible(), false);
   const search = page.getByPlaceholder(
-    "Estado, município, agência, INSS ou loja...",
+    "Estado, município, agência ou loja...",
   );
   await search.fill("INSS AQUIDAUANA");
   const searchList = page.getByRole("listbox", { name: "Resultados da busca" });

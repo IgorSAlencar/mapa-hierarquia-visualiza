@@ -1,4 +1,5 @@
 import { pool } from '../db/sqlServer.js';
+import { previousTerritoryPeriod } from '../domain/territory.js';
 import {
   applyAccessScope,
   applyProductionAccessScope,
@@ -109,6 +110,11 @@ export async function fetchAgencyCoordinates({ bbox = null, limit = null, hierar
   const hierarchySql = applyHierarchyFilter(request, hierarchy, 'esc');
   const authSql = applyAccessScope(request, user, 'esc');
   const topSql = hasLimit ? 'TOP (@limit)' : '';
+  const result = await request.query(agencyPointsSql({ topSql, bboxSql, hierarchySql, authSql }));
+  return result.recordset;
+}
+
+function agencyPointsSql({ topSql = '', bboxSql = '', hierarchySql = '', authSql = '', partners = false }) {
   // Same active-agency universe as the organogram, including snapshot hierarchy.
   // EXISTS keeps repeated network rows from multiplying coordinate markers.
   const networkFilterSql = `
@@ -124,8 +130,8 @@ export async function fetchAgencyCoordinates({ bbox = null, limit = null, hierar
     )
   `;
 
-  const query = `
-    SELECT ${topSql}
+  return `
+    SELECT ${topSql} ${partners ? 'v.codMult,' : ''}
       a.COD_AG AS COD_AG,
       a.NOME_AG AS NOME,
       CAST(a.LONGITUDE AS float) AS lon,
@@ -136,15 +142,12 @@ export async function fetchAgencyCoordinates({ bbox = null, limit = null, hierar
       a.MUNICIPIO,
       a.UF
     FROM TESTE..TB_COORD_AG_IGOR AS a
+      ${partners ? 'JOIN #Vinculos v ON v.codAg = TRY_CONVERT(bigint, a.COD_AG)' : ''}
     WHERE a.LONGITUDE IS NOT NULL
       AND a.LATITUDE IS NOT NULL
       ${bboxSql}
       ${networkFilterSql}
   `;
-
-  const result = await request.query(query);
-
-  return result.recordset;
 }
 
 export async function fetchAgencyDetail({ codAg, user = null }) {
@@ -197,6 +200,150 @@ export async function fetchAgencyDetail({ codAg, user = null }) {
   `);
 
   return result.recordset[0] ?? null;
+}
+
+// Critério comum aos cards de supervisão e da rede de parceiros.
+function activeRetailStoreJoin(request, user, period) {
+  request.input('activeStorePeriod', period);
+  return `
+      LEFT JOIN DATAWAREHOUSE..TB_INDICADORES_BE AS indicator
+        ON indicator.CHAVE_LOJA = store.CHAVE_LOJA
+        AND indicator.PERIODO = @activeStorePeriod AND indicator.QTD_ATIVOS > 0
+        AND LTRIM(RTRIM(store.TIPO_POSTO)) IN (N'Tradicional', N'Ilha')
+        AND TRY_CONVERT(bigint, ent.COD_AG) > 0
+        ${applyProductionAccessScope(request, user, 'ent')}`;
+}
+
+/** Mesmo caminho de autorização das lojas. O vínculo pode envolver mais de uma agência. */
+export async function fetchPartnerCoordinates({ hierarchy, user }) {
+  if (!user || (!user.isAdmin && !(Number(user.funcional) > 0))) throw new Error('Sessão inválida.');
+  const request = pool.request();
+  const hierarchySql = applyHierarchyFilter(request, hierarchy, 'ent');
+  const authSql = applyAccessScope(request, user, 'ent');
+  const activeStoreJoin = activeRetailStoreJoin(request, user, previousTerritoryPeriod());
+  // Só o administrador sem filtro pode consultar cadastros sem agência.
+  const scope = user.isAdmin && !hierarchy ? '' :
+    'AND EXISTS (SELECT 1 FROM #Vinculos v WHERE v.codMult = p.COD_MULT)';
+  const result = await request.query(`
+    SELECT store.COD_MULT AS codMult, store.COD_AG_LOJA AS codAg,
+           MAX(store.NOME_AG) AS nomeAg, MAX(ent.DESC_SUPERVISAO) AS supervisao,
+           COUNT(DISTINCT store.CHAVE_LOJA) AS storeCount,
+           COUNT(DISTINCT CASE WHEN indicator.CHAVE_LOJA IS NOT NULL THEN store.CHAVE_LOJA END) AS activeCount
+    INTO #Vinculos
+    FROM DATALAKE.dbo.DL_BRADESCO_EXPRESSO store
+    JOIN MESU.dbo.CONS_DISTRIBUICAO_ENTIDADES ent ON TRY_CONVERT(bigint,ent.COD_AG)=store.COD_AG_LOJA
+    ${activeStoreJoin}
+    WHERE store.COD_MULT IS NOT NULL ${hierarchySql} ${authSql}
+    GROUP BY store.COD_MULT, store.COD_AG_LOJA;
+
+    SELECT codMult, codAg, nomeAg, supervisao, storeCount, @activeStorePeriod AS activeStorePeriod,
+           CASE WHEN EXISTS (SELECT 1 FROM DATAWAREHOUSE..TB_INDICADORES_BE WHERE PERIODO = @activeStorePeriod)
+                THEN activeCount END AS activeStoreCount
+    FROM #Vinculos ORDER BY codMult, codAg;
+    SELECT p.COD_MULT AS codMult, p.NOME_MULT AS nome, p.RESPONSAVEL AS responsavel,
+           p.ENDERECO AS endereco, p.CEP AS cep, p.MUNICIPIO AS municipio, p.UF AS uf,
+           p.LONGITUDE AS lon, p.LATITUDE AS lat
+    FROM TESTE.dbo.TB_COORD_MULTIPLICADOR p WHERE 1=1 ${scope};
+
+    SELECT DISTINCT p.COD_MULT AS codMult, p.NOME AS nome, p.NOME_MULT AS nomeMult,
+           p.MULTIPLICADOR_ES AS multiplicador, p.ENDERECO AS endereco, p.NUMERO AS numero,
+           p.COMPLEMENTO AS complemento, p.BAIRRO AS bairro, p.MUNICIPIO AS municipio,
+           p.UF AS uf, p.CEP AS cep, p.LONGITUDE AS lon, p.LATITUDE AS lat
+    FROM TESTE.dbo.TB_COORD_MULTIPLICADOR_FUNCIONARIOS p
+    WHERE p.LATITUDE IS NOT NULL AND p.LONGITUDE IS NOT NULL ${scope};
+
+    SELECT p.NOME AS nome, p.COD_MULT AS codMult, p.COD_EMPRESA AS codEmpresa,
+           p.RAZAO_SOCIAL AS empresa, p.ENDERECO AS endereco, p.NUMERO AS numero,
+           p.COMPLEMENTO AS complemento, p.BAIRRO AS bairro, p.MUNICIPIO AS municipio,
+           p.UF AS uf, p.CEP AS cep, p.LONGITUDE AS lon, p.LATITUDE AS lat
+    FROM TESTE.dbo.TB_COORD_CONSULTOR p
+    WHERE p.LATITUDE IS NOT NULL AND p.LONGITUDE IS NOT NULL ${scope};
+
+    -- A área acompanha o total de lojas das agências autorizadas, inclusive em carteiras compartilhadas.
+    SELECT DISTINCT v.codMult, store.CD_MUNIC AS cdMunic
+    FROM #Vinculos v
+    JOIN DATALAKE.dbo.DL_BRADESCO_EXPRESSO store
+      ON store.COD_MULT=v.codMult AND store.COD_AG_LOJA=v.codAg
+    WHERE store.CHAVE_LOJA IS NOT NULL AND store.CD_MUNIC IS NOT NULL;
+    -- Mesmos pontos e dados de card da supervisão, limitados aos pares autorizados.
+    ${agencyPointsSql({ partners: true })};
+    ${storePopupSql({ partners: true })};
+    DROP TABLE #Vinculos;
+  `);
+  return result.recordsets;
+}
+
+function storePopupSql({ topSql = '', filters = '', orderBySql = '', partners = false }) {
+  return `
+    SELECT ${topSql} ${partners ? 'v.codMult,' : ''}
+      l.CHAVE_LOJA,
+      be.COD_AG_LOJA AS COD_AG,
+      be.NOME_AG,
+      supervision.DESC_SUPERVISAO,
+      supervisor.GUERRA_FUNC AS NOME_GERENTE_COMERCIAL,
+      CASE
+        WHEN UPPER(LTRIM(RTRIM(be.BE_ORG_PAGADOR))) = 'S' THEN 1
+        ELSE 0
+      END AS ORGAO_PAGADOR,
+      CAST(l.LONGITUDE AS float) AS lon,
+      CAST(l.LATITUDE AS float) AS lat,
+      be.NOME_LOJA,
+      be.MUNICIPIO,
+      be.UF,
+      be.DT_ENCERRAMENTO_BACEN,
+      be.STATUS_TABLET,
+      be.DATA_BLOQUEIO AS DT_BLOQUEIO,
+      be.MOTIVO_BLOQUEIO,
+      CASE
+        WHEN LTRIM(RTRIM(be.TIPO_POSTO)) IN (N'Tradicional', N'Ilha') THEN N'Varejo'
+        WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Gerenciada' THEN N'Grandes Redes'
+        WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Exclusivo' THEN N'Exclusivo'
+        WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Mesa de Negócios' THEN N'Casas Bahia'
+        ELSE be.TIPO_POSTO
+      END AS TIPO_POSTO,
+      be.DESC_SEGTO,
+      be.DT_INAUG_LOJA,
+      be.DATA_ULT_TRANSACAO AS DT_ULT_TRX,
+      CASE WHEN ind.QTD_CIELO > 0 THEN 1 ELSE 0 END AS CIELO_M0,
+      ISNULL(ind.VLR_FAT_CIELO, 0) AS VLR_FAT_CIELO_M0,
+      CASE WHEN missingProposal.CHAVE_LOJA IS NULL THEN 1 ELSE 0 END AS PROPOSTA_VALOR,
+      CASE
+        WHEN LTRIM(RTRIM(be.TIPO_POSTO)) IN (
+          N'Gerenciada',
+          N'Casas Bahia',
+          N'Mesa de Negócios',
+          N'Exclusivo'
+        ) THEN N'NÃO APTO'
+        WHEN checklist.DT_VENCIMENTO_CHECKLIST > GETDATE() THEN N'OK'
+        ELSE N'VENCIDO'
+      END AS STATUS_CHECKLIST
+    FROM TESTE..TB_COORD_BE_IGOR AS l
+    INNER JOIN DATALAKE..DL_BRADESCO_EXPRESSO AS be
+      ON be.CHAVE_LOJA = l.CHAVE_LOJA
+    ${partners ? 'JOIN #Vinculos v ON v.codMult = be.COD_MULT AND v.codAg = be.COD_AG_LOJA' : ''}
+    LEFT JOIN MESU..CONS_DISTRIBUICAO_ENTIDADES AS supervision
+      ON TRY_CONVERT(bigint, supervision.COD_AG) = TRY_CONVERT(bigint, be.COD_AG_LOJA)
+    LEFT JOIN TESTE..TB_COORD_SUP AS supervisor
+      ON supervisor.CHAVE_SUPERVISAO = supervision.CHAVE_SUPERVISAO
+    LEFT JOIN DATAWAREHOUSE..TB_INDICADORES_BE AS ind
+      ON ind.CHAVE_LOJA = l.CHAVE_LOJA
+      AND ind.PERIODO = YEAR(GETDATE()) * 100 + MONTH(GETDATE())
+    LEFT JOIN TESTE..TB_PORTAL_COMERCIAL_LOJAS_S_PROPOSTA_VALOR AS missingProposal
+      ON missingProposal.CHAVE_LOJA = CONVERT(VARCHAR(50), l.CHAVE_LOJA)
+    LEFT JOIN (
+      SELECT
+        DATEADD(YEAR, 1, MAX(DT_CADASTRO)) AS DT_VENCIMENTO_CHECKLIST,
+        CHAVE_LOJA
+      FROM PAA.DBO.TB_ANALISE_CHECKLIST_AG WITH (NOLOCK)
+      WHERE ID_STATUS_CHECKLIST_AG = 1
+      GROUP BY CHAVE_LOJA
+    ) AS checklist
+      ON checklist.CHAVE_LOJA = l.CHAVE_LOJA
+    WHERE l.LONGITUDE IS NOT NULL
+      AND l.LATITUDE IS NOT NULL
+      ${filters}
+    ${orderBySql}
+  `;
 }
 
 export async function fetchStoreCoordinates({
@@ -350,80 +497,8 @@ export async function fetchStoreCoordinates({
 
   // Payload do popup/card: indicadores do hover sem histórico crédito/negócio do planner.
   if (popupReady) {
-    const result = await request.query(`
-      SELECT ${topSql}
-        l.CHAVE_LOJA,
-        be.COD_AG_LOJA AS COD_AG,
-        be.NOME_AG,
-        supervision.DESC_SUPERVISAO,
-        supervisor.GUERRA_FUNC AS NOME_GERENTE_COMERCIAL,
-        CASE
-          WHEN UPPER(LTRIM(RTRIM(be.BE_ORG_PAGADOR))) = 'S' THEN 1
-          ELSE 0
-        END AS ORGAO_PAGADOR,
-        CAST(l.LONGITUDE AS float) AS lon,
-        CAST(l.LATITUDE AS float) AS lat,
-        be.NOME_LOJA,
-        be.MUNICIPIO,
-        be.UF,
-        be.DT_ENCERRAMENTO_BACEN,
-        be.STATUS_TABLET,
-        be.DATA_BLOQUEIO AS DT_BLOQUEIO,
-        be.MOTIVO_BLOQUEIO,
-        CASE
-          WHEN LTRIM(RTRIM(be.TIPO_POSTO)) IN (N'Tradicional', N'Ilha') THEN N'Varejo'
-          WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Gerenciada' THEN N'Grandes Redes'
-          WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Exclusivo' THEN N'Exclusivo'
-          WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Mesa de Negócios' THEN N'Casas Bahia'
-          ELSE be.TIPO_POSTO
-        END AS TIPO_POSTO,
-        be.DESC_SEGTO,
-        be.DT_INAUG_LOJA,
-        be.DATA_ULT_TRANSACAO AS DT_ULT_TRX,
-        CASE WHEN ind.QTD_CIELO > 0 THEN 1 ELSE 0 END AS CIELO_M0,
-        ISNULL(ind.VLR_FAT_CIELO, 0) AS VLR_FAT_CIELO_M0,
-        CASE WHEN missingProposal.CHAVE_LOJA IS NULL THEN 1 ELSE 0 END AS PROPOSTA_VALOR,
-        CASE
-          WHEN LTRIM(RTRIM(be.TIPO_POSTO)) IN (
-            N'Gerenciada',
-            N'Casas Bahia',
-            N'Mesa de Negócios',
-            N'Exclusivo'
-          ) THEN N'NÃO APTO'
-          WHEN checklist.DT_VENCIMENTO_CHECKLIST > GETDATE() THEN N'OK'
-          ELSE N'VENCIDO'
-        END AS STATUS_CHECKLIST
-      FROM TESTE..TB_COORD_BE_IGOR AS l
-      INNER JOIN DATALAKE..DL_BRADESCO_EXPRESSO AS be
-        ON be.CHAVE_LOJA = l.CHAVE_LOJA
-      LEFT JOIN MESU..CONS_DISTRIBUICAO_ENTIDADES AS supervision
-        ON TRY_CONVERT(bigint, supervision.COD_AG) = TRY_CONVERT(bigint, be.COD_AG_LOJA)
-      LEFT JOIN TESTE..TB_COORD_SUP AS supervisor
-        ON supervisor.CHAVE_SUPERVISAO = supervision.CHAVE_SUPERVISAO
-      LEFT JOIN DATAWAREHOUSE..TB_INDICADORES_BE AS ind
-        ON ind.CHAVE_LOJA = l.CHAVE_LOJA
-        AND ind.PERIODO = YEAR(GETDATE()) * 100 + MONTH(GETDATE())
-      LEFT JOIN TESTE..TB_PORTAL_COMERCIAL_LOJAS_S_PROPOSTA_VALOR AS missingProposal
-        ON missingProposal.CHAVE_LOJA = CONVERT(VARCHAR(50), l.CHAVE_LOJA)
-      LEFT JOIN (
-        SELECT
-          DATEADD(YEAR, 1, MAX(DT_CADASTRO)) AS DT_VENCIMENTO_CHECKLIST,
-          CHAVE_LOJA
-        FROM PAA.DBO.TB_ANALISE_CHECKLIST_AG WITH (NOLOCK)
-        WHERE ID_STATUS_CHECKLIST_AG = 1
-        GROUP BY CHAVE_LOJA
-      ) AS checklist
-        ON checklist.CHAVE_LOJA = l.CHAVE_LOJA
-      WHERE l.LONGITUDE IS NOT NULL
-        AND l.LATITUDE IS NOT NULL
-        ${codAgSql}
-        ${hierarchyFilterSql}
-        ${bboxSql}
-        ${searchFilterSql}
-        ${segmentFilterSql}
-        ${closedStoreFilterSql}
-      ${orderBySql}
-    `);
+    const filters = [codAgSql, hierarchyFilterSql, bboxSql, searchFilterSql, segmentFilterSql, closedStoreFilterSql].join('\n');
+    const result = await request.query(storePopupSql({ topSql, filters, orderBySql }));
     return result.recordset;
   }
 
@@ -650,6 +725,8 @@ export async function fetchCommercialSeatDetail({ commercialLevel, chaveEntidade
   const request = pool.request();
   request.input('seatDetailKey', Math.round(Number(chaveEntidade)));
   const authSql = applyAccessScope(request, user, 'ent');
+  const activeStorePeriod = commercialLevel === 'supervisor' ? previousTerritoryPeriod() : null;
+  const activeStoreJoin = activeStorePeriod ? activeRetailStoreJoin(request, user, activeStorePeriod) : '';
   const grandParentSelectSql = config.grandParentTable
     ? `,
           CAST(ent.${config.grandParentKey} AS BIGINT) AS superiorAcimaChave,
@@ -714,6 +791,9 @@ export async function fetchCommercialSeatDetail({ commercialLevel, chaveEntidade
       parentInfo.superiorAcimaNomeGuerra,
       ISNULL(linked.qtdAgencias, 0) AS qtdAgencias,
       ISNULL(linked.qtdLojas, 0) AS qtdLojas
+      ${activeStorePeriod ? `, CASE WHEN EXISTS (
+        SELECT 1 FROM DATAWAREHOUSE..TB_INDICADORES_BE WHERE PERIODO = @activeStorePeriod
+      ) THEN linked.qtdLojasAtivas END AS qtdLojasAtivas` : ''}
     FROM TESTE..${config.table} AS person
     OUTER APPLY (
       SELECT CASE WHEN COUNT(DISTINCT UPPER(NULLIF(LTRIM(RTRIM(agency.UF)), ''))) = 1
@@ -726,9 +806,12 @@ export async function fetchCommercialSeatDetail({ commercialLevel, chaveEntidade
       SELECT
         COUNT(DISTINCT TRY_CONVERT(bigint, ent.COD_AG)) AS qtdAgencias,
         COUNT(DISTINCT LTRIM(RTRIM(CONVERT(NVARCHAR(100), store.CHAVE_LOJA)))) AS qtdLojas
+        ${activeStorePeriod ? `, COUNT(DISTINCT CASE WHEN indicator.CHAVE_LOJA IS NOT NULL
+          THEN LTRIM(RTRIM(CONVERT(NVARCHAR(100), store.CHAVE_LOJA))) END) AS qtdLojasAtivas` : ''}
       FROM MESU..CONS_DISTRIBUICAO_ENTIDADES AS ent
       LEFT JOIN DATALAKE..DL_BRADESCO_EXPRESSO AS store
         ON TRY_CONVERT(bigint, store.COD_AG_LOJA) = TRY_CONVERT(bigint, ent.COD_AG)
+      ${activeStoreJoin}
       WHERE ent.${config.key} = person.${config.key}
     ) AS linked
     WHERE person.${config.key} = @seatDetailKey
@@ -745,6 +828,7 @@ export async function fetchCommercialSeatDetail({ commercialLevel, chaveEntidade
     ? {
         ...row,
         commercialLevel,
+        activeStorePeriod,
         superiorNivel: config.parentLevel,
         superiorAcimaNivel: config.grandParentLevel,
       }

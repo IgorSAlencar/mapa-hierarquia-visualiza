@@ -284,6 +284,8 @@ export interface CommercialSeatDetail {
   upperSuperiorWarName: string | null;
   agencyCount: number;
   storeCount: number;
+  activeStoreCount?: number | null;
+  activeStorePeriod?: number;
 }
 
 export interface AgencyHierarchyItem {
@@ -399,6 +401,44 @@ function buildQueryParams(options: FetchPointsOptions = {}) {
   }
   const serialized = params.toString();
   return serialized ? `?${serialized}` : '';
+}
+
+export type PartnerKind = 'multiplicador' | 'funcionario' | 'consultor';
+
+export interface PartnerPoint {
+  kind: PartnerKind;
+  lngLat: [number, number];
+  nome: string;
+  endereco: string;
+  municipio: string | null;
+  uf: string | null;
+  codMult: number | null;
+  nomeMult?: string;
+  responsavel?: string;
+  codEmpresa?: number;
+  empresa?: string;
+}
+
+export interface PartnerLink {
+  codMult: number;
+  codAg: string;
+  nomeAg: string;
+  storeCount: number;
+  activeStoreCount: number | null;
+  activeStorePeriod: number;
+  supervisao: string;
+}
+
+export async function fetchPartnerPoints(hierarchy: SqlHierarchyFilter | null, codAg: string | null, signal: AbortSignal) {
+  const params = buildQueryParams({ hierarchy, codAg });
+  const response = await apiFetch(`${API_BASE_URL}/api/map/parceiros${params}`, { signal });
+  if (!response.ok) throw new Error('Não foi possível carregar a rede de parceiros.');
+  return response.json() as Promise<{
+    points: PartnerPoint[];
+    links: PartnerLink[];
+    areas: Record<number, GeoJSON.Feature<GeoJSON.MultiPolygon>>;
+    networks: Record<number, { agencies: SqlMapPoint[]; stores: SqlMapPoint[] }>;
+  }>;
 }
 
 async function fetchPointsFromApi(path: string, options: FetchPointsOptions = {}): Promise<SqlMapPoint[]> {

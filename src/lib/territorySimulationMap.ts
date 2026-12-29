@@ -1,7 +1,8 @@
 import { union } from 'polyclip-ts';
 import { simulationStateDistribution } from './territorySimulationStates.ts';
 import type { TerritoryData } from './territoryApi';
-import { straightLineKm, type SimulationData, type SimulationResult } from './territorySimulation.ts';
+import type { SimulationData, SimulationResult } from './territorySimulation.ts';
+import { territoryRadius } from '../../shared/territoryRadius.js';
 
 export function territorySimulationCurrent(base: TerritoryData, input: SimulationData, result: SimulationResult): TerritoryData {
   const current = territorySimulationPreview(base, input, { ...result, removedManagerKeys: [], after: result.before,
@@ -25,6 +26,14 @@ export function territorySimulationPreview(base: TerritoryData, input: Simulatio
     }),
   });
   const municipalities = new Map<string, Set<number>>();
+  const portfolios = new Map<number, SimulationData['agencies'][number]['stores']>();
+  for (const agency of input.agencies) {
+    const keys = agency.locked && agency.owners?.length ? agency.owners : [owner(agency.id)];
+    for (const key of keys) {
+      if (!portfolios.has(key)) portfolios.set(key, []);
+      for (const store of agency.stores) portfolios.get(key)!.push(store);
+    }
+  }
   for (const agency of input.agencies) for (const store of agency.stores) {
     if (!municipalities.has(store.municipalityCode)) municipalities.set(store.municipalityCode, new Set());
     municipalities.get(store.municipalityCode)!.add(owner(agency.id)!);
@@ -39,12 +48,9 @@ export function territorySimulationPreview(base: TerritoryData, input: Simulatio
     const before = result.before.find(row => row.key === key), after = result.after.find(row => row.key === key);
     const codes = [...municipalities].filter(([, keys]) => keys.has(key)).map(([code]) => code).filter(Boolean);
     const seat = result.seats[key] ?? input.managers.find(manager => manager.key === key)?.seat;
-    const km = storePoints.features.filter(feature => Number(feature.properties?.chave_supervisao) === key && feature.geometry.type === 'Point' && !excluded.has(String(feature.properties?.id)))
-      .map(feature => seat ? straightLineKm(seat, (feature.geometry as GeoJSON.Point).coordinates as [number, number]) : null).filter(value => value != null) as number[];
     return { ...item, storeCount: item.storeCount + (after && before ? after.stores - before.stores : 0),
       agencyCount: item.agencyCount + (after && before ? after.agencies - before.agencies : 0), municipalityCodes: codes, municipalityCount: codes.length,
-      storeRadius: { calculatedStoreCount: km.length, averageKm: km.length ? km.reduce((a, b) => a + b, 0) / km.length : null,
-        maximumKm: km.length ? Math.max(...km) : null, minimumKm: km.length ? Math.min(...km) : null } };
+      storeRadius: territoryRadius(seat, portfolios.get(key) ?? [], geometryByCode, excluded) };
   });
   const areas: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: items.flatMap(item => {
     const geometries = item.municipalityCodes.flatMap(code => {

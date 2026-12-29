@@ -56,6 +56,7 @@ import type { VisitRouteMapView } from '@/lib/visitRouteComparison';
 import NotificationBell from '@/components/notifications/NotificationBell';
 import { cn } from '@/lib/utils';
 import { TutorialCenterButton } from '@/tutorials/TutorialCenterButton';
+import { WelcomeDialog } from '@/tutorials/WelcomeDialog';
 import {
   TUTORIAL_SECTION_EVENT,
   TUTORIAL_SESSION_EVENT,
@@ -220,7 +221,9 @@ const Index = () => {
   const [returnToTerritoryOnHeatmapExit, setReturnToTerritoryOnHeatmapExit] = useState(false);
   const [heatmapMunicipality, setHeatmapMunicipality] = useState<{ code: string; name: string } | null>(null);
   const [heatmapStateLabel, setHeatmapStateLabel] = useState<string | null>(null);
+  const [heatmapMunicipalityLabel, setHeatmapMunicipalityLabel] = useState<string | null>(null);
   const [heatmapStoresPanelExpanded, setHeatmapStoresPanelExpanded] = useState(false);
+  const [heatmapMunicipalitiesRequest, setHeatmapMunicipalitiesRequest] = useState(0);
   const [heatmapOptionsLoading, setHeatmapOptionsLoading] = useState(false);
   const [heatmapDataLoading, setHeatmapDataLoading] = useState(false);
   const [heatmapOptionsError, setHeatmapOptionsError] = useState<string | null>(null);
@@ -645,6 +648,7 @@ const Index = () => {
       setNavigatorMinimized(true);
     }
     if (leavingHeatmap) {
+      setHeatmapMunicipality(null);
       setHeatmapMetricId('');
       setHeatmapData(null);
       setHeatmapDataError(null);
@@ -987,7 +991,7 @@ const Index = () => {
 
   const navigatorOverlays = (
     <>
-      {treatmentOpen ? treatmentRoutePanel : activeSection === 'visitas' || activeSection === 'comparar' || activeSection === 'pade-equipe' || activeSection === 'planejar-equipe' ? null : navigatorMinimized ? (
+      {treatmentOpen ? treatmentRoutePanel : activeSection === 'visitas' || activeSection === 'comparar' || activeSection === 'pade-equipe' || activeSection === 'planejar-equipe' || activeSection === 'heatmap' ? null : navigatorMinimized ? (
         <NavigatorPanel
           minimized
           onMinimize={handleNavigatorMinimize}
@@ -1079,26 +1083,35 @@ const Index = () => {
           selectedMetricId={heatmapMetricId}
           selectedPeriod={heatmapPeriod}
           contextUf={heatmapUf}
-          contextLabel={heatmapMunicipality ? `${heatmapMunicipality.name} · ${heatmapUf}` : heatmapStateLabel ?? (heatmapUf ? heatmapUf : 'Brasil')}
-          municipalitySelected={Boolean(heatmapMunicipality)}
-          onBackToState={() => setHeatmapMunicipality(null)}
+          contextLabel={heatmapMunicipalityLabel ?? heatmapMunicipality?.name ?? heatmapStateLabel ?? heatmapUf ?? 'Brasil'}
+          backLabel={heatmapMunicipality ? 'Voltar ao estado' : heatmapUf ? 'Voltar à visão nacional' : 'Voltar ao menu Navegar'}
           optionsLoading={heatmapOptionsLoading}
           dataLoading={heatmapDataLoading}
           error={heatmapOptionsError ?? heatmapDataError}
           viewByMunicipality={heatmapViewByMunicipality}
           onToggleViewByMunicipality={() => setHeatmapViewByMunicipality((value) => !value)}
+          onOpenMunicipalities={() => {
+            setHeatmapMunicipality(null);
+            setHeatmapMunicipalitiesRequest((request) => request + 1);
+          }}
           onMetricChange={setHeatmapMetricId}
           onPeriodChange={setHeatmapPeriod}
-          onBackToBrazil={() => {
+          onBack={() => {
+            if (heatmapMunicipality) {
+              setHeatmapMunicipality(null);
+              return;
+            }
+            if (!heatmapUf) {
+              handleSelectSection(null);
+              return;
+            }
             setHeatmapUf(null);
-            setHeatmapMunicipality(null);
             setHeatmapStateLabel(null);
             setHeatmapViewByMunicipality(false);
           }}
           onRetry={() => {
             setHeatmapRetryTick((tick) => tick + 1);
           }}
-          onBack={() => handleSelectSection(null)}
           onClose={() => handleSelectSection(null, true)}
           sidePanelExpanded={heatmapStoresPanelExpanded}
         />
@@ -1184,6 +1197,7 @@ const Index = () => {
 
   return (
     <div className="min-h-screen bg-background">
+      {user && <WelcomeDialog key={`${user.funcional}:${user.role}`} user={user} />}
       <header className="border-b bg-map-surface" data-tutorial="app-header">
         <div className="w-full px-4 py-4">
           <div className="flex items-center gap-3">
@@ -1305,6 +1319,8 @@ const Index = () => {
             }
           }}
           onProductionStoresPanelExpandedChange={setHeatmapStoresPanelExpanded}
+          onProductionMunicipalityLabelChange={setHeatmapMunicipalityLabel}
+          productionMunicipalitiesRequest={heatmapMunicipalitiesRequest}
           visitRoute={activeRoute ?? distanceAnalysisRoute ?? plannerPreviewRoute}
           selectedVisitStopId={selectedStopId}
           onVisitStopSelect={openStopDetails}
@@ -1404,10 +1420,10 @@ const Index = () => {
             />
           </div>
         )}
-        <MiniPet performance={activeSection === 'pade-equipe' && !treatmentOpen && user?.role === 'supervisor'
+        {activeSection !== 'comparar' && activeSection !== 'heatmap' && <MiniPet performance={activeSection === 'pade-equipe' && !treatmentOpen && user?.role === 'supervisor'
           && !user.isAdmin && expressinhoReport?.owner === user.funcional && expressinhoReport.indicator === padeSelection.indicator
           && expressinhoReport.view === padeSelection.view && (!padeSelection.period || expressinhoReport.period === padeSelection.period)
-          ? expressinhoReport : null} />
+          ? expressinhoReport : null} />}
       </main>
     </div>
   );

@@ -87,6 +87,9 @@ export interface VisitRoute {
   origin?: { nome: string; lat: number; lng: number };
   destination?: { nome: string; lat: number; lng: number };
   routeGeometry?: [number, number][];
+  /** Os próprios marcadores do mapa identificam a origem e o destino. */
+  useMapMarkers?: boolean;
+  showDestinationPoint?: boolean;
   owner?: VisitRouteOwner;
   saved?: VisitRouteSaveMetadata;
   managementStatus?: string;

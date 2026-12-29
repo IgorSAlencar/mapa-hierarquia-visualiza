@@ -66,7 +66,7 @@ app.use('/api/gestao-equipe', teamManagementRoutes);
 
 poolConnect
   .then(() => {
-    app.listen(port, '0.0.0.0', () => {
+    app.listen(port, process.env.API_BIND_HOST || '0.0.0.0', () => {
       console.log(`API SQL: ${DEV_API_URL} | proxy Vite → ${DEV_API_PROXY_TARGET}`);
     });
   })

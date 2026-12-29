@@ -133,7 +133,7 @@ function buildRouteFeatures(
         : isPlannerRoute ? '#f97316' : null,
     },
   }));
-  if (route.origin) {
+  if (route.origin && !route.useMapMarkers) {
     points.unshift({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [route.origin.lng, route.origin.lat] },
@@ -147,7 +147,7 @@ function buildRouteFeatures(
       },
     });
   }
-  if (route.destination) {
+  if (route.destination && (!route.useMapMarkers || route.showDestinationPoint)) {
     points.push({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [route.destination.lng, route.destination.lat] },
@@ -155,7 +155,7 @@ function buildRouteFeatures(
         ...commonProperties,
         kind: 'route-destination',
         stopKey: null,
-        ordem: isDistanceAnalysis ? 'B' : 'F',
+        ...(route.showDestinationPoint ? { markerColor: '#2563eb', ordem: '' } : { ordem: isDistanceAnalysis ? 'B' : 'F' }),
         status: 'destino',
         nome: route.destination.nome,
       },
@@ -300,7 +300,7 @@ function applyRouteEmissive(m: mapboxgl.Map): void {
  * a visibilidade e a ordem em toda sincronização, inclusive para camadas que
  * sobreviveram à troca de estilo.
  */
-function showRouteLayers(m: mapboxgl.Map): void {
+function showRouteLayers(m: mapboxgl.Map, useMapMarkers = false): void {
   for (const layerId of ROUTE_LAYER_IDS) {
     if (!m.getLayer(layerId)) continue;
     m.setLayoutProperty(layerId, 'visibility', 'visible');
@@ -310,12 +310,16 @@ function showRouteLayers(m: mapboxgl.Map): void {
     // círculo laranja não encubra os números. A linha permanece no basemap.
     // Reaplica também em camadas reaproveitadas após uma troca de estilo.
     try {
-      m.setSlot(layerId, layerId === LINE_LAYER_ID ? 'top' : undefined);
+      // Para trajetos entre marcadores, moveLayer precisa do mesmo slot dos pontos.
+      m.setSlot(layerId, layerId === LINE_LAYER_ID && !useMapMarkers ? 'top' : undefined);
     } catch {
       /* o estilo atual não utiliza slots */
     }
     try {
-      m.moveLayer(layerId);
+      const before = useMapMarkers && layerId === LINE_LAYER_ID
+        ? ['region-overlay-agencias-cir', 'region-overlay-lojas-cir'].find(id => m.getLayer(id))
+        : undefined;
+      m.moveLayer(layerId, before);
     } catch {
       /* a ordem pode estar temporariamente bloqueada durante style.load */
     }
@@ -534,7 +538,7 @@ export function syncVisitRouteOnMap(
 
   try {
     ensureLayers(m);
-    showRouteLayers(m);
+    showRouteLayers(m, route.useMapMarkers);
     ensureInteractions(m);
 
     // Prioridade: geometria persistida (roteiro salvo) → cache Directions →

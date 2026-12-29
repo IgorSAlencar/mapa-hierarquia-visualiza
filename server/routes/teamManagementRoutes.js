@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { getTeamSeat, updateTeamSeat, updateTeamSeats } from "../repositories/teamSeatRepository.js";
+import { getOwnSeats, getTeamSeat, updateTeamSeat, updateTeamSeats } from "../repositories/teamSeatRepository.js";
 import { ApiError, sendApiError } from "../domain/apiError.js";
 import { getTeamNetwork, getTeamNetworkDetails, getTeamPreview2027 } from "../repositories/teamNetworkRepository.js";
 import {
@@ -84,6 +84,9 @@ router.get(
   "/organograma/rede/:id/:kind",
   handle(async (req, res) => res.json(await getTeamNetworkDetails(req.user, req.params.id, req.params.kind))),
 );
+router.get("/minhas-sedes", handle(async (req, res) => {
+  res.json(await getOwnSeats(req.user));
+}));
 router.get("/sedes", handle(async (req, res) => {
   res.json(await getTeamSeat(req.user, null, true));
 }));

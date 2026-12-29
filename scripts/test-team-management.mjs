@@ -119,6 +119,9 @@ try {
   `);
   await isolatedPool.request().batch(`
     CREATE TABLE dbo.TB_COORD_AG_IGOR(COD_AG int, NOME_AG varchar(100), LATITUDE float, LONGITUDE float);
+    CREATE TABLE dbo.TB_COORD_GA_AG_MANUAL(CHAVE_GERENCIA_AREA int PRIMARY KEY, COD_AG int NOT NULL);
+    CREATE TABLE dbo.TB_COORD_COORDENADOR_AG_MANUAL(CHAVE_COORDENACAO int PRIMARY KEY, COD_AG int NOT NULL);
+    CREATE TABLE dbo.TB_COORD_SUP_AG_MANUAL(CHAVE_SUPERVISAO int PRIMARY KEY, COD_AG int NOT NULL);
     INSERT dbo.TB_COORD_AG_IGOR VALUES ('28','Bilac',-21,-50),('300','Iacri',-22,-51);
     ${["GA","COORDENADOR","SUP"].map(name => `ALTER TABLE dbo.TB_COORD_${name} ADD COD_AG ${name === "SUP" ? "varchar(20)" : "int"}, NOME_AG varchar(100), LAT float, LON float;`).join("\n")}
   `);
@@ -241,9 +244,14 @@ try {
   const peerId = all.items.find(m => m.key === 31 && m.level === 3).id;
   await call("sup", "/" + peerId, null, null, 404);
   await call("sup", "/" + peerId + "/sede", {code:"28",previous:null}, null, 403, "PUT");
+  await call("admin", "/minhas-sedes", null, null, 403);
   for (const [role, code, table] of [["sup",30001,"SUP"],["coord",20001,"COORDENADOR"],["ga",10001,"GA"]]) {
-    const path = "/" + all.items.find(m => m.employeeId === code).id + "/sede";
+    const own = all.items.find(m => m.employeeId === code);
+    const path = "/" + own.id + "/sede";
     const info = await call(role, path + "?agencias=1");
+    const initial = await call(role, "/minhas-sedes");
+    assert.deepEqual(initial.seats, [{id:own.id, regionKey:own.key, ...info.seat}]);
+    assert.deepEqual(initial.agencies, info.agencies);
     assert.equal(info.agencies.length, 2);
     if (role === "sup") {
       await call("coord", path);
@@ -251,21 +259,37 @@ try {
     }
     await call(role, path, {code:"999",previous:null}, null, 409, "PUT");
     assert.deepEqual(await call(role, path, {code:"28",previous:null}, null, 200, "PUT"), {code:"28",name:"Bilac"});
+    assert.equal((await call(role, "/minhas-sedes")).seats[0].code, "28");
     await call("admin", path, {code:"300",previous:null}, null, 409, "PUT");
     await call("admin", path, {code:"300",previous:"28"}, null, 200, "PUT");
     const saved = await isolatedPool.request().query(`SELECT COD_AG,NOME_AG,LAT,LON FROM dbo.TB_COORD_${table} WHERE COD_FUNC=${code}`);
     assert.deepEqual(saved.recordset, [{COD_AG:table === "SUP" ? "300" : 300,NOME_AG:"Iacri",LAT:-22,LON:-51}]);
   }
   const changeFor = employeeId => ({ id: all.items.find(m => m.employeeId === employeeId).id, code:"28",previous:"300" });
+  const checkManualSeats = async (expected) => {
+    const { recordset } = await isolatedPool.request().query(`
+      SELECT CHAVE_SUPERVISAO AS region, COD_AG AS agency FROM dbo.TB_COORD_SUP_AG_MANUAL
+      UNION ALL SELECT CHAVE_COORDENACAO, COD_AG FROM dbo.TB_COORD_COORDENADOR_AG_MANUAL
+      UNION ALL SELECT CHAVE_GERENCIA_AREA, COD_AG FROM dbo.TB_COORD_GA_AG_MANUAL
+      ORDER BY region`);
+    assert.deepEqual(recordset, [
+      {region: 11, agency: 300},
+      {region: 21, agency: expected},
+      {region: 30, agency: expected},
+    ]);
+  };
+  await checkManualSeats(300);
   const changes = [changeFor(30001),changeFor(20001)];
   await call("sup","/sedes",null,null,403);
   await call("sup","/sedes",{changes:[changes[0]]},null,403,"PUT");
   await call("coord","/sedes",{changes:[changes[0], changeFor(30002)]},null,403,"PUT");
   await call("ga","/sedes",{changes:[changes[0],{...changes[1],previous:null}]},null,409,"PUT");
+  await checkManualSeats(300);
   const beforeBatch = await call("coord","/sedes");
   assert.equal(beforeBatch.seats.find(s => s.id === changes[0].id).code,"300");
   assert.equal(beforeBatch.seats.some(s => s.id === changeFor(30002).id),false);
   assert.equal((await call("coord","/sedes",{changes},null,200,"PUT")).updated,2);
+  await checkManualSeats(28);
   const afterBatch = await call("admin","/sedes");
   assert.ok(changes.every(c => afterBatch.seats.find(s => s.id === c.id).code === "28"));
   const durationMember = all.items.find((m) => m.employeeId === 30002);

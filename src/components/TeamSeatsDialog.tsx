@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandInput, CommandItem, CommandList, CommandEmpty } from "@/components/ui/command";
 import { SelectField } from "@/components/ui/select-field";
-import { fetchTeamSeats, saveTeamSeats, initials, LEVEL_LABEL, type TeamMember, type TeamAgency } from "@/lib/teamManagementApi";
+import { fetchTeamSeats, saveTeamSeats, invalidateTeamSeatQueries, initials, LEVEL_LABEL, type TeamMember, type TeamAgency } from "@/lib/teamManagementApi";
 import "./TeamSeatsDialog.css";
 
 const clean = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
@@ -19,8 +19,9 @@ function AgencyName({code,name}: {code:string|null; name:string|null}) {
   return <span className="tm-batch-agency">{[code, name].filter(Boolean).join(" - ") || "Não cadastrada"}</span>;
 }
 
-function AgencyPicker({ agencies, name, selected, onChoose }: {
+export function AgencyPicker({ agencies, name, selected, onChoose, disabled, welcome }: {
   agencies:TeamAgency[]; name:string; selected?:TeamAgency; onChoose:(agency:TeamAgency)=>void;
+  disabled?:boolean; welcome?:boolean;
 }) {
   const [open,setOpen] = useState(false);
   const [term,setTerm] = useState("");
@@ -33,11 +34,11 @@ function AgencyPicker({ agencies, name, selected, onChoose }: {
   },[agencies,term,open]);
   return <Popover open={open} onOpenChange={next => { setOpen(next); setTerm(""); }}>
     <PopoverTrigger asChild>
-      <button className="tm-batch-trigger" aria-label={"Nova sede de " + name}>
+      <button type="button" disabled={disabled} className="tm-batch-trigger" aria-label={"Nova sede de " + name}>
         {selected ? <AgencyName {...selected}/> : "Selecionar agência"}<ChevronDown size={15}/>
       </button>
     </PopoverTrigger>
-    <PopoverContent className="tm-batch-picker" align="end" collisionPadding={12}>
+    <PopoverContent className="tm-batch-picker" data-welcome={welcome} align={welcome ? "center" : "end"} collisionPadding={12}>
       <Command shouldFilter={false}>
         <CommandInput aria-label="Código ou nome da agência" placeholder="Código ou nome da agência" value={term} onValueChange={setTerm}/>
         <CommandList className="max-h-56">
@@ -135,8 +136,7 @@ export default function TeamSeatsDialog({ members, onClose }: {members:TeamMembe
   const save = useMutation({
     mutationFn:saveTeamSeats,
     onSuccess:({updated}) => {
-      for (const key of ["team-seat","territory-commercial-seats","territory-marker-details","pade-territories","territory-simulation"])
-        void client.invalidateQueries({queryKey:[key]});
+      invalidateTeamSeatQueries(client);
       toast.success(updated === 1 ? "Sede atualizada." : updated + " sedes atualizadas.");
       onClose();
     },

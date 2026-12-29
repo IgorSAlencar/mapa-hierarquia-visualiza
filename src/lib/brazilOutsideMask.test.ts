@@ -52,10 +52,11 @@ function assertMaskFollowsBoundary(brazil: GeoJSON.Feature, minimumSegments: num
   }
 }
 
-function multiPolygonCoordinates(feature: GeoJSON.Feature): Position[][][] {
+function multiPolygonCoordinates(feature: GeoJSON.Feature): [number, number][][][] {
   assert.ok(feature.geometry?.type === 'Polygon' || feature.geometry?.type === 'MultiPolygon');
   const geometry = feature.geometry as Polygon | MultiPolygon;
-  return geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
+  const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
+  return polygons.map(polygon => polygon.map(ring => ring.map(([x, y]) => [x, y])));
 }
 
 test('a máscara externa preserva todos os segmentos do contorno integral do IBGE', () => {

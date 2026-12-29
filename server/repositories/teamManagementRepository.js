@@ -25,7 +25,7 @@ export function teamScope(request, user, alias = "v") {
   return `${alias}.NIVEL <= ${rank} AND EXISTS (SELECT 1 FROM TESTE.dbo.${table} own
     WHERE own.COD_FUNC=@scopeActor AND own.${key}=${alias}.${key})${rank === 3 ? ` AND ${alias}.COD_FUNC=@scopeActor` : ""}`;
 }
-async function synchronize() {
+export async function synchronize() {
   try {
     await pool.request().execute("TESTE.dbo.SP_EQUIPE_SINCRONIZAR");
   } catch (error) {

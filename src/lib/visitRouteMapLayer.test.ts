@@ -181,6 +181,23 @@ test('calcula bounds combinados e ignora coordenadas inválidas', () => {
   assert.equal(layer.getVisitRoutesBounds([]), null);
 });
 
+test('trajeto direto preserva a linha sem duplicar os marcadores e a análise mantém A/B', () => {
+  const route = makeRoute('analise-distancia-driving-teste', 101, '2026-07-28');
+  route.stops = [];
+  route.routeGeometry = [[-48, -16], [-47.8, -15.6], [-47.5, -15.5]];
+  const mock = createMapMock();
+  const features = () => mock.sources.get('visit-route')!.data.features;
+  layer.syncVisitRouteOnMap(mock.map, { ...route, useMapMarkers: true }, null, () => undefined);
+  assert.deepEqual(features().map(f => f.geometry), [{ type: 'LineString', coordinates: route.routeGeometry }]);
+  layer.syncVisitRouteOnMap(mock.map, { ...route, useMapMarkers: true, showDestinationPoint: true }, null, () => undefined);
+  assert.deepEqual(features().map(f => f.geometry.type), ['LineString', 'Point']);
+  assert.deepEqual(features()[1].geometry, { type: 'Point', coordinates: [route.destination!.lng, route.destination!.lat] });
+  assert.equal(features()[1].properties?.markerColor, '#2563eb');
+  assert.equal(features()[1].properties?.ordem, '');
+  layer.syncVisitRouteOnMap(mock.map, route, null, () => undefined);
+  assert.deepEqual(features().filter(f => f.geometry.type === 'Point').map(f => f.properties?.ordem), ['A', 'B']);
+});
+
 test('sincroniza estilos, identifica cliques de linha/parada e limpa handlers', () => {
   const route = makeRoute('rota-a', 101, '2026-07-28');
   const mock = createMapMock();

@@ -9,9 +9,15 @@ import { filterExecutivePoints } from '@/lib/territoryExecutiveMap';
 import type { TerritoryFocus, TerritoryMapState } from '@/lib/territoryApi';
 
 export function useTerritoryOverlayPoints(state: TerritoryMapState | null, focus: TerritoryFocus | null,
-  seatVisibility: boolean | null = null, seatLevels?: readonly CommercialSeatLevel[]) {
+  seatVisibility: boolean | null = null, seatLevels?: readonly CommercialSeatLevel[],
+  agencySelected = false) {
   const { user } = useAuth();
-  const { managerKey, visibleManagerKeys } = useMemo(() => territoryMarkerScope(state, focus), [state, focus]);
+  // AG can be opened independently of the bulk store/seat switch. A focused
+  // manager still takes precedence over the checked territories.
+  const { managerKey, visibleManagerKeys: agencyKeys } = useMemo(() => territoryMarkerScope(
+    state ? { ...state, showAllPoints: true } : null, focus), [state, focus]);
+  const visibleManagerKeys = useMemo(() => managerKey != null || state?.showAllPoints || agencySelected
+    ? agencyKeys : [], [managerKey, state?.showAllPoints, agencySelected, agencyKeys]);
   const pointsVisible = visibleManagerKeys.length > 0;
   const preview2027 = state?.data?.preview2027 === true;
   const useSnapshot = preview2027 || state?.presentation === 'simulation';
@@ -51,8 +57,8 @@ export function useTerritoryOverlayPoints(state: TerritoryMapState | null, focus
   const stores = useMemo(() => territoryOverlayPoints(filterExecutivePoints(comparison?.mode === 'compare' ? simulationComparisonPoints(comparison, visibleManagerKeys, 'store') : state?.data?.storePoints, state?.pointFilter?.stores),
     visibleManagerKeys, 'loja', useSnapshot ? undefined : query.data?.stores),
     [comparison, state?.data?.storePoints, useSnapshot, visibleManagerKeys, query.data?.stores, state?.pointFilter?.stores]);
-  const agencies = useMemo(() => territoryOverlayPoints(filterExecutivePoints(comparison?.mode === 'compare' ? simulationComparisonPoints(comparison, visibleManagerKeys, 'agency') : state?.data?.agencyPoints, state?.pointFilter?.agencies),
-    visibleManagerKeys, 'agencia', useSnapshot ? undefined : query.data?.agencies),
-    [comparison, state?.data?.agencyPoints, useSnapshot, visibleManagerKeys, query.data?.agencies, state?.pointFilter?.agencies]);
+  const agencies = useMemo(() => territoryOverlayPoints(filterExecutivePoints(comparison?.mode === 'compare' ? simulationComparisonPoints(comparison, agencyKeys, 'agency') : state?.data?.agencyPoints, state?.pointFilter?.agencies),
+    agencyKeys, 'agencia', useSnapshot ? undefined : query.data?.agencies),
+    [comparison, state?.data?.agencyPoints, useSnapshot, agencyKeys, query.data?.agencies, state?.pointFilter?.agencies]);
   return { managerKey, pointsVisible, stores, agencies, seats, seatsLoading: seatQuery.isFetching, error: query.error ?? seatQuery.error };
 }

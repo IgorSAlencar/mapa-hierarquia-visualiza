@@ -30,18 +30,11 @@ import { cn } from '@/lib/utils';
 import { fetchAddressSuggestions, type AddressSuggestion } from '@/lib/mapboxGeocoding';
 import { fetchAgencyPoints, fetchStorePoints, type SqlMapPoint } from '@/lib/mapDataApi';
 import { fetchTravelRoute, type TravelMode } from '@/lib/mapboxDirections';
-import type { DistanceAnalysisMapSelection } from '@/lib/distanceAnalysis';
+import {
+  calculateDistanceRoute, formatDistance, formatDuration, toEndpoint,
+  type DistanceAnalysisMapSelection, type DistanceEndpoint, type EndpointKind,
+} from '@/lib/distanceAnalysis';
 import { mergeHeaderDrag } from '@/components/navigator/mergeHeaderDrag';
-
-type EndpointKind = 'endereco' | 'loja' | 'agencia';
-
-interface DistanceEndpoint {
-  id: string;
-  kind: EndpointKind;
-  label: string;
-  description: string;
-  lngLat: [number, number];
-}
 
 interface DistanceResult {
   distanceMeters: number;
@@ -82,32 +75,6 @@ function normalize(value: string): string {
     .trim();
 }
 
-function pointLabel(point: SqlMapPoint): string {
-  if (point.kind === 'agencia') {
-    return [String(point.codAg ?? '').trim(), point.nome].filter(Boolean).join(' - ');
-  }
-  return [String(point.chaveLoja ?? '').trim(), point.nome].filter(Boolean).join(' - ');
-}
-
-function pointDescription(point: SqlMapPoint): string {
-  if (point.enderecoFormatado) return point.enderecoFormatado;
-  const location = [point.municipio, point.uf].filter(Boolean).join('/');
-  if (point.kind === 'loja' && point.codAg) {
-    return [location, `Agência ${point.codAg}`].filter(Boolean).join(' · ');
-  }
-  return location || (point.kind === 'agencia' ? 'Agência localizada no mapa' : 'Loja localizada no mapa');
-}
-
-function toEndpoint(point: SqlMapPoint, kind: EndpointKind): DistanceEndpoint {
-  return {
-    id: `${kind}-${point.id}`,
-    kind,
-    label: pointLabel(point),
-    description: pointDescription(point),
-    lngLat: point.lngLat,
-  };
-}
-
 function addressToEndpoint(suggestion: AddressSuggestion): DistanceEndpoint {
   return {
     id: `endereco-${suggestion.id}`,
@@ -116,23 +83,6 @@ function addressToEndpoint(suggestion: AddressSuggestion): DistanceEndpoint {
     description: 'Endereço confirmado no mapa',
     lngLat: [suggestion.longitude, suggestion.latitude],
   };
-}
-
-function formatDuration(seconds: number): string {
-  const minutes = Math.max(1, Math.round(seconds / 60));
-  const hours = Math.floor(minutes / 60);
-  const remainder = minutes % 60;
-  if (!hours) return `${minutes} min`;
-  if (!remainder) return `${hours}h`;
-  return `${hours}h ${remainder}min`;
-}
-
-function formatDistance(meters: number): string {
-  if (meters < 1_000) return `${Math.max(1, Math.round(meters))} m`;
-  return `${(meters / 1_000).toLocaleString('pt-BR', {
-    minimumFractionDigits: meters < 10_000 ? 1 : 0,
-    maximumFractionDigits: 1,
-  })} km`;
 }
 
 function formatClock(date: Date): string {
@@ -155,17 +105,6 @@ function formatArrival(generatedAt: Date, durationSeconds: number): string {
   const arrivalClock = formatClock(arrival);
   if (dayOffset === 0) return arrivalClock;
   return `+${dayOffset} ${dayOffset === 1 ? 'dia' : 'dias'} · ${arrivalClock}`;
-}
-
-function routeCacheKey(
-  origin: DistanceEndpoint,
-  destination: DistanceEndpoint,
-  mode: TravelMode
-): string {
-  const coordinates = [...origin.lngLat, ...destination.lngLat]
-    .map((value) => value.toFixed(5))
-    .join('-');
-  return `analise-distancia-${mode}-${coordinates}`;
 }
 
 function googleMapsUrl(
@@ -521,12 +460,75 @@ function EndpointField({
                   })
                 )}
               </div>,
-              document.body
+              inputRef.current?.closest('dialog') ?? document.body
             ) : null}
           </>
         ) : null}
       </div>
     </div>
+  );
+}
+
+function useEndpointAgencies(enabled = true) {
+  const [agencies, setAgencies] = useState<SqlMapPoint[]>([]);
+  const [agenciesLoading, setAgenciesLoading] = useState(true);
+  useEffect(() => {
+    if (!enabled || !agenciesLoading) return;
+    let active = true;
+    void fetchAgencyPoints()
+      .then((points) => {
+        if (active) setAgencies(points.filter((point) => point.kind === 'agencia'));
+      })
+      .catch(() => {
+        if (active) setAgencies([]);
+      })
+      .finally(() => {
+        if (active) setAgenciesLoading(false);
+      });
+    return () => { active = false; };
+  }, [enabled, agenciesLoading]);
+  return { agencies, agenciesLoading };
+}
+
+export function MarkerDestinationDialog({ route, onClose, onConfirm }: {
+  route: VisitRoute;
+  onClose: () => void;
+  onConfirm: (target: DistanceEndpoint) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [kind, setKind] = useState<EndpointKind>('endereco');
+  const [target, setTarget] = useState<DistanceEndpoint | null>(null);
+  const agencies = useEndpointAgencies(kind === 'agencia');
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    element.querySelector('input')?.focus();
+    return () => element.close();
+  }, []);
+
+  return createPortal(
+    <dialog ref={dialog} aria-label="Editar destino" onCancel={onClose}
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}
+      className="m-auto w-[min(360px,94vw)] rounded-2xl bg-white p-0 shadow-xl backdrop:bg-slate-900/25">
+      <div className="p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-sm font-bold text-slate-900">Editar destino</h2>
+          <button type="button" aria-label="Fechar editor de destino" onClick={onClose} className="rounded-full p-1 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button>
+        </div>
+        <div className="mb-3 flex items-center gap-2 border-b border-slate-100 pb-3">
+          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-blue-700 text-[10px] font-bold text-white">A</span>
+          <div className="min-w-0">
+            <p className="text-[9px] font-bold uppercase tracking-widest text-slate-500">Ponto de partida</p>
+            <p className="truncate text-xs font-semibold text-slate-800" title={route.origin?.nome}>{route.origin?.nome}</p>
+          </div>
+        </div>
+        <EndpointField role="destino" kind={kind} value={target} {...agencies}
+          onKindChange={next => { setKind(next); setTarget(null); }} onChange={setTarget} />
+        <p className="mt-1 truncate text-[11px] text-slate-500" title={route.destination?.nome}>Destino atual · {route.destination?.nome}</p>
+        <button type="button" disabled={!target} onClick={() => target && onConfirm(target)}
+          className="mt-4 w-full rounded-xl bg-blue-700 py-2.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50">Recalcular trajeto</button>
+      </div>
+    </dialog>, document.body
   );
 }
 
@@ -538,8 +540,7 @@ const DistanceAnalysisPanel: React.FC<DistanceAnalysisPanelProps> = ({
   shellStyle,
   headerDragProps,
 }) => {
-  const [agencies, setAgencies] = useState<SqlMapPoint[]>([]);
-  const [agenciesLoading, setAgenciesLoading] = useState(true);
+  const { agencies, agenciesLoading } = useEndpointAgencies();
   const [originKind, setOriginKind] = useState<EndpointKind | null>(null);
   const [destinationKind, setDestinationKind] = useState<EndpointKind | null>(null);
   const [origin, setOrigin] = useState<DistanceEndpoint | null>(null);
@@ -555,25 +556,10 @@ const DistanceAnalysisPanel: React.FC<DistanceAnalysisPanelProps> = ({
   const nextMapReplacementRef = useRef<'origin' | 'destination'>('origin');
   endpointStateRef.current = { origin, destination };
 
-  useEffect(() => {
-    let active = true;
-    setAgenciesLoading(true);
-    void fetchAgencyPoints()
-      .then((points) => {
-        if (active) setAgencies(points.filter((point) => point.kind === 'agencia'));
-      })
-      .catch(() => {
-        if (active) setAgencies([]);
-      })
-      .finally(() => {
-        if (active) setAgenciesLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => () => onRouteChange(null), [onRouteChange]);
+  useEffect(() => () => {
+    requestIdRef.current += 1;
+    onRouteChange(null);
+  }, [onRouteChange]);
 
   useEffect(() => {
     if (!mapSelection) return;
@@ -688,14 +674,6 @@ const DistanceAnalysisPanel: React.FC<DistanceAnalysisPanelProps> = ({
 
   const handleGenerate = async () => {
     if (!origin || !destination || loading) return;
-    if (
-      Math.abs(origin.lngLat[0] - destination.lngLat[0]) < 0.000001 &&
-      Math.abs(origin.lngLat[1] - destination.lngLat[1]) < 0.000001
-    ) {
-      setError('O ponto de partida e o ponto de ida precisam ser diferentes.');
-      return;
-    }
-
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
     setLoading(true);
@@ -703,51 +681,15 @@ const DistanceAnalysisPanel: React.FC<DistanceAnalysisPanelProps> = ({
     setError(null);
     onRouteChange(null);
 
-    const key = routeCacheKey(origin, destination, mode);
-    const travelRoute = await fetchTravelRoute(key, [origin.lngLat, destination.lngLat], mode);
+    const response = await calculateDistanceRoute(origin, destination, mode, fetchTravelRoute);
     if (requestIdRef.current !== requestId) return;
-
-    if (!travelRoute) {
+    if (!response.route) {
       setLoading(false);
-      setError(
-        mode === 'walking'
-          ? 'Não encontramos um trajeto a pé entre esses pontos. Tente ajustar a origem ou o destino.'
-          : 'Não encontramos um trajeto dirigindo entre esses pontos. Tente ajustar a origem ou o destino.'
-      );
+      setError(response.error);
       return;
     }
-
-    const generatedAt = new Date();
-    const route: VisitRoute = {
-      id: key,
-      chaveSupervisao: 0,
-      gerenteComercial: 'Análise de distância',
-      nome: `${origin.label} → ${destination.label}`,
-      data: 'Rota calculada agora',
-      distanciaKm: Number((travelRoute.distanceMeters / 1_000).toFixed(1)),
-      duracaoEstimada: formatDuration(travelRoute.durationSeconds),
-      distanceMeters: Math.round(travelRoute.distanceMeters),
-      durationBreakdown: {
-        travelMinutes: Math.max(1, Math.round(travelRoute.durationSeconds / 60)),
-        visitMinutes: 0,
-        minutesPerVisit: 0,
-        source: 'calculated',
-      },
-      routeGeometry: travelRoute.geometry,
-      stops: [],
-      origin: { nome: origin.label, lng: origin.lngLat[0], lat: origin.lngLat[1] },
-      destination: {
-        nome: destination.label,
-        lng: destination.lngLat[0],
-        lat: destination.lngLat[1],
-      },
-    };
-
-    setResult({
-      distanceMeters: travelRoute.distanceMeters,
-      durationSeconds: travelRoute.durationSeconds,
-      generatedAt,
-    });
+    const { route, distanceMeters, durationSeconds } = response;
+    setResult({ distanceMeters, durationSeconds, generatedAt: new Date() });
     setLoading(false);
     onRouteChange(route);
   };

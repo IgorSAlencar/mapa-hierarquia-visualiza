@@ -1,5 +1,12 @@
 # Scripts SQL Server — visitas e notificações
 
+## Multiplicadores e consultores
+
+Em `TESTE` local, execute [20_multiplicadores_consultores.sql](20_multiplicadores_consultores.sql)
+para criar as três tabelas sintéticas e [21_correspondentes_cod_mult.sql](21_correspondentes_cod_mult.sql)
+para vincular 44 lojas de `DATALAKE.dbo.DL_BRADESCO_EXPRESSO`. Veja o
+[descritivo das bases e a conferência por loja](../documentacao/multiplicadores-consultores.md).
+
 ## Agências INSS
 
 Os scripts `13_inss_base.sql`, `14_inss_operacao.sql` e `16_inss_api.sql`

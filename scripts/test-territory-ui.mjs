@@ -215,6 +215,11 @@ try {
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { role: 'gerente_area', funcional: '123', nome: 'Teste', email: null, isAdmin: false, scope: null } } });
+    if (url.pathname === '/api/map/estrutura/supervisor/1/detalhes') return route.fulfill({ json: {
+      detail: { personName: 'Gerente 1', warName: 'G1', entidadeNome: 'BARREIRAS-CENTRO', email: 'gerente1@example.test', agencyCount: 1, storeCount: 3,
+        activeStoreCount: 2, activeStorePeriod: 202611,
+        superiorDescription: 'Coordenação Teste', superiorPersonName: 'Coordenador Teste' },
+    } });
     if (url.pathname === '/api/map/sedes') return route.fulfill({ json: { points: paletteSeats.length ? paletteSeats : [1, 2, 4].map(key => ({
       id: `sql-sede-${key}`, kind: 'supervisor', commercialLevel: 'supervisor', chaveEntidade: key,
       nome: `Sede ${key}`, personName: `Gerente ${key}`, chaveCoordenacao: 1, chaveGerenciaArea: 10, lngLat: [-49.4 + key, -23.4],
@@ -265,7 +270,7 @@ try {
     }, [count, seatCount]);
     const getColors = () => page.evaluate(() => window.testMap.getSource('territory-areas').serialize().data.features.map(f => f.properties.compare_color));
     const legend = page.getByRole('dialog', { name: 'Legenda de cores' });
-    const legendButton = panel.getByRole('button', { name: /^Legenda/ });
+    const legendButton = page.locator('[data-map-view-controls]').getByRole('button', { name: /^Legenda/ });
     await toggle.click();
     for (const preview of [false, true]) {
       if (preview) await panel.getByRole('button', { name: 'Prévia 2027', exact: true }).click();
@@ -283,6 +288,15 @@ try {
       assert.equal(await legend.getByRole('listitem').count(), 2);
       assert.equal((await panel.getByRole('region', { name: 'Cores dos territórios' }).boundingBox()).height, height);
       await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Grupos no mapa');
+      const region = legend.getByRole('listitem').first().getByRole('button');
+      await region.click();
+      await page.waitForFunction(() => window.testMap.getSource('territory-areas').serialize().data.features.length === 2);
+      assert.equal(await region.getAttribute('aria-pressed'), 'true');
+      await region.click();
+      await waitColors(2, seats);
+      await region.click();
+      await legend.getByRole('button', { name: 'Mostrar todas' }).click();
+      await waitColors(2, seats);
       await page.keyboard.press('Escape');
       await legend.waitFor({ state: 'hidden' });
       await chooseColor(preview ? 'Sênior' : 'Gestão');
@@ -294,6 +308,11 @@ try {
       await legend.waitFor({ state: 'hidden' });
       await panel.getByRole('button', { name: 'Selecionar BARREIRAS-CENTRO no mapa' }).click();
       await waitColors(1, 1);
+      await panel.getByRole('button', { name: 'Ocultar área de atuação' }).click();
+      await page.waitForFunction(() => window.testMap.getFilter('territory-fill')?.[2] === 1 && window.testMap.getFilter('territory-line')?.[2] === 1 && window.testMap.getFilter('territory-focus-line')?.[2] === -1);
+      await waitColors(1, 1);
+      await panel.getByRole('button', { name: 'Mostrar área de atuação' }).click();
+      await page.waitForFunction(() => !window.testMap.getFilter('territory-fill') && !window.testMap.getFilter('territory-line') && window.testMap.getFilter('territory-focus-line')?.[2] === 1);
       await chooseColor(preview ? 'Comercial' : 'Comercial I');
       await waitColors(3, 1);
       assert.deepEqual(await getColors(), original);
@@ -625,6 +644,54 @@ try {
   };
   await waitCounts(0, 0);
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  if (process.argv[4] === 'agency-routes-only') {
+    failSeatDirections = false;
+    await agencyToggle.click();
+    await page.mouse.move(900, 400);
+    await waitCounts(0, 2);
+    assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+    const clickMarker = async (coordinates, layer, shift = false) => {
+      await page.evaluate(center => window.testMap.jumpTo({ center, zoom: 11 }), coordinates);
+      await page.waitForFunction(({ coordinates, layer }) => {
+        const map = window.testMap;
+        return !map.isMoving() && map.queryRenderedFeatures(map.project(coordinates), { layers: [layer] }).length > 0;
+      }, { coordinates, layer });
+      const pos = await page.evaluate(coordinates => {
+        const map = window.testMap, p = map.project(coordinates), rect = map.getCanvas().getBoundingClientRect();
+        return [rect.x + p.x, rect.y + p.y];
+      }, coordinates);
+      if (shift) await page.keyboard.down('Shift');
+      await page.mouse.click(...pos);
+      if (shift) await page.keyboard.up('Shift');
+    };
+    const [first, second] = geography.agencyPoints.features.map(f => f.geometry.coordinates);
+    const shop = geography.storePoints.features[0].geometry.coordinates;
+    await clickMarker(first, 'region-overlay-agencias-cir');
+    await waitCounts(2, 2);
+    await clickMarker(second, 'region-overlay-agencias-cir', true);
+    await page.getByText(/De carro ·/).waitFor();
+    assert.deepEqual(seatDirectionsCalls, [[first, second]]);
+    await panel.getByRole('button', { name: 'Selecionar BARREIRAS-CENTRO no mapa', exact: true }).click();
+    await waitCounts(2, 1);
+    await clickMarker(shop, 'region-overlay-lojas-cir');
+    await page.getByRole('button', { name: 'Trajeto até a agência de relacionamento' }).waitFor();
+    await clickMarker(first, 'region-overlay-agencias-cir', true);
+    await page.getByText(/De carro ·/).waitFor();
+    assert.deepEqual(seatDirectionsCalls[1], [shop, first]);
+    await page.waitForFunction(() => {
+      const map = window.testMap;
+      return !map.isMoving() && map.getSource('visit-route')?.serialize().data.features.length === 1
+        && ['visit-route-line', 'region-overlay-lojas-cir', 'region-overlay-agencias-cir'].every(id =>
+          map.queryRenderedFeatures({ layers: [id] }).length > 0);
+    });
+    await page.getByText('Carregando visual do mapa...').waitFor({ state: 'hidden', timeout: 60000 });
+    await page.screenshot({ path: 'tmp/territory-agency-routes.png', animations: 'disabled' });
+    await agencyToggle.click();
+    await waitCounts(2, 0);
+    assert.deepEqual(errors, []);
+    console.log('PASS: AG independente, seleção, foco e trajetos entre marcadores do território.');
+    return;
+  }
   const radius = panel.getByRole('region', { name: 'Raio de atuação de BARREIRAS-CENTRO', exact: true });
   assert.match(await radius.innerText(), /Média\s+276,6 km\s+Máxima\s+1\.279,1 km\s+Mínima\s+0,2 km/);
   assert.match(await radius.innerText(), /2 de 3 lojas ativas no cálculo/);
@@ -665,6 +732,7 @@ try {
   }
   await toggle.click(); await waitCounts(3, 0);
   if (process.argv[4] === 'commercial-seats-only') {
+    failSeatDirections = false;
     const waitSeats = keys => page.waitForFunction(keys => {
       const features = window.testMap?.getSource('region-overlay-supervisores')?.serialize().data.features;
       return features && JSON.stringify(features.map(feature => feature.properties.chave_entidade).sort()) === JSON.stringify(keys);
@@ -684,17 +752,102 @@ try {
     await panel.getByRole('button', { name: 'Selecionar todos', exact: true }).click(); await waitSeats([1, 2]);
     await page.waitForFunction(() => !window.testMap.isMoving()
       && window.testMap.queryRenderedFeatures({ layers: ['region-overlay-supervisores-cir'] }).some(feature => feature.properties.chave_entidade === 1));
-    await page.evaluate(() => {
-      const m = window.testMap, feature = m.getSource('region-overlay-supervisores').serialize().data.features[0];
-      const point = m.project(feature.geometry.coordinates);
-      m.fire('click', { point, lngLat: m.unproject(point), originalEvent: new MouseEvent('click') });
-    });
-    await panel.getByRole('button', { name: 'Desselecionar BARREIRAS-CENTRO no mapa', exact: true }).waitFor();
-    await waitSeats([1]);
-    await panel.getByRole('button', { name: 'Desselecionar BARREIRAS-CENTRO no mapa', exact: true }).click(); await waitSeats([1, 2]);
-    await page.screenshot({ path: 'tmp/territory-commercial-seats.png', animations: 'disabled' });
+    const clickMap = async (seat) => {
+      const position = await page.evaluate(seat => {
+        const m = window.testMap, rect = m.getCanvas().getBoundingClientRect();
+        const feature = m.getSource('region-overlay-supervisores').serialize().data.features.find(f => f.properties.chave_entidade === 1);
+        const point = m.project(seat ? feature.geometry.coordinates : [-48.25, -23.65]);
+        return [rect.x + point.x, rect.y + point.y];
+      }, seat);
+      await page.mouse.click(...position);
+    };
+    const card = page.getByRole('region', { name: /^Detalhes de BARREIRAS-CENTRO/ });
+    const disclosure = card.getByText('Hierarquia e contato', { exact: true });
     await toggle.click(); await waitSeats([]);
     await toggle.click(); await waitSeats([1, 2]); assert.equal(await checkColors(), true);
+    await toggle.click();
+    await waitSeats([]);
+    await page.getByRole('button', { name: 'Mostrar Equipe Comercial', exact: true }).click();
+    await waitSeats([1, 2]);
+    await page.waitForFunction(() => !window.testMap.isMoving() &&
+      window.testMap.queryRenderedFeatures({ layers: ['region-overlay-supervisores-cir'] }).length > 0);
+    await clickMap(true);
+    await disclosure.waitFor();
+    await card.getByText('3', { exact: true }).waitFor();
+    const activeStores = card.getByTitle('Tradicional + Ilhas · novembro de 2026');
+    await activeStores.getByText('2', { exact: true }).waitFor();
+    await activeStores.getByText('Lojas ativas', { exact: true }).waitFor();
+    await card.getByText('Gerente 1', { exact: true }).waitFor();
+    await card.getByText('G1', { exact: true }).waitFor();
+    const contacts = ['gerente1@example.test', 'Coordenação Teste', 'Coordenador Teste'];
+    for (const label of contacts) assert.equal(await card.getByText(label, { exact: true }).isVisible(), false);
+    await card.screenshot({ path: 'tmp/manager-compact.png' });
+    await card.getByRole('button', { name: 'Ocultar área de atuação' }).click();
+    await page.waitForFunction(() => ['territory-fill', 'territory-line'].every(id => window.testMap.getFilter(id)?.[2] === 1));
+    await waitSeats([1, 2]);
+    await card.getByRole('button', { name: 'Mostrar área de atuação' }).waitFor();
+    await panel.getByRole('button', { name: 'Mostrar área de atuação' }).click();
+    await page.waitForFunction(() => ['territory-fill', 'territory-line'].every(id => !window.testMap.getFilter(id)));
+    await disclosure.click();
+    for (const label of contacts) await card.getByText(label, { exact: true }).waitFor();
+    await card.screenshot({ path: 'tmp/manager-expanded.png' });
+    await disclosure.press('Enter');
+    await card.getByText('gerente1@example.test').waitFor({ state: 'hidden' });
+    await waitCounts(0, 0);
+    await waitSeats([1, 2]);
+    const shiftClick = async coordinates => {
+      await page.waitForFunction(() => !window.testMap.isMoving());
+      const hit = await page.evaluate(coords => {
+        const map = window.testMap, rect = map.getCanvas().getBoundingClientRect();
+        const p = map.project(coords).round();
+        return { x: rect.x + p.x, y: rect.y + p.y, destination: map.unproject(p).toArray() };
+      }, coordinates);
+      await page.keyboard.down('Shift');
+      await page.mouse.click(hit.x, hit.y);
+      await page.keyboard.up('Shift');
+      return hit.destination;
+    };
+    const seatCoordinates = await page.evaluate(() => window.testMap.getSource('region-overlay-supervisores').serialize().data.features.map(f => f.geometry.coordinates));
+    await shiftClick(seatCoordinates[1]);
+    await card.getByText('Gerente 2', { exact: true }).waitFor();
+    assert.deepEqual(seatDirectionsCalls, [seatCoordinates]);
+    const destination = await shiftClick([-48.25, -23.65]);
+    await card.getByText('Ponto no mapa', { exact: true }).waitFor();
+    assert.equal(seatDirectionsCalls.length, 2);
+    assert.deepEqual(seatDirectionsCalls[1], [seatCoordinates[0], destination]);
+    await waitSeats([1, 2]);
+    await panel.getByRole('button', { name: 'Selecionar BARREIRAS-CENTRO no mapa', exact: true }).waitFor();
+    await card.getByRole('button', { name: 'Fechar detalhes do responsável comercial' }).click();
+    await toggle.click();
+    await waitSeats([1, 2]);
+    await page.waitForFunction(() => !window.testMap.isMoving());
+    await clickMap(false);
+    await panel.getByRole('button', { name: 'Desselecionar BARREIRAS-CENTRO no mapa', exact: true }).waitFor();
+    await waitSeats([1]);
+    await page.waitForFunction(() => !window.testMap.isMoving());
+    await clickMap(true);
+    await disclosure.waitFor();
+    assert.equal(await card.getByText('gerente1@example.test').isVisible(), false);
+    await shiftClick(geography.storePoints.features[0].geometry.coordinates);
+    await card.getByText(/De carro ·/).waitFor();
+    assert.deepEqual(seatDirectionsCalls[2], [seatCoordinates[0], geography.storePoints.features[0].geometry.coordinates]);
+    await page.evaluate(() => window.testMap.jumpTo({ center: [-48.5, -24.3], zoom: 9 }));
+    const outside = await shiftClick([-48.5, -24.3]);
+    await card.getByText('Ponto no mapa', { exact: true }).waitFor();
+    assert.ok(outside[1] < -24);
+    assert.deepEqual(seatDirectionsCalls[3], [seatCoordinates[0], outside]);
+    assert.equal(seatDirectionsCalls.length, 4);
+    await card.getByRole('button', { name: 'Ponto no mapa' }).click();
+    await page.getByRole('dialog', { name: 'Editar destino' }).getByText('Gerente 1', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog', { name: 'Editar destino' }).waitFor({ state: 'hidden' });
+    assert.equal(seatDirectionsCalls.length, 4);
+    await disclosure.waitFor();
+    await panel.getByRole('button', { name: 'Desselecionar BARREIRAS-CENTRO no mapa', exact: true }).waitFor();
+    await waitSeats([1]);
+    await page.screenshot({ path: 'tmp/territory-seat-selected.png', animations: 'disabled' });
+    await panel.getByRole('button', { name: 'Desselecionar BARREIRAS-CENTRO no mapa', exact: true }).click(); await waitSeats([1, 2]);
+    await page.screenshot({ path: 'tmp/territory-commercial-seats.png', animations: 'disabled' });
     await panel.getByRole('button', { name: 'Limpar', exact: true }).click(); await waitSeats([]);
     assert.deepEqual(errors, []);
     console.log('PASS: existing supervisor markers show commercial seats in territory colors, follow selection/focus and clear with the bulk toggle.');
@@ -708,7 +861,7 @@ try {
   await waitCounts(2, 1);
   await toggle.click(); await waitCounts(2, 1);
   await panel.getByRole('button', { name: 'Desselecionar BARREIRAS-CENTRO no mapa', exact: true }).click();
-  await waitCounts(0, 0);
+  await waitCounts(0, 2);
   await toggle.focus(); await page.keyboard.press('Space'); await waitCounts(3, 2);
   await panel.getByRole('checkbox', { name: 'Exibir BALSAS - MA no mapa', exact: true }).locator('..').click(); await waitCounts(2, 1);
   await panel.getByRole('button', { name: 'Limpar', exact: true }).click(); await waitCounts(0, 0);

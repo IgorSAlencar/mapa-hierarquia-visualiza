@@ -6,7 +6,7 @@ import { prepareTerritorySimulation, previousSimulationPeriod } from '../domain/
 const TTL = 5 * 60_000;
 const cache = new Map();
 let meshPromise;
-function loadMesh() {
+export function loadMesh() {
   if (!meshPromise) meshPromise = readFile(new URL('../data/municipios-ibge.geojson', import.meta.url), 'utf8')
     .then(JSON.parse).then((fc) => {
       if (fc.type !== 'FeatureCollection' || !fc.features?.length) throw new Error('Malha municipal indisponível.');

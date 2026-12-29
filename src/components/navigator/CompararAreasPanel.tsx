@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { SelectField } from '@/components/ui/select-field';
 import { MultiSelectField } from '@/components/ui/multi-select-field';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -10,7 +9,6 @@ import {
   Building2,
   CalendarDays,
   Check,
-  ChevronDown,
   ChevronRight,
   Eye,
   Layers3,
@@ -24,9 +22,10 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import SupervisionOutlineButton from '@/components/SupervisionOutlineButton';
 import { fetchTerritories, territoryCalendarKey, type SharedTerritory, type TerritoryFocus, type TerritoryMapState } from '@/lib/territoryApi';
 import type { TerritoryData } from '@/lib/territoryApi';
-import { territoryHierarchyColors, type TerritoryColorLevel } from '@/lib/territoryHierarchyColors';
+import { territoryHierarchyColors, territoryLegendGroups, type TerritoryColorLevel } from '@/lib/territoryHierarchyColors';
 import { cn } from '@/lib/utils';
 import TerritorySimulationDialog from './TerritorySimulationDialog';
 import TerritorySimulationPreviewControls from './TerritorySimulationPreviewControls';
@@ -59,51 +58,16 @@ const formatKm = (value: number | null | undefined) => value == null ? '—' : `
 type Sort = 'storeCount' | 'municipalityCount' | 'agencyCount' | 'nome' | 'averageKm' | 'maximumKm' | 'minimumKm';
 const EMPTY_SEAT_ROUTES: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 
-function TerritoryColorControl({ preview2027, level, onChange, colors, selected }: {
+function TerritoryColorControl({ preview2027, level, onChange }: {
   preview2027: boolean;
   level: TerritoryColorLevel;
   onChange: (level: TerritoryColorLevel) => void;
-  colors: ReturnType<typeof territoryHierarchyColors>;
-  selected: number[];
 }) {
-  const [legendOpen, setLegendOpen] = useState(false);
-  const visible = new Set(selected);
-  const legend = colors?.groups.map(group => ({
-    ...group, count: group.managerKeys.filter(key => visible.has(key)).length,
-  })).filter(group => group.count > 0);
   return <section aria-label="Cores dos territórios" className="border-b border-slate-200 bg-white px-4 py-3">
     <div className="mb-1.5 flex h-6 items-center justify-between text-[11px] font-semibold text-slate-700">
       <span id="territory-color-label" className="flex items-center gap-1.5">
         <Palette className="h-3.5 w-3.5 text-[#900F15]" aria-hidden="true" />Colorir por
       </span>
-      {legend && legend.length > 0 && <Popover open={legendOpen} onOpenChange={setLegendOpen}>
-        <PopoverTrigger asChild>
-          <button type="button" className="group inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[#900F15] hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-[#CC092F] data-[state=open]:bg-red-50">
-            Legenda ({legend.length})
-            <ChevronDown aria-hidden="true" className="h-3 w-3 transition-transform group-data-[state=open]:rotate-180" />
-          </button>
-        </PopoverTrigger>
-        <PopoverContent align="end" collisionPadding={12} sideOffset={52} aria-label="Legenda de cores"
-          onKeyDown={event => {
-            if (event.key === 'Escape') {
-              event.stopPropagation();
-              setLegendOpen(false);
-            }
-          }}
-          className="w-[min(320px,calc(100vw-40px))] overflow-hidden rounded-xl border-slate-200 bg-white p-0 text-slate-700 shadow-lg">
-          <div className="flex justify-between border-b border-slate-100 bg-slate-50 px-3 py-2 text-[10px] font-semibold text-slate-500">
-            <span>Região</span><span>Gerentes</span>
-          </div>
-          <ul tabIndex={0} aria-label="Grupos no mapa"
-            className="max-h-[min(160px,calc(var(--radix-popover-content-available-height)-36px))] divide-y divide-slate-100 overflow-y-auto overscroll-contain px-3 text-xs outline-none [scrollbar-width:thin]">
-            {legend.map(group => <li key={group.key} className="flex min-h-8 items-center gap-2 py-1.5">
-              <span className="w-1 shrink-0 self-stretch rounded-full" style={{ backgroundColor: group.color }} />
-              <span className="min-w-0 flex-1 break-words">{group.name}</span>
-              <span className="shrink-0 font-semibold tabular-nums">{group.count}<span className="sr-only">{group.count === 1 ? ' gerente' : ' gerentes'}</span></span>
-            </li>)}
-          </ul>
-        </PopoverContent>
-      </Popover>}
     </div>
     <div role="group" aria-labelledby="territory-color-label" className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
       {([
@@ -132,6 +96,9 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<Sort>('storeCount');
   const [selected, setSelected] = useState<number[]>([]);
+  const [region, setRegion] = useState<number | null>(null);
+  const [hiddenAreaKey, setHiddenAreaKey] = useState<number>();
+  useEffect(() => setHiddenAreaKey(undefined), [focus, selected]);
   const [showAllPoints, setShowAllPoints] = useState(false);
   const [simulationSession, setSimulationSession] = useState<{ scopeKey: string; base: TerritoryData } | null>(null);
   const [simulationPreview, setSimulationPreview] = useState<{ scopeKey: string; input: SimulationData; result: SimulationResult; current: TerritoryData; data: TerritoryData; links: GeoJSON.FeatureCollection; currentLinks: GeoJSON.FeatureCollection; changes: GeoJSON.FeatureCollection; previousSelected: number[]; previousPoints: boolean; focusKey?: number } | null>(null);
@@ -166,6 +133,10 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
   const previewActive = simulationPreview !== null && simulationPreview.scopeKey === scopeKey;
   const colors = useMemo(() => previewActive ? undefined : territoryHierarchyColors(sourceData, colorLevel),
     [sourceData, colorLevel, previewActive]);
+  const groups = useMemo(() => sourceData && !previewActive ? territoryLegendGroups(sourceData, colors, selected) : [],
+    [sourceData, previewActive, colors, selected]);
+  const activeGroup = groups.find(group => group.key === region);
+  useEffect(() => { if (!activeGroup) setRegion(null); }, [activeGroup]);
   const currentPreview = useMemo(() => !previewActive ? null : simulationColorLevel === 'default' ? simulationPreview.current
     : executiveCurrentMapColors(simulationPreview.current, simulationPreview.input, simulationPreview.result, simulationColorLevel), [previewActive, simulationPreview, simulationColorLevel]);
   const currentColorGroups = useMemo(() => {
@@ -204,11 +175,15 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
     if (!data) { onMapChange(null); return; }
     if (selectionScope.current !== scopeKey) {
       selectionScope.current = scopeKey;
+      setRegion(null);
       setSelected(data.items.map((item) => item.chaveSupervisao));
       return;
     }
-    onMapChange({ data, selectedKeys: selected, colorByManager: colors?.colorByManager, pointFilter: indicatorMap?.pointFilter, markerVisibility: indicatorMap?.markerVisibility,
-      cameraKey: previewActive ? JSON.stringify([executiveMapGroup, executiveMapUf, 'seat', simulationColorLevel, activeIndicator]) : undefined, showAllPoints, filterKey: scopeKey + (previewActive ? ':simulation' : ''),
+    onMapChange({ data, selectedKeys: activeGroup?.managerKeys ?? selected, colorByManager: colors?.colorByManager, pointFilter: indicatorMap?.pointFilter, markerVisibility: indicatorMap?.markerVisibility,
+      hiddenAreaKey, onHiddenAreaChange: setHiddenAreaKey, legend: groups.length ? { groups, activeKey: activeGroup?.key ?? null, onChange: setRegion } : undefined,
+      cameraKey: previewActive ? JSON.stringify([executiveMapGroup, executiveMapUf, 'seat', simulationColorLevel, activeIndicator])
+        : activeGroup ? `region:${colorLevel}:${activeGroup.key}` : undefined,
+      showAllPoints, filterKey: scopeKey + (previewActive ? ':simulation' : ''),
       ...(previewActive ? { presentation: 'simulation', simulationLinks: simulationView === 'current' ? simulationPreview.currentLinks : simulationPreview.links,
         simulationComparison: { mode: simulationView, current: currentPreview!, proposed: simulationPreview.data,
           currentLinks: simulationPreview.currentLinks, proposedLinks: simulationPreview.links, changes: simulationPreview.changes,
@@ -218,7 +193,7 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
       simulationFocusApplied.current = simulationPreview;
       onSelect(simulationPreview.focusKey);
     }
-  }, [data, colors, currentPreview, scopeKey, selected, executiveMapGroup, executiveMapUf, activeIndicator, indicatorMap, showAllPoints, previewActive, simulationPreview, simulationView, simulationColorLevel, simulationShowLinks, simulationShowAreas, visibleSeatRoutes, onMapChange, onSelect]);
+  }, [data, colors, colorLevel, groups, activeGroup, hiddenAreaKey, currentPreview, scopeKey, selected, executiveMapGroup, executiveMapUf, activeIndicator, indicatorMap, showAllPoints, previewActive, simulationPreview, simulationView, simulationColorLevel, simulationShowLinks, simulationShowAreas, visibleSeatRoutes, onMapChange, onSelect]);
   useEffect(() => () => onMapChange(null), [onMapChange]);
 
   const rows = useMemo(() => {
@@ -243,6 +218,7 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
   );
 
   const selectTerritory = (key: number) => {
+    if (activeGroup && !activeGroup.managerKeys.includes(key)) setRegion(null);
     if (previewActive) { setExecutiveMapGroup('all'); setExecutiveMapUf('all'); }
     setSelected((current) => current.includes(key) ? current : [...current, key]);
     onSelect(key);
@@ -376,7 +352,7 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
         </label>
       </div>
       </section>}
-      <TerritoryColorControl preview2027={preview2027} level={colorLevel} onChange={setColorLevel} colors={colors} selected={selected} />
+      <TerritoryColorControl preview2027={preview2027} level={colorLevel} onChange={level => { setRegion(null); setColorLevel(level); }} />
       {query.isFetching && <p role="status" className="flex items-center gap-2 px-4 py-3 text-xs text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />Atualizando territórios…</p>}
       {(query.isError || mapError) && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800"><p>{query.error?.message ?? mapError}</p><button type="button" onClick={refresh} className="mt-2 font-semibold underline">Tentar novamente</button></div>}
       {data && <>
@@ -445,6 +421,7 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
           {rows.map((item) => {
             const isSelected = selected.includes(item.chaveSupervisao);
             const isHighlighted = focus?.key === item.chaveSupervisao && isSelected;
+            const areaHidden = hiddenAreaKey === item.chaveSupervisao;
             return <article key={item.chaveSupervisao} className={cn('group overflow-hidden rounded-lg border bg-white transition-colors', isHighlighted ? 'border-[#CC092F] ring-1 ring-red-100' : 'border-slate-200 hover:border-slate-300')}>
             <div className="flex items-start gap-3 px-3.5 py-3">
               <span className="mt-0.5 h-8 w-1 shrink-0 rounded-full" style={{ backgroundColor: colors?.colorByManager.get(item.chaveSupervisao) ?? item.color }} />
@@ -452,6 +429,8 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
                 <span className="min-w-0 flex-1"><span className="block text-[13px] font-semibold leading-5 text-slate-900 transition group-hover:text-[#900F15]">{item.nome}</span><span className="mt-0.5 block text-[11px] leading-4 text-slate-500">{item.gerenteComercial || 'Gerente comercial não informado'}</span></span>
                 <ArrowUpRight aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400 transition group-hover:text-[#900F15]" />
               </button>
+              {(isHighlighted || areaHidden) && data.areas.features.some(area => Number(area.properties?.chave_supervisao) === item.chaveSupervisao) &&
+                <SupervisionOutlineButton hidden={areaHidden} onToggle={() => setHiddenAreaKey(areaHidden ? undefined : item.chaveSupervisao)} />}
               <label className="relative mt-0.5 shrink-0 cursor-pointer" title="Exibir região no mapa"><input type="checkbox" aria-label={`Exibir ${item.nome} no mapa`} checked={isSelected} onChange={(event) => setSelected((current) => event.target.checked ? [...current, item.chaveSupervisao] : current.filter((key) => key !== item.chaveSupervisao))} className="peer sr-only" /><span className="flex h-5 w-5 items-center justify-center rounded border border-slate-300 bg-white text-transparent transition peer-checked:border-[#CC092F] peer-checked:bg-[#CC092F] peer-checked:text-white peer-focus-visible:ring-4 peer-focus-visible:ring-red-100"><Check className="h-3 w-3" /></span></label>
             </div>
             <dl className="grid grid-cols-3 gap-2 border-t border-slate-100 px-4 py-2.5">
@@ -467,6 +446,17 @@ export default function CompararAreasPanel({ onBack, onClose, onMapChange, focus
                 <div><dt className="text-[11px] text-slate-500">Mínima</dt><dd className="mt-1 whitespace-nowrap text-[13px] font-semibold tabular-nums text-slate-900">{formatKm(item.storeRadius?.minimumKm)}</dd></div>
               </dl>
               <p className="mt-2 text-[11px] text-slate-500">{format(item.storeRadius?.calculatedStoreCount ?? 0)} de {format(item.storeCount)} lojas ativas no cálculo</p>
+              {item.storeRadius?.maximumStoreId && <p className="text-[11px] text-slate-500">
+                Loja mais distante · {item.storeRadius.maximumStoreId}
+              </p>}
+              {item.storeRadius?.checkMunicipality && <p className="mt-1 text-[11px] text-amber-800">
+                Confira a localização da loja mais distante. O ponto fica fora dos limites do município cadastrado e foi mantido no cálculo.
+              </p>}
+              {item.storeRadius && item.storeCount > item.storeRadius.calculatedStoreCount &&
+                <p className="mt-1 text-[11px] text-amber-800">
+                  {item.storeRadius.invalidSeat ? 'Cálculo indisponível por falta de uma sede única com coordenadas válidas.'
+                    : `Fora do cálculo · ${format(item.storeCount - item.storeRadius.calculatedStoreCount)} por coordenadas ausentes, inválidas ou conflitantes${previewActive ? ' ou por revisão da simulação' : ''}.`}
+                </p>}
             </section>
             {preview2027 && data.available && item.storeCount === 0 &&
               <p className="border-t border-slate-100 px-3.5 py-2 text-[11px] text-slate-600">Sem lojas ativas nesta competência. Não há contorno para exibir.</p>}

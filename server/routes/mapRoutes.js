@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   getAgencyDetail,
   getAgencyMapPoints,
+  getPartnerMapPoints,
   getCommercialSeatDetail,
   getCommercialSeatMapPoints,
   getProductionHeatmap,
@@ -182,6 +183,21 @@ function readHierarchyFromQuery(query) {
   const hasAny = Object.values(hierarchy).some((v) => v != null);
   return hasAny ? hierarchy : null;
 }
+
+router.get('/parceiros', async (req, res) => {
+  const hierarchy = readHierarchyFromQuery(req.query);
+  if (Object.keys(req.query).some(key => !Object.hasOwn(hierarchy ?? {}, key) ||
+      !hierarchy[key] || typeof req.query[key] !== 'string' || !/^\d+$/.test(req.query[key]))) {
+    return res.status(400).json({ message: 'Filtro de estrutura inválido.' });
+  }
+  try {
+    const data = await getPartnerMapPoints({ hierarchy, user: req.user });
+    res.set('Cache-Control', 'private, no-store').json(data);
+  } catch (error) {
+    console.error('Erro ao consultar parceiros:', error);
+    res.status(500).json({ message: 'Não foi possível carregar os parceiros do mapa.' });
+  }
+});
 
 router.get('/agencias', async (req, res) => {
   try {

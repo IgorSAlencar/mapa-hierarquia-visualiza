@@ -5,6 +5,29 @@
   --tutorial-overlay-fill: rgb(2 6 23 / 0.72);
 }
 
+.welcome-agency .tm-batch-trigger {
+  width: 100%;
+  padding-left: 12px;
+  justify-content: flex-start;
+  text-align: left;
+  color: #334155;
+}
+.welcome-agency .tm-batch-trigger:is(:hover, :focus-visible, [aria-expanded=true]) {
+  border-color: #2563eb;
+  outline-color: #2563eb;
+}
+.tm-batch-picker[data-welcome][role=dialog] {
+  z-index: calc(var(--tutorial-card-z) + 1);
+  width: var(--radix-popover-trigger-width);
+}
+.tm-batch-picker[data-welcome] [cmdk-list] {
+  max-height: min(14rem, max(64px, calc(var(--radix-popover-content-available-height) - 80px)));
+}
+.tm-batch-picker[data-welcome] [cmdk-item][data-selected=true] {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
 .driver-overlay {
   z-index: var(--tutorial-overlay-z) !important;
 }

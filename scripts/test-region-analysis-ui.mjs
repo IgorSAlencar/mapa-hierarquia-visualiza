@@ -64,7 +64,7 @@ try {
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/${html}`);
   await page.waitForFunction(()=>window.testMap?.getLayer('br-states-hit'));
   await page.getByRole('button',{name:'Mostrar malha de municípios no mapa',exact:true}).click();
-  const search=page.getByPlaceholder('Estado, município, agência, INSS ou loja...');
+  const search=page.getByPlaceholder('Estado, município, agência ou loja...');
   await search.fill('Sergipe');
   await page.getByRole('option',{name:/Sergipe.*Estado/}).click();
   const panel=page.getByRole('dialog',{name:'Sergipe',exact:true});

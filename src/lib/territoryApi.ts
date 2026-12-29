@@ -21,6 +21,9 @@ export interface TerritoryItem {
     maximumKm: number | null;
     minimumKm: number | null;
     calculatedStoreCount: number;
+    invalidSeat?: boolean;
+    maximumStoreId?: string;
+    checkMunicipality?: boolean;
   };
 }
 export interface TerritoryData {
@@ -55,6 +58,13 @@ export interface TerritoryPointFilter { stores: string[]; agencies: string[] }
 export interface TerritoryMapState {
   data: TerritoryData | null;
   selectedKeys: number[];
+  hiddenAreaKey?: number;
+  onHiddenAreaChange?: (key: number | undefined) => void;
+  legend?: {
+    groups: { key: number; name: string; color: string; managerKeys: number[] }[];
+    activeKey: number | null;
+    onChange: (key: number | null) => void;
+  };
   colorByManager?: ReadonlyMap<number, string>;
   pointFilter?: TerritoryPointFilter;
   markerVisibility?: { agencies: boolean; stores: boolean };

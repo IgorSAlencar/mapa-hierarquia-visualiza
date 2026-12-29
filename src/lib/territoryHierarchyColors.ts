@@ -3,6 +3,16 @@ import type { TerritoryData } from './territoryApi';
 
 export type TerritoryColorLevel = 'commercial' | 'coordination' | 'area';
 
+/** Keep manual checks intact while temporarily isolating one legend entry. */
+export function territoryLegendGroups(data: TerritoryData, colors: ReturnType<typeof territoryHierarchyColors>, selected: number[]) {
+  const visible = new Set(selected);
+  const groups = colors?.groups ?? data.items.map(item => ({
+    key: item.chaveSupervisao, name: item.nome, color: item.color, managerKeys: [item.chaveSupervisao],
+  }));
+  return groups.map(group => ({ ...group, managerKeys: group.managerKeys.filter(key => visible.has(key)) }))
+    .filter(group => group.managerKeys.length > 0);
+}
+
 // The options cover the full authorized hierarchy even when filters narrow the map.
 export function territoryHierarchyColors(data: TerritoryData | undefined, level: TerritoryColorLevel) {
   if (!data || level === 'commercial') return undefined;

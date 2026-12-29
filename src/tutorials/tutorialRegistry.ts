@@ -15,8 +15,8 @@ const firstSteps: TutorialDefinition = {
   steps: [
     {
       id: 'welcome',
-      title: 'Bem-vindo ao Mapa Comercial',
-      description: 'Vamos conhecer as ferramentas que ajudam a planejar visitas, acompanhar a execução e analisar sua região.',
+      title: 'Conheça o mapa',
+      description: 'Vamos começar pela navegação e depois localizar agências e lojas na sua região.',
       target: T.appIdentity,
       placement: 'bottom',
     },

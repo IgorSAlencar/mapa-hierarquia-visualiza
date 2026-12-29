@@ -1,5 +1,6 @@
 import { union } from 'polyclip-ts';
 import { assignTerritoryColors } from '../../shared/territoryColors.js';
+import { territoryRadius } from '../../shared/territoryRadius.js';
 
 export function previousTerritoryPeriod(now = new Date()) {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -38,34 +39,12 @@ export function normalizeMunicipalityCode(value) {
 }
 
 function featureCollection(features) { return { type: 'FeatureCollection', features }; }
+// The structure uses numeric codes, while a store can retain leading zeroes.
+const agencyKey = value => String(value ?? '').trim().replace(/^0+(?=\d+$)/, '');
 function coordinate(lng, lat) {
   if (lng == null || lat == null || String(lng).trim() === '' || String(lat).trim() === '') return null;
   const point = [Number(lng), Number(lat)];
   return point.every(Number.isFinite) && Math.abs(point[0]) <= 180 && Math.abs(point[1]) <= 90 ? point : null;
-}
-
-function storeRadius(manager, points) {
-  const seat = manager.seats.size === 1 ? [...manager.seats.values()][0] : null;
-  const result = { averageKm: null, maximumKm: null, minimumKm: null, calculatedStoreCount: 0 };
-  if (!seat) return result;
-  let total = 0;
-  const radians = (degrees) => degrees * Math.PI / 180;
-  const seen = new Set();
-  for (const point of points) {
-    const id = String(point.properties.id);
-    if (!manager.stores.has(id) || seen.has(id)) continue;
-    seen.add(id);
-    const [lng, lat] = point.geometry.coordinates;
-    const haversine = Math.sin(radians(lat - seat[1]) / 2) ** 2
-      + Math.cos(radians(seat[1])) * Math.cos(radians(lat)) * Math.sin(radians(lng - seat[0]) / 2) ** 2;
-    const km = 6371.0088 * 2 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, haversine))));
-    total += km;
-    result.maximumKm = Math.max(result.maximumKm ?? km, km);
-    result.minimumKm = Math.min(result.minimumKm ?? km, km);
-    result.calculatedStoreCount++;
-  }
-  if (result.calculatedStoreCount) result.averageKm = total / result.calculatedStoreCount;
-  return result;
 }
 
 function pointFeatures(rows, managers, kind) {
@@ -87,6 +66,31 @@ function geometryCoordinates(geometry) {
   if (geometry?.type === 'Polygon') return [geometry.coordinates];
   if (geometry?.type === 'MultiPolygon') return geometry.coordinates;
   throw new Error('Geometria municipal inválida.');
+}
+
+export function municipalityArea(codes, mesh) {
+  const polygons = [...new Set(codes)].filter(code => mesh.has(code)).sort()
+    .map(code => geometryCoordinates(mesh.get(code).geometry));
+  if (!polygons.length) return null;
+  const coordinates = polygons.length === 1 ? polygons[0] : union(...polygons);
+  if (!coordinates.length) throw new Error('Não foi possível unir os municípios da área de atuação.');
+  return { type: 'MultiPolygon', coordinates };
+}
+
+export function partnerAreas(rows, mesh) {
+  const groups = new Map();
+  for (const { codMult, cdMunic } of rows) {
+    const code = normalizeMunicipalityCode(cdMunic);
+    if (!code || codMult == null) continue;
+    if (!groups.has(codMult)) groups.set(codMult, []);
+    groups.get(codMult).push(code);
+  }
+  const areas = {};
+  for (const [codMult, codes] of groups) {
+    const geometry = municipalityArea(codes, mesh);
+    if (geometry) areas[codMult] = { type: 'Feature', properties: { codMult }, geometry };
+  }
+  return areas;
 }
 
 export function buildTerritoryData({ period, available, structure, stores, storePoints = [], agencyPoints = [], optionsStructure = structure, mesh, preview2027 = false }) {
@@ -113,7 +117,7 @@ export function buildTerritoryData({ period, available, structure, stores, store
       chaveCoordenacao: Number(row.chaveCoordenacao) || null,
       chaveGerenciaArea: Number(row.chaveGerenciaArea) || null,
       gerenteComercial: String(row.nomeGerenteComercial || '').trim(), color: colors.get(key),
-      agencies: new Set(), stores: new Set(), municipalities: new Set(), unmappedStores: new Set(), seats: new Map(),
+      agencies: new Set(), stores: new Map(), municipalities: new Set(), unmappedStores: new Set(), seats: new Map(),
     });
     const seat = coordinate(row.seatLng, row.seatLat);
     if (seat) managers.get(key).seats.set(seat.join(':'), seat);
@@ -125,7 +129,7 @@ export function buildTerritoryData({ period, available, structure, stores, store
         codAg: row.codAgSede == null ? null : String(row.codAgSede), lngLat: seat,
       });
     }
-    const agency = String(row.codAg);
+    const agency = agencyKey(row.codAg);
     managers.get(key).agencies.add(agency);
     agencies.add(agency);
   }
@@ -137,10 +141,11 @@ export function buildTerritoryData({ period, available, structure, stores, store
   for (const row of stores) {
     const manager = managers.get(Number(row.chaveSupervisao));
     if (!manager || !available) continue;
-    const store = String(row.chaveLoja);
-    manager.stores.add(store);
-    allStores.add(store);
+    const store = String(row.chaveLoja ?? '').trim();
+    if (!store || (row.codAg != null && !manager.agencies.has(agencyKey(row.codAg)))) continue;
     const code = normalizeMunicipalityCode(row.cdMunic);
+    manager.stores.set(store, code);
+    allStores.add(store);
     if (code) {
       manager.municipalities.add(code);
       allMunicipalities.add(code);
@@ -156,25 +161,26 @@ export function buildTerritoryData({ period, available, structure, stores, store
 
   const mappedStores = available ? pointFeatures(storePoints, managers, 'store') : featureCollection([]);
   const storesByManager = new Map();
-  for (const point of mappedStores.features) {
-    const key = point.properties.chave_supervisao;
+  // Inspect raw eligible positions before marker deduplication hides conflicts.
+  for (const point of storePoints ?? []) {
+    const key = Number(point.chaveSupervisao);
+    const manager = managers.get(key);
+    const id = String(point.chaveLoja ?? '').trim();
+    if (!manager?.stores.has(id) || (point.codAg != null && !manager.agencies.has(agencyKey(point.codAg)))) continue;
     if (!storesByManager.has(key)) storesByManager.set(key, []);
-    storesByManager.get(key).push(point);
+    storesByManager.get(key).push({ id, position: coordinate(point.lng, point.lat), municipalityCode: manager.stores.get(id) });
   }
   const features = [];
   const items = [...managers.values()].sort((a, b) => a.chaveSupervisao - b.chaveSupervisao).map((manager) => {
     const municipalityCodes = [...manager.municipalities].sort();
-    const geometries = municipalityCodes.filter((code) => mesh.has(code))
-      .map((code) => geometryCoordinates(mesh.get(code).geometry));
-    if (geometries.length) {
-      const coordinates = union(...geometries);
-      if (!coordinates.length) throw new Error(`Não foi possível montar a área de ${manager.nome}.`);
+    const geometry = municipalityArea(municipalityCodes, mesh);
+    if (geometry) {
       features.push({
         type: 'Feature', id: manager.chaveSupervisao,
         properties: { chave_supervisao: manager.chaveSupervisao, nome_supervisao: manager.nome,
           compare_color: manager.color, qtd_municipios: municipalityCodes.length,
           municipios: municipalityCodes },
-        geometry: { type: 'MultiPolygon', coordinates },
+        geometry,
       });
     }
     return {
@@ -184,7 +190,8 @@ export function buildTerritoryData({ period, available, structure, stores, store
       municipalityCount: municipalityCodes.length, storeCount: manager.stores.size,
       agencyCount: manager.agencies.size, unmappedStoreCount: manager.unmappedStores.size,
       municipalityCodes,
-      storeRadius: storeRadius(manager, storesByManager.get(manager.chaveSupervisao) ?? []),
+      storeRadius: territoryRadius(manager.seats.size === 1 ? manager.seats.values().next().value : null,
+        storesByManager.get(manager.chaveSupervisao) ?? [], mesh),
     };
   });
   // Keep one feature per shared municipality, so a click can identify every owner.

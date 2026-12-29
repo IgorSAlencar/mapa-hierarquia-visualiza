@@ -6,6 +6,7 @@ const STORAGE_SCHEMA_VERSION = 1;
 interface StoredTutorialState {
   schemaVersion: number;
   tutorials: Record<string, TutorialProgress>;
+  welcomed?: string[];
 }
 
 const memoryState: StoredTutorialState = {
@@ -46,7 +47,8 @@ function readState(): StoredTutorialState {
       Object.entries(parsed.tutorials ?? {}).filter(([, value]) => isProgress(value)),
     );
     memoryState.tutorials = tutorials;
-    return { schemaVersion: STORAGE_SCHEMA_VERSION, tutorials };
+    memoryState.welcomed = Array.isArray(parsed.welcomed) ? parsed.welcomed : undefined;
+    return memoryState;
   } catch {
     return memoryState;
   }
@@ -54,6 +56,7 @@ function readState(): StoredTutorialState {
 
 function writeState(state: StoredTutorialState) {
   memoryState.tutorials = { ...state.tutorials };
+  memoryState.welcomed = state.welcomed;
   const storage = availableStorage();
   if (!storage) return;
   try {
@@ -67,7 +70,7 @@ function updateProgress(tutorialId: string, update: (current?: TutorialProgress)
   const state = readState();
   const progress = update(state.tutorials[tutorialId]);
   writeState({
-    schemaVersion: STORAGE_SCHEMA_VERSION,
+    ...state,
     tutorials: { ...state.tutorials, [tutorialId]: progress },
   });
   return progress;
@@ -75,6 +78,17 @@ function updateProgress(tutorialId: string, update: (current?: TutorialProgress)
 
 export const TutorialStorageService = {
   key: STORAGE_KEY,
+
+  hasSeenWelcome(account: string, requiresSeat: boolean, tutorialId: string) {
+    const state = readState();
+    // O progresso antigo não comprova que a pessoa conferiu a própria sede.
+    return state.welcomed?.includes(account) ?? (!requiresSeat && !!state.tutorials[tutorialId]);
+  },
+
+  markWelcomeSeen(account: string) {
+    const state = readState();
+    writeState({ ...state, welcomed: [...new Set([...(state.welcomed ?? []), account])] });
+  },
 
   getTutorialProgress(tutorialId: string): TutorialProgress | undefined {
     return readState().tutorials[tutorialId];

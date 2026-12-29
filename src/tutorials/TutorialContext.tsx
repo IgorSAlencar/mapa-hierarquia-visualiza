@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { driver, type DriveStep, type Driver } from 'driver.js';
 import 'driver.js/dist/driver.css';
 import { TutorialCenter } from './TutorialCenter';
@@ -24,7 +24,7 @@ import {
   type TutorialNavEventDetail,
   type TutorialPanelScreenEventDetail,
 } from './tutorialEvents';
-import { getTutorial, onboardingTutorial, tutorialRegistry } from './tutorialRegistry';
+import { getTutorial, tutorialRegistry } from './tutorialRegistry';
 import { TUTORIAL_TARGETS } from './tutorialSelectors';
 import type { TutorialDefinition, TutorialProgress } from './tutorialTypes';
 import './tutorial.css';
@@ -152,7 +152,6 @@ function createDriveSteps(
 
 export const TutorialProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
   const navigate = useNavigate();
-  const location = useLocation();
   const [centerOpen, setCenterOpen] = useState(false);
   const [activeTutorial, setActiveTutorial] = useState<TutorialDefinition | null>(null);
   const [activeStep, setActiveStep] = useState(0);
@@ -163,7 +162,6 @@ export const TutorialProvider: React.FC<React.PropsWithChildren> = ({ children }
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const exitReasonRef = useRef<'pause' | 'skip' | 'complete'>('pause');
   const startingRef = useRef(false);
-  const autoStartAttemptedRef = useRef(false);
   const showStepRef = useRef<(index: number) => Promise<void>>(async () => undefined);
   const autoAdvanceTimerRef = useRef<number | null>(null);
   const stopRef = useRef<() => void>(() => undefined);
@@ -450,23 +448,6 @@ export const TutorialProvider: React.FC<React.PropsWithChildren> = ({ children }
       if (import.meta.env.DEV) console.error('[tutorial] Não foi possível iniciar o tutorial.', error);
     }
   }, [prepareStep, refreshProgress]);
-
-  useEffect(() => {
-    if (location.pathname !== '/' || autoStartAttemptedRef.current) return;
-    const saved = TutorialStorageService.getTutorialProgress(onboardingTutorial.id);
-    const shouldReplay = Boolean(
-      saved
-      && onboardingTutorial.forceReplayOnVersionChange
-      && saved.version < onboardingTutorial.version,
-    );
-    if (saved && !shouldReplay) return;
-    const timer = window.setTimeout(() => {
-      if (!document.querySelector('[data-tutorial="app-identity"]')) return;
-      autoStartAttemptedRef.current = true;
-      void startTutorial(onboardingTutorial.id);
-    }, 1400);
-    return () => window.clearTimeout(timer);
-  }, [location.pathname, startTutorial]);
 
   useEffect(() => {
     const onTutorialAction = (event: Event) => {

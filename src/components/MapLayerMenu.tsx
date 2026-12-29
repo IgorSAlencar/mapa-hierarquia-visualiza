@@ -42,6 +42,7 @@ export default function MapLayerMenu({
   onOpenChange,
   label,
   trigger,
+  headerAction,
   children,
   hint,
 }: {
@@ -49,6 +50,7 @@ export default function MapLayerMenu({
   onOpenChange: (open: boolean) => void;
   label: string;
   trigger: ReactNode;
+  headerAction?: ReactNode;
   children: ReactNode;
   hint: string;
 }) {
@@ -139,12 +141,15 @@ export default function MapLayerMenu({
         aria-hidden={!open}
         {...(!open ? { inert: "" } : {})}
         style={{ left }}
-        className={`absolute top-full z-40 pt-1.5 transition-[opacity,transform,visibility] duration-200 ease-out motion-reduce:transform-none motion-reduce:transition-none ${open ? "visible translate-y-0 opacity-100" : "pointer-events-none invisible -translate-y-1 opacity-0"}`}
+        className={`absolute top-full z-40 pt-1.5 ${open ? "visible" : "pointer-events-none invisible"}`}
       >
         <div className="w-[220px] max-w-[calc(100vw-32px)] rounded-xl border border-slate-200 bg-white p-2 shadow-lg shadow-slate-900/10">
-          <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            Mostrar no mapa
-          </p>
+          <div className="flex items-center justify-between gap-2 pb-1">
+            <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Mostrar no mapa
+            </p>
+            {headerAction}
+          </div>
           <div className="space-y-1">{children}</div>
           <p className="pt-2 text-[11px] text-slate-500">{hint}</p>
         </div>

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { territoryFocusAfterMapChange, territoryKeyAtClick, territoryMarkerScope, toggleTerritoryFocus } from './territorySelection.ts';
 import type { TerritoryData, TerritoryMapState } from './territoryApi';
-import { territoryHierarchyColors } from './territoryHierarchyColors.ts';
+import { territoryHierarchyColors, territoryLegendGroups } from './territoryHierarchyColors.ts';
 
 test('hierarchy colors use keys, stay stable across filters and never replace the manager palette', () => {
   const data = {
@@ -14,6 +14,11 @@ test('hierarchy colors use keys, stay stable across filters and never replace th
   } as TerritoryData;
   const leaders = territoryHierarchyColors(data, 'coordination')!;
   assert.deepEqual(leaders.groups.map(g => g.managerKeys), [[0, 1], [2], [3]]);
+  const checked = [1, 3];
+  assert.deepEqual(territoryLegendGroups(data, leaders, checked).map(g => g.managerKeys), [[1], [3]]);
+  assert.deepEqual(territoryLegendGroups(data, undefined, checked).map(g => g.key), [1, 3]);
+  assert.deepEqual(territoryLegendGroups(data, leaders, []), []);
+  assert.deepEqual(checked, [1, 3]);
   assert.equal(new Set(leaders.colorByManager.values()).size, 3);
   const areas = territoryHierarchyColors(data, 'area')!;
   assert.deepEqual(areas.groups.map(g => g.managerKeys), [[0, 1, 2], [3]]);

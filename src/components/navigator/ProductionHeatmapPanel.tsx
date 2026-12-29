@@ -1,15 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo } from 'react';
 import { SelectField, type SelectFieldOption } from '@/components/ui/select-field';
 import {
   AlertCircle,
   ArrowLeft,
   BarChart3,
-  CalendarDays,
-  ChevronRight,
   Loader2,
   MapPinned,
-  Pause,
-  Play,
   RefreshCw,
   Store,
   X,
@@ -38,16 +34,15 @@ interface ProductionHeatmapPanelProps {
   selectedPeriod: number | null;
   contextUf: string | null;
   contextLabel: string;
-  municipalitySelected?: boolean;
-  onBackToState?: () => void;
+  backLabel: string;
   optionsLoading: boolean;
   dataLoading: boolean;
   error: string | null;
   viewByMunicipality: boolean;
   onToggleViewByMunicipality: () => void;
+  onOpenMunicipalities: () => void;
   onMetricChange: (metricId: string) => void;
   onPeriodChange: (period: number) => void;
-  onBackToBrazil: () => void;
   onRetry: () => void;
   onBack: () => void;
   onClose: () => void;
@@ -344,288 +339,173 @@ const ProductionHeatmapPanel: React.FC<ProductionHeatmapPanelProps> = ({
   selectedPeriod,
   contextUf,
   contextLabel,
-  municipalitySelected = false,
-  onBackToState,
+  backLabel,
   optionsLoading,
   dataLoading,
   error,
   viewByMunicipality,
   onToggleViewByMunicipality,
+  onOpenMunicipalities,
   onMetricChange,
   onPeriodChange,
-  onBackToBrazil,
   onRetry,
   onBack,
   onClose,
   sidePanelExpanded = false,
 }) => {
-  const periodIndex = Math.max(0, periods.indexOf(selectedPeriod ?? -1));
-  const selectableMetrics = useMemo(
-    () => metrics.filter((item) => !item.productKey || item.defaultForProduct),
-    [metrics]
-  );
-  const groups = useMemo(
-    () => Array.from(new Set(selectableMetrics.map((item) => item.group))),
-    [selectableMetrics]
-  );
-  const metricOptions = useMemo<SelectFieldOption[]>(() => [
-    { value: '', label: 'Selecione uma produção' },
-    ...groups.flatMap<SelectFieldOption>((group) => {
-      const entries = selectableMetrics.filter((item) => item.group === group);
-      const total = entries.find((item) => item.productKey === 'credito' || item.id === 'segTotal');
-      if (total) return [{
-        value: total.id,
-        label: total.label,
-        group,
-        children: entries.filter((item) => item !== total)
-          .map((item) => ({ value: item.id, label: item.label, indented: true })),
-      }];
-      return entries.map((item) => ({ value: item.id, label: item.label, group }));
-    }),
-  ], [groups, selectableMetrics]);
-  const selectedMetric = metrics.find((item) => item.id === selectedMetricId) ?? null;
-  const selectedProductVariants = selectedMetric?.productKey
-    ? metrics.filter((item) => item.productKey === selectedMetric.productKey)
-    : [];
-  const selectedCurrencyMetric =
-    selectedProductVariants.find((item) => item.unit === 'currency') ?? null;
-  const selectedQuantityMetric =
-    selectedProductVariants.find((item) => item.unit === 'quantity') ?? null;
-  const metricSelectValue =
-    selectedMetric?.productKey && selectedCurrencyMetric
-      ? selectedCurrencyMetric.id
-      : selectedMetricId;
-  const showMeasureToggle = Boolean(selectedCurrencyMetric && selectedQuantityMetric);
+  const metricOptions = useMemo<SelectFieldOption[]>(() => {
+    const groups = Array.from(new Set(metrics.map((item) => item.group)));
+    const toOption = (item: ProductionHeatmapMetric): SelectFieldOption => ({
+      value: item.id,
+      label: item.productKey && metrics.some((variant) =>
+        variant.productKey === item.productKey && variant.unit !== item.unit
+      ) ? `${item.label} (${item.unit === 'currency' ? 'R$' : 'QTD'})` : item.label,
+    });
 
-  const [isPlaying, setIsPlaying] = useState(false);
-  const periodIndexRef = useRef(periodIndex);
-  periodIndexRef.current = periodIndex;
-  const periodsRef = useRef(periods);
-  periodsRef.current = periods;
-  const onPeriodChangeRef = useRef(onPeriodChange);
-  onPeriodChangeRef.current = onPeriodChange;
+    return [
+      { value: '', label: 'Selecione uma produção' },
+      ...groups.flatMap<SelectFieldOption>((group) => {
+        const entries = metrics.filter((item) => item.group === group);
+        const total = entries.find((item) =>
+          (item.productKey === 'credito' && item.defaultForProduct) || item.id === 'segTotal'
+        );
+        if (total) return [{
+          ...toOption(total),
+          group,
+          children: entries.filter((item) => item !== total)
+            .map((item) => ({ ...toOption(item), indented: true })),
+        }];
+        return entries.map((item) => ({ ...toOption(item), group }));
+      }),
+    ];
+  }, [metrics]);
 
-  // Pausa quando a lista de períodos deixa de suportar o autoplay.
-  useEffect(() => {
-    if (periods.length <= 1) setIsPlaying(false);
-  }, [periods.length]);
-
-  useEffect(() => {
-    if (!isPlaying) return;
-    const interval = window.setInterval(() => {
-      const list = periodsRef.current;
-      if (list.length <= 1) return;
-      const next = list[(periodIndexRef.current + 1) % list.length];
-      if (next) onPeriodChangeRef.current(next);
-    }, 2000);
-    return () => window.clearInterval(interval);
-  }, [isPlaying]);
+  const periodOptions = useMemo<SelectFieldOption[]>(() =>
+    [...periods].sort((a, b) => b - a).map((period) => ({
+      value: String(period),
+      label: formatHeatmapPeriod(period),
+    })),
+  [periods]);
 
   const isBusy = optionsLoading || dataLoading;
+  const mapCenter = `absolute left-1/2 z-30 w-max -translate-x-1/2 transition-[left,max-width] duration-500 ease-out ${
+    sidePanelExpanded ? 'lg:left-[calc((100%-480px)/2)] lg:max-w-[calc(100%-504px)]' : ''
+  }`;
 
   return (
-    <div
-      data-tutorial="production-panel"
-      className="pointer-events-none fixed z-30 flex -translate-x-1/2 justify-center transition-[left,max-width] duration-500 ease-out"
-      style={{
-        bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))',
-        left: sidePanelExpanded
-          ? 'calc((100vw - min(96vw, 480px)) / 2)'
-          : '50%',
-        maxWidth: sidePanelExpanded
-          ? 'calc(100vw - min(96vw, 480px) - 24px)'
-          : 'calc(100vw - 24px)',
-      }}
-    >
-      <section
-        data-tutorial="production-filters"
-        className="pointer-events-auto inline-flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2 font-sans text-slate-700 shadow-2xl shadow-slate-900/20 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        aria-label="Mapa de produção por município"
+    <>
+      <h2 className={`${mapCenter} top-28 flex max-w-[calc(100%-2rem)] items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-800 shadow-md lg:top-4`}>
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-600 text-white shadow-sm shadow-sky-300">
+          <MapPinned className="h-4 w-4" aria-hidden />
+        </span>
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold leading-tight">Mapa de produção</span>
+          <span className="mt-0.5 block text-xs font-medium leading-tight text-slate-600">{contextLabel}</span>
+        </span>
+      </h2>
+
+      <div
+        data-tutorial="production-panel"
+        className={`${mapCenter} pointer-events-none bottom-[calc(16px+env(safe-area-inset-bottom,0px))] max-w-[calc(100%-1.5rem)]`}
       >
-        <div className="flex h-11 min-w-0 shrink-0 items-center gap-1.5 rounded-xl border border-slate-200/90 bg-slate-50/85 px-2">
+        <section
+          data-tutorial="production-filters"
+          className="pointer-events-auto grid grid-cols-[auto_minmax(0,1fr)_5.25rem_auto] items-end gap-1.5 rounded-2xl border border-slate-200 bg-white p-2 font-sans text-slate-700 shadow-2xl shadow-slate-900/20 sm:flex"
+          aria-label="Filtros do mapa de produção"
+          aria-busy={isBusy}
+        >
           <button
             type="button"
             onClick={onBack}
-            className="rounded-lg p-1 text-slate-500 transition-colors hover:bg-white hover:text-slate-800"
-            aria-label="Voltar ao menu Navegar"
+            className="flex h-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 px-1.5 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-800 sm:px-2"
+            aria-label={backLabel}
+            title={backLabel}
           >
-            <ArrowLeft className="h-4 w-4" />
+            <ArrowLeft className="h-4 w-4" aria-hidden />
           </button>
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-600 text-white shadow-sm shadow-sky-300">
-            <MapPinned className="h-3.5 w-3.5" aria-hidden />
-          </span>
-          <div className="min-w-0 max-w-[110px]">
-            <p className="truncate text-[8px] font-semibold uppercase tracking-wide text-slate-500">
-              Mapa de produção
-            </p>
-            <p className="truncate text-[11px] font-bold text-slate-800">Por município</p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-slate-500 transition-colors hover:bg-white hover:text-slate-800 sm:hidden"
-            aria-label="Fechar mapa de produção"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="flex h-11 w-[128px] shrink-0 items-center gap-1.5 rounded-xl border border-sky-100 bg-sky-50/90 px-2.5">
-          <div className="min-w-0 flex-1">
-            <p className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">Escopo</p>
-            <p className="truncate text-[11px] font-bold text-slate-900">{contextLabel}</p>
-          </div>
-          {contextUf ? (
-            <button
-              type="button"
-              onClick={municipalitySelected ? onBackToState : onBackToBrazil}
-              className="shrink-0 rounded-lg border border-sky-200 bg-white px-1.5 py-1 text-[10px] font-semibold text-sky-800 transition-colors hover:bg-sky-50"
-            >
-              {municipalitySelected ? contextUf : 'Brasil'}
-            </button>
-          ) : (
-            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-emerald-700">
-              BR
-            </span>
-          )}
-        </div>
-
-        <label className="flex min-w-[150px] max-w-[200px] shrink items-center gap-2">
-          <span className="min-w-0 flex-1">
-            <span className="block text-[8px] font-semibold uppercase tracking-wide text-slate-500">
+          <div className="min-w-0 sm:w-[180px]">
+            <label htmlFor="production-heatmap-metric" className="block text-[8px] font-semibold uppercase tracking-wide text-slate-500">
               Indicador
-            </span>
+            </label>
             <SelectField
               id="production-heatmap-metric"
-              value={metricSelectValue}
+              value={selectedMetricId}
               disabled={optionsLoading}
               onValueChange={onMetricChange}
               aria-label="Indicador de produção"
               className="mt-0.5 h-8 text-[11px]"
               options={metricOptions}
             />
-          </span>
-        </label>
-
-        {showMeasureToggle ? (
-          <div
-            className="flex h-11 w-[104px] shrink-0 flex-col justify-center rounded-xl border border-slate-200/90 bg-slate-50/85 px-2"
-            aria-label="Medida da produção"
-          >
-            <span className="mb-0.5 text-[8px] font-semibold uppercase tracking-wide text-slate-500">
-              Medida
-            </span>
-            <span className="grid grid-cols-2 overflow-hidden rounded-lg border border-slate-200 bg-white p-0.5">
-              <button
-                type="button"
-                onClick={() => selectedCurrencyMetric && onMetricChange(selectedCurrencyMetric.id)}
-                disabled={optionsLoading || !selectedCurrencyMetric}
-                aria-pressed={selectedMetric?.unit === 'currency'}
-                className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
-                  selectedMetric?.unit === 'currency'
-                    ? 'bg-teal-600 text-white shadow-sm'
-                    : 'text-slate-500 hover:bg-slate-100'
-                }`}
-              >
-                R$
-              </button>
-              <button
-                type="button"
-                onClick={() => selectedQuantityMetric && onMetricChange(selectedQuantityMetric.id)}
-                disabled={optionsLoading || !selectedQuantityMetric}
-                aria-pressed={selectedMetric?.unit === 'quantity'}
-                className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
-                  selectedMetric?.unit === 'quantity'
-                    ? 'bg-teal-600 text-white shadow-sm'
-                    : 'text-slate-500 hover:bg-slate-100'
-                }`}
-              >
-                QTD
-              </button>
-            </span>
           </div>
-        ) : null}
 
-        <div className="flex h-11 w-[240px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-200/90 bg-slate-50/85 px-2.5 pt-1.5">
+          <div className="min-w-0 shrink-0 sm:w-36">
+            <label htmlFor="production-heatmap-period" className="flex items-center gap-1 text-[8px] font-semibold uppercase tracking-wide text-slate-500">
+              Período
+              {isBusy ? <Loader2 className="h-2.5 w-2.5 animate-spin text-sky-600" aria-hidden /> : null}
+            </label>
+            <SelectField
+              id="production-heatmap-period"
+              value={selectedPeriod ?? ''}
+              disabled={optionsLoading || periodOptions.length === 0}
+              onValueChange={(value) => onPeriodChange(Number(value))}
+              aria-label="Período da produção"
+              className="mt-0.5 h-8 text-[11px]"
+              placeholder="Sem período"
+              options={periodOptions}
+            />
+          </div>
+
+          {contextUf ? (
+            <button
+              type="button"
+              onClick={onOpenMunicipalities}
+              disabled={!selectedMetricId || isBusy || Boolean(error)}
+              className="col-span-2 col-start-2 row-start-2 flex h-8 shrink-0 items-center gap-1.5 justify-self-center rounded-xl border border-slate-200/90 bg-slate-50/85 px-2 text-[10px] font-semibold text-slate-600 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-50"
+              title={selectedMetricId ? 'Selecionar município do estado' : 'Escolha um indicador para listar os municípios'}
+            >
+              <MapPinned className="h-3.5 w-3.5" aria-hidden />
+              Municípios
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onToggleViewByMunicipality}
+              disabled={!selectedMetricId}
+              aria-pressed={viewByMunicipality}
+              className={`col-span-2 col-start-2 row-start-2 flex h-8 shrink-0 items-center gap-1.5 justify-self-center rounded-xl border px-2 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                viewByMunicipality
+                  ? 'border-sky-300 bg-sky-100 text-sky-800'
+                  : 'border-slate-200/90 bg-slate-50/85 text-slate-600 hover:bg-white'
+              }`}
+              title="Alternar entre calor por estado e por município"
+            >
+              <span
+                className={`h-3 w-5 shrink-0 rounded-full p-0.5 transition-colors ${
+                  viewByMunicipality ? 'bg-sky-600' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`block h-2 w-2 rounded-full bg-white shadow-sm transition-transform ${
+                    viewByMunicipality ? 'translate-x-2' : ''
+                  }`}
+                />
+              </span>
+              <span className="leading-tight">Municípios</span>
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setIsPlaying((current) => !current)}
-            disabled={periods.length <= 1}
-            aria-pressed={isPlaying}
-            aria-label={isPlaying ? 'Pausar animação dos períodos' : 'Reproduzir períodos em sequência'}
-            title={isPlaying ? 'Pausar' : 'Reproduzir períodos em loop'}
-            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-              isPlaying
-                ? 'border-sky-300 bg-sky-600 text-white shadow-sm shadow-sky-300'
-                : 'border-slate-200/90 bg-white text-sky-700 hover:bg-sky-50'
-            }`}
+            onClick={onClose}
+            className="col-start-4 row-start-1 flex h-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 px-1.5 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-800 sm:px-2"
+            aria-label="Fechar mapa de produção"
+            title="Fechar mapa de produção"
           >
-            {isPlaying ? (
-              <Pause className="h-3.5 w-3.5" aria-hidden />
-            ) : (
-              <Play className="ml-0.5 h-3.5 w-3.5" aria-hidden />
-            )}
+            <X className="h-4 w-4" aria-hidden />
           </button>
-          <CalendarDays className="h-4 w-4 shrink-0 text-sky-600" />
-          <span className="min-w-0 flex-1 pt-0.5">
-            <span className="flex items-center justify-between gap-2 leading-none">
-              <span className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">
-                Período
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                {isBusy ? (
-                  <Loader2
-                    className="h-3 w-3 shrink-0 animate-spin text-sky-600"
-                    aria-hidden
-                  />
-                ) : null}
-                <span className="text-[11px] font-bold capitalize leading-none text-slate-800">
-                  {formatHeatmapPeriod(selectedPeriod)}
-                </span>
-              </span>
-            </span>
-            <span className="relative mt-0 -translate-y-1.5 block">
-              {periods.length > 1 ? (
-                <span
-                  className="pointer-events-none absolute inset-x-0 top-1/2 flex -translate-y-1/2 justify-between px-[2px]"
-                  aria-hidden
-                >
-                  {periods.map((period) => (
-                    <span
-                      key={period}
-                      className="h-2 w-px rounded-full bg-slate-400/70"
-                    />
-                  ))}
-                </span>
-              ) : null}
-              <input
-                className="relative h-1.5 w-full cursor-pointer accent-sky-600 disabled:cursor-not-allowed disabled:opacity-40"
-                type="range"
-                min={0}
-                max={Math.max(0, periods.length - 1)}
-                step={1}
-                value={periodIndex}
-                disabled={periods.length <= 1}
-                onPointerDown={() => setIsPlaying(false)}
-                onChange={(event) => {
-                  const next = periods[Number(event.target.value)];
-                  if (next) onPeriodChange(next);
-                }}
-                aria-label="Período da produção"
-                aria-valuetext={formatHeatmapPeriod(selectedPeriod)}
-              />
-            </span>
-          </span>
-          {isBusy ? (
-            <span className="sr-only" role="status">
-              {optionsLoading ? 'Carregando…' : 'Atualizando…'}
-            </span>
-          ) : null}
-        </div>
-
+        </section>
         {error ? (
           <div
-            className="flex h-11 max-w-[180px] shrink-0 items-center gap-1.5 rounded-xl border border-red-200 bg-red-50/90 px-2 text-red-800"
+            className="pointer-events-auto absolute bottom-full left-1/2 mb-1.5 flex min-h-11 w-max max-w-full -translate-x-1/2 items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-2 text-red-800"
             role="alert"
             title={error}
           >
@@ -642,45 +522,13 @@ const ProductionHeatmapPanel: React.FC<ProductionHeatmapPanelProps> = ({
             </button>
           </div>
         ) : null}
-
-        {!contextUf ? (
-          <button
-            type="button"
-            onClick={onToggleViewByMunicipality}
-            disabled={!selectedMetricId}
-            aria-pressed={viewByMunicipality}
-            className={`flex h-11 shrink-0 items-center gap-1.5 rounded-xl border px-2 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-              viewByMunicipality
-                ? 'border-sky-300 bg-sky-100 text-sky-800'
-                : 'border-slate-200/90 bg-slate-50/85 text-slate-600 hover:bg-white'
-            }`}
-            title="Alternar entre calor por estado e por município"
-          >
-            <span
-              className={`h-3 w-5 shrink-0 rounded-full p-0.5 transition-colors ${
-                viewByMunicipality ? 'bg-sky-600' : 'bg-slate-300'
-              }`}
-            >
-              <span
-                className={`block h-2 w-2 rounded-full bg-white shadow-sm transition-transform ${
-                  viewByMunicipality ? 'translate-x-2' : ''
-                }`}
-              />
-            </span>
-            <span className="leading-tight">Municípios</span>
-          </button>
+        {isBusy ? (
+          <span className="sr-only" role="status">
+            {optionsLoading ? 'Carregando…' : 'Atualizando…'}
+          </span>
         ) : null}
-
-        <button
-          type="button"
-          onClick={onClose}
-          className="hidden h-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/90 bg-white px-2.5 text-slate-500 shadow-sm transition-colors hover:bg-slate-50 hover:text-slate-800 sm:flex"
-          aria-label="Fechar mapa de produção"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </section>
-    </div>
+      </div>
+    </>
   );
 };
 

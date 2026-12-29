@@ -39,7 +39,16 @@ try {
   page = await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
   page.setDefaultTimeout(20000);
   const errors = []; page.on('pageerror', error => errors.push(error.message));
-  await page.route('https://**', route => route.abort());
+  await page.route('https://**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('.pbf')) return route.fulfill({ body: Buffer.alloc(0) });
+    if (url.pathname.endsWith('.geojson')) return route.fulfill({ json: { type: 'FeatureCollection', features: [] } });
+    if (url.hostname === 'api.mapbox.com' && url.pathname.startsWith('/v4/')) {
+      return route.fulfill({ json: { tilejson: '2.2.0', minzoom: 0, maxzoom: 22,
+        tiles: ['https://example.test/tiles/{z}/{x}/{y}.pbf'], vector_layers: [{ id: 'place_label', fields: {} }] } });
+    }
+    return route.abort();
+  });
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url());
     let data = {items:[],points:[],data:[]};
@@ -49,6 +58,7 @@ try {
   });
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/.map-overlay-transparency.local/index.html`);
   await page.locator('.mini-pet[data-ready="true"]').waitFor();
+  await page.getByText('Carregando visual do mapa...').waitFor({ state: 'hidden' });
   const idle = () => page.waitForFunction(() => window.overlayTestMap?.loaded() && !window.overlayTestMap.isMoving());
   await idle();
   const pet = page.getByRole('button',{name:'Conversar com Expressinho'});

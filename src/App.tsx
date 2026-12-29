@@ -4,6 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import Index from "./pages/Index";
+import { TeamPageSkeleton } from "./pages/TeamManagementSkeleton";
 import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
 import NotificationsCenter from "./pages/NotificationsCenter";
@@ -29,7 +30,7 @@ const App = () => (
               <Route path="/login=:credentials" element={<Login />} />
               <Route path="/" element={<PrivateRoute><Index /></PrivateRoute>} />
               <Route path="/notificacoes" element={<PrivateRoute><NotificationsCenter /></PrivateRoute>} />
-              <Route path="/equipe" element={<PrivateRoute><Suspense fallback={<div className="p-8 text-sm text-muted-foreground" role="status">Carregando gestão de equipe…</div>}><TeamManagement /></Suspense></PrivateRoute>} />
+              <Route path="/equipe" element={<PrivateRoute><Suspense fallback={<TeamPageSkeleton />}><TeamManagement /></Suspense></PrivateRoute>} />
               {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
               <Route path="*" element={<NotFound />} />
             </Routes>

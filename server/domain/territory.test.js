@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTerritoryData, canCompareTerritories, normalizeMunicipalityCode, previousTerritoryPeriod, territoryFilterKeys } from './territory.js';
+import { buildTerritoryData, canCompareTerritories, normalizeMunicipalityCode, partnerAreas, previousTerritoryPeriod, territoryFilterKeys } from './territory.js';
 import { assignTerritoryColors, TERRITORY_PALETTE, territoryColorDistance } from '../../shared/territoryColors.js';
 
 const square = (x) => ({ type: 'Feature', properties: { codarea: '' }, geometry: {
@@ -10,6 +10,20 @@ const mesh = new Map([['4101002', square(0)], ['4101200', square(1)], ['4101507'
 const row = (manager, agency) => ({ chaveSupervisao: manager, nomeSupervisao: `GC ${manager}`, codAg: agency,
   chaveGerenciaArea: 1, nomeGerenciaArea: 'Gestão', chaveCoordenacao: 10, nomeCoordenacao: 'GC III' });
 const store = (manager, key, code) => ({ chaveSupervisao: manager, chaveLoja: key, cdMunic: code });
+
+test('partner areas dissolve adjacent municipalities, preserve islands and skip missing links', () => {
+  const areas = partnerAreas([
+    { codMult: 17, cdMunic: '4101002' }, { codMult: 17, cdMunic: '4.101002e6' },
+    { codMult: 17, cdMunic: 4101200 }, { codMult: 17, cdMunic: '4101507' },
+    { codMult: 24, cdMunic: '4101200' }, { codMult: 24, cdMunic: null },
+    { codMult: null, cdMunic: '4101002' }, { codMult: 31, cdMunic: '3509502' },
+  ], mesh);
+  assert.deepEqual(Object.keys(areas), ['17', '24']);
+  assert.equal(areas[17].geometry.type, 'MultiPolygon');
+  assert.equal(areas[17].geometry.coordinates.length, 2);
+  assert.deepEqual(areas[17].geometry.coordinates[0][0], [[0,0],[2,0],[2,1],[0,1],[0,0]]);
+  assert.deepEqual(areas[24].geometry.coordinates, [square(1).geometry.coordinates]);
+});
 
 test('territory filters accept one or multiple keys, deduplicate and normalize cache ordering', () => {
   assert.deepEqual(territoryFilterKeys(null), []);
@@ -73,16 +87,16 @@ test('manager names and mapped points follow the counted territory rows', () => 
 
 test('seat-to-active-store radius uses straight-line distances, zero distances and distinct valid stores', () => {
   const data = buildTerritoryData({ period: 202608, available: true, mesh,
-    structure: [{ ...row(100, 1), seatLng: 0, seatLat: 0 }, { ...row(100, 2), seatLng: 0, seatLat: 0 }],
+    structure: [{ ...row(100, 1), seatLng: -51, seatLat: 0 }, { ...row(100, 2), seatLng: -51, seatLat: 0 }],
     stores: [1, 2, 3, 4].map((id) => store(100, id, '4101002')),
     storePoints: [
-      { chaveSupervisao: 100, chaveLoja: 1, lng: 0, lat: 0 },
-      { chaveSupervisao: 100, chaveLoja: 2, lng: 1, lat: 0 },
-      { chaveSupervisao: 100, chaveLoja: 2, lng: 1, lat: 0 },
+      { chaveSupervisao: 100, chaveLoja: 1, lng: -51, lat: 0 },
+      { chaveSupervisao: 100, chaveLoja: 2, lng: -50, lat: 0 },
+      { chaveSupervisao: 100, chaveLoja: 2, lng: -50, lat: 0 },
       { chaveSupervisao: 100, chaveLoja: 3, lng: null, lat: 0 },
       { chaveSupervisao: 100, chaveLoja: 4, lng: 181, lat: 0 },
-      { chaveSupervisao: 100, chaveLoja: 99, lng: 2, lat: 0 },
-      { chaveSupervisao: 200, chaveLoja: 5, lng: 3, lat: 0 },
+      { chaveSupervisao: 100, chaveLoja: 99, lng: -49, lat: 0 },
+      { chaveSupervisao: 200, chaveLoja: 5, lng: -48, lat: 0 },
     ],
   });
   const radius = data.items[0].storeRadius;
@@ -92,16 +106,40 @@ test('seat-to-active-store radius uses straight-line distances, zero distances a
   assert.ok(Math.abs(radius.averageKm - 55.5975) < 0.001);
 });
 
+test('radius follows filtered agencies, rejects impossible or conflicting locations and flags distant mismatches without trimming', () => {
+  const point = (id, lng, lat, codAg = 1) => ({ chaveSupervisao: 100, chaveLoja: id, codAg, lng, lat });
+  const points = [point(1, -48, -25, '0001'), point(2, 0, 0), point(3, -25, -48), point(4, -70, -5),
+    point(4, -48, -25), point(5, -66, -4, 2), point(6, -71, -4, 3), point(7, -72, -4)];
+  const local = square(-48);
+  local.geometry.coordinates[0].forEach(position => { position[1] -= 25; });
+  const localMesh = new Map([['4101002', local]]);
+  const snapshot = (agencies, storePoints) => buildTerritoryData({ period: 202608, available: true, mesh: localMesh,
+    structure: agencies.map(id => ({ ...row(100, id), seatLng: -48, seatLat: -25 })),
+    stores: [1, 2, 3, 4, 5, 6].map(id => ({ ...store(100, id, '4101002'), codAg: id === 5 ? 2 : 1 })),
+    storePoints }).items[0].storeRadius;
+  const radius = snapshot([1, 2], points);
+  assert.equal(radius.calculatedStoreCount, 2);
+  assert.equal(radius.maximumStoreId, '5');
+  assert.equal(radius.checkMunicipality, true);
+  assert.ok(radius.maximumKm > 2000);
+  assert.deepEqual(snapshot([1, 2], [...points].reverse()), radius);
+  const filtered = snapshot([1], points);
+  assert.equal(filtered.calculatedStoreCount, 1);
+  assert.equal(filtered.maximumKm, 0);
+  assert.equal(filtered.checkMunicipality, false);
+});
+
 test('missing or conflicting seats, absent periods and stores without coordinates have no invented radius', () => {
   const emptyRadius = { averageKm: null, maximumKm: null, minimumKm: null, calculatedStoreCount: 0 };
   for (const structure of [
     [row(100, 1)],
+    [{ ...row(100, 1), seatLng: 0, seatLat: 0 }],
     [{ ...row(100, 1), seatLng: '', seatLat: '' }],
     [{ ...row(100, 1), seatLng: -48, seatLat: -25 }, { ...row(100, 2), seatLng: -49, seatLat: -25 }],
   ]) {
     const data = buildTerritoryData({ period: 202608, available: true, mesh, structure,
       stores: [store(100, 1, '4101002')], storePoints: [{ chaveSupervisao: 100, chaveLoja: 1, lng: -48, lat: -25 }] });
-    assert.deepEqual(data.items[0].storeRadius, emptyRadius);
+    assert.deepEqual(data.items[0].storeRadius, { ...emptyRadius, invalidSeat: true });
   }
   for (const available of [true, false]) {
     const data = buildTerritoryData({ period: 202608, available, mesh,

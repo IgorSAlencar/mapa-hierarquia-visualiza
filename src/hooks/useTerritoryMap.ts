@@ -28,15 +28,16 @@ function seatPin(color: string) {
   return { width, height, data };
 }
 
-export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSelect, onShared, onError, markerVisibility }: {
+export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSelect, onShared, onError, markerVisibility, onRouteToPoint }: {
   mapRef: RefObject<mapboxgl.Map | null>; version: number; state: TerritoryMapState | null;
   focus: TerritoryFocus | null; expanded: boolean;
   onSelect?: (key: number) => void;
+  onRouteToPoint?: (lngLat: [number, number]) => boolean;
   onShared?: (shared: SharedTerritory | null) => void; onError?: (message: string | null) => void;
   markerVisibility?: { stores: boolean; agencies: boolean };
 }) {
-  const callbacks = useRef({ focus, onSelect, onShared, onError });
-  callbacks.current = { focus, onSelect, onShared, onError };
+  const callbacks = useRef({ focus, onSelect, onShared, onError, onRouteToPoint });
+  callbacks.current = { focus, onSelect, onShared, onError, onRouteToPoint };
   const visible = useMemo(() => {
     const selected = new Set(state?.selectedKeys ?? []);
     const storeIds = state?.pointFilter ? new Set(state.pointFilter.stores) : null, agencyIds = state?.pointFilter ? new Set(state.pointFilter.agencies) : null;
@@ -54,7 +55,7 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       }) ?? [] } as GeoJSON.FeatureCollection,
       shared: { type: 'FeatureCollection', features: state?.data?.sharedMunicipalities.features.filter((feature) => {
         const keys = feature.properties?.managerKeys as number[];
-        return keys?.filter((key) => selected.has(key)).length > 1;
+        return keys?.filter((key) => selected.has(key) && key !== state.hiddenAreaKey).length > 1;
       }) ?? [] } as GeoJSON.FeatureCollection,
       stores: { type: 'FeatureCollection', features: state?.data?.storePoints?.features.filter((feature) => selected.has(Number(feature.properties?.chave_supervisao)) && Number(feature.properties?.chave_supervisao) === focus?.key) ?? [] } as GeoJSON.FeatureCollection,
       agencies: { type: 'FeatureCollection', features: state?.data?.agencyPoints?.features.filter((feature) => selected.has(Number(feature.properties?.chave_supervisao)) && Number(feature.properties?.chave_supervisao) === focus?.key) ?? [] } as GeoJSON.FeatureCollection,
@@ -198,10 +199,12 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
     if (!map || !state) return;
     const click = (event: mapboxgl.MapMouseEvent) => {
       const markerLayers = ['region-overlay-lojas-cir', 'region-overlay-agencias-cir', 'region-overlay-agencias-badge',
-        'region-overlay-supervisores-cir', 'structure-people-circles',
+        'region-overlay-supervisores-cir', 'structure-people-circles', 'inss-points',
         'selected-overlay-loja-cir', 'selected-overlay-agencia-cir', 'selected-overlay-agencia-badge', 'territory-simulation-seats', 'territory-simulation-seat-badge']
         .filter((id) => map.getLayer(id));
       if (markerLayers.length && map.queryRenderedFeatures(event.point, { layers: markerLayers }).length) return;
+      // O destino livre independe de malha, foco e limites do território.
+      if (event.originalEvent?.shiftKey && callbacks.current.onRouteToPoint?.([event.lngLat.lng, event.lngLat.lat])) return;
       const edges = ['territory-line', 'territory-simulation-proposed-outline'].filter(id => map.getLayer(id));
       const outlines = edges.length ? map.queryRenderedFeatures([[event.point.x - 3, event.point.y - 3], [event.point.x + 3, event.point.y + 3]], { layers: edges }) : [];
       const fills = ['territory-fill', 'territory-simulation-proposed-fill'].filter(id => map.getLayer(id));
@@ -234,7 +237,11 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
     if (!map || !state) { lastFit.current = null; return; }
     const fit = (duration = 650) => {
     if (!map.getLayer('territory-focus-line')) return;
-    map.setFilter('territory-focus-line', ['==', ['get', 'chave_supervisao'], focus?.key ?? -1]);
+    const hidden = focus && focus.key === state.hiddenAreaKey;
+    for (const layer of ['territory-fill', 'territory-line']) {
+      map.setFilter(layer, state.hiddenAreaKey != null ? ['!=', ['get', 'chave_supervisao'], state.hiddenAreaKey] : null);
+    }
+    map.setFilter('territory-focus-line', ['==', ['get', 'chave_supervisao'], hidden ? -1 : focus?.key ?? -1]);
     if (map.getLayer('territory-simulation-proposed-focus')) map.setFilter('territory-simulation-proposed-focus', ['==', ['get', 'chave_supervisao'], focus?.key ?? -1]);
     const container = map.getContainer();
     const rect = container.getBoundingClientRect();

@@ -64,7 +64,7 @@ import {
   type TeamView,
   type TeamScope,
 } from "@/lib/teamManagementModel";
-import "./TeamManagement.css";
+import { TeamContentSkeleton } from "./TeamManagementSkeleton";
 import HistoricalPeriodDatePicker from "@/components/navigator/HistoricalPeriodDatePicker";
 import { Checkbox } from "@/components/ui/checkbox";
 import TeamOrganogram from "@/components/TeamOrganogram";
@@ -1127,13 +1127,7 @@ export default function TeamManagement() {
             </div>
           </div>}
           {query.isPending ? (
-            <div className="tm-loading" role="status">
-              <Loader2 className="animate-spin" size={25} />
-              <strong>Reunindo a sua equipe…</strong>
-              <span>
-                Consultando a hierarquia comercial e os registros de situação.
-              </span>
-            </div>
+            <TeamContentSkeleton calendar={view === "calendar"} />
           ) : query.isError && !query.data ? (
             <div className="tm-empty tm-load-error" role="alert">
               <CircleHelp size={32} />

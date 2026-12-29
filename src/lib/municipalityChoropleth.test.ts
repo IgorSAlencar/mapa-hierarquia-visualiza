@@ -35,8 +35,8 @@ test('mescla municípios homônimos exclusivamente pelo código', () => {
     ],
   };
   const rows = [
-    { municipalityCode: '1111111', municipalityName: 'Bom Jesus', uf: 'PI', value: 10, producingStores: 2 },
-    { municipalityCode: '2222222', municipalityName: 'Bom Jesus', uf: 'RS', value: 50, producingStores: 4 },
+    { municipalityCode: '1111111', municipalityName: 'Bom Jesus', uf: 'PI', value: 10, producingStores: 2, storeCount: 2 },
+    { municipalityCode: '2222222', municipalityName: 'Bom Jesus', uf: 'RS', value: 50, producingStores: 4, storeCount: 4 },
   ];
   const merged = mergeProductionHeatmapIntoFeatureCollection(
     fc,
