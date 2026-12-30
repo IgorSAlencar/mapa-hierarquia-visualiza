@@ -123,22 +123,22 @@
 .pade-team__portfolio-modes > button { display: flex; align-items: center; gap: 5px; min-height: 34px; padding: 5px 0 8px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: #778092; font-size: 10px; }
 .pade-team__portfolio-modes > button[aria-pressed="true"] { color: #a71637; border-bottom-color: #b51235; font-weight: 650; }
 .pade-team__portfolio-modes small { padding: 2px 4px; border-radius: 4px; background: #f2ecf5; color: #84688e; font-size: 8px; font-weight: 500; }
-.pade-team__portfolio--accounts .pade-team__agencies { display: grid; gap: 8px; }
-.pade-team__portfolio--accounts .pade-team__agencies > article { padding-inline: 10px; border: 1px solid #e3e7ee; border-radius: 9px; }
-.pade-team__portfolio--accounts .pade-team__agency-head > button:first-child { gap: 7px; padding-block: 11px; }
-.pade-team__portfolio--accounts .pade-team__agency-head > button:first-child > span { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; }
-.pade-team__portfolio--accounts .pade-team__agency-head strong { text-transform: none; }
-.pade-team__portfolio--accounts .pade-team__agency-head small { grid-column: 1; font-size: 9px; }
-.pade-team__portfolio--accounts .pade-team__agency-head .pade-team__production-totals { grid-column: 2; grid-row: 1 / span 2; margin-top: 0; text-align: right; }
-.pade-team__portfolio--accounts .pade-team__agency-head .pade-team__production-totals > strong { font-size: 12px; }
-.pade-team__portfolio--accounts .pade-team__agency-head .pade-team__production-totals > small { font-size: 8px; max-width: 88px; }
-.pade-team__portfolio--accounts .pade-team__stores { padding-left: 0; }
-.pade-team__portfolio--accounts .pade-team__store { padding-inline: 3px; }
-.pade-team__portfolio--accounts .pade-team__store > span { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; align-items: center; }
-.pade-team__portfolio--accounts .pade-team__store > span > small { grid-column: 1; font-size: 9px; }
-.pade-team__portfolio--accounts .pade-team__store-production { grid-column: 2; grid-row: 1 / span 2; margin: 0; max-width: 105px; text-align: right; }
-.pade-team__portfolio--accounts .pade-team__store-production small { font-size: 8px; }
+.pade-team__portfolio--cards .pade-team__agencies { display: grid; gap: 8px; }
+.pade-team__portfolio--cards .pade-team__agencies > article { padding-inline: 10px; border: 1px solid #e3e7ee; border-radius: 9px; }
+.pade-team__portfolio--cards .pade-team__agency-head > button:first-child { gap: 7px; padding-block: 11px; }
+.pade-team__portfolio--cards .pade-team__agency-head > button:first-child > span { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; }
+.pade-team__portfolio--cards .pade-team__agency-head strong { text-transform: none; }
+.pade-team__portfolio--cards .pade-team__agency-head small { grid-column: 1; font-size: 9px; }
+.pade-team__portfolio--cards .pade-team__agency-head .pade-team__production-totals { grid-column: 2; grid-row: 1 / span 2; margin-top: 0; text-align: right; }
+.pade-team__portfolio--cards .pade-team__agency-head .pade-team__production-totals > strong { font-size: 12px; }
+.pade-team__portfolio--cards .pade-team__agency-head .pade-team__production-totals > small { font-size: 8px; max-width: 88px; }
+.pade-team__portfolio--cards .pade-team__stores { padding-left: 0; }
+.pade-team__portfolio--cards .pade-team__store { padding-inline: 3px; }
+.pade-team__portfolio--cards .pade-team__store > span { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; align-items: center; }
+.pade-team__portfolio--cards .pade-team__store > span > small { grid-column: 1; font-size: 9px; }
+.pade-team__portfolio--cards .pade-team__store-production { grid-column: 2; grid-row: 1 / span 2; margin: 0; max-width: 105px; text-align: right; }
+.pade-team__portfolio--cards .pade-team__store-production small { font-size: 8px; }
 @media (max-width: 360px) {
   .portfolio-insight-store__trigger { gap: 5px; }
-  .pade-team__portfolio--accounts .pade-team__agency-head .pade-team__production-totals > strong { font-size: 10px; }
+  .pade-team__portfolio--cards .pade-team__agency-head .pade-team__production-totals > strong { font-size: 10px; }
 }

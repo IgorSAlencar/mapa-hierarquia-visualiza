@@ -31,11 +31,10 @@ mock.module('../db/sqlServer.js', { namedExports: {
         if ('stores' in params) {
           assert.deepEqual(JSON.parse(params.stores), ['100', '200']);
           assert.match(text, /EXISTS \(SELECT 1 FROM OPENJSON\(@stores\)/);
-          assert.match(text, /QTD_CONTAS_TABLET_POS/);
-          assert.match(text, /QTD_CONTA_SALARIO/);
           if (productionFails) throw new Error('Produção indisponível');
           return { recordsets: [[{ period: 202601 }], [{ storeId: '100', period: 202601, value: 7 }]] };
         }
+        if (text.includes('DATAWAREHOUSE.sys.columns')) return { recordset: [] };
         assert.ok(params.entities, 'Nenhuma leitura de valores sem lista de entidades autorizadas');
         assert.match(text, /entity\.entityType = s\.TIPO_ENTIDADE AND entity\.entityKey = s\.CHAVE/);
         assert.match(text, /s\.IND = @indicator/);
@@ -171,6 +170,23 @@ test('carteira de Contas lê produção somente para chaves autorizadas e chamad
   assert.equal(portfolio.production.accumulated.value, 7);
   assert.equal(calls[2].params.start, 202510);
   assert.equal(calls[2].params.end, 202601);
+  assert.match(calls[2].text, /QTD_CONTAS_TABLET_POS/);
+  assert.match(calls[2].text, /QTD_CONTA_SALARIO/);
+});
+
+test('carteira usa a expressão do indicador selecionado para lojas autorizadas', async () => {
+  for (const [indicator, column] of [[272, 'VLR_CONSIG_CONTRATO_AVERBADO'], [337, 'QTD_CARTAO_CONTRATADO'],
+    [400, 'QTD_MICROSSEGUROS'], [355, 'QTD_SEG_CARTAO_DEB_CTA'], [356, 'VLR_CREDITO_PARCEL_DTLHES_EMPRESTIMO']]) {
+    const portfolio = await getPadePortfolio(ga, { indicator: String(indicator), period: '2026-01' });
+    assert.equal(portfolio.production.indicator, indicator);
+    assert.equal(portfolio.production.monthly.value, 7);
+    assert.ok(calls.at(-1).text.includes(column));
+    assert.doesNotMatch(calls.at(-1).text, /QTD_CONTAS_TABLET_POS/);
+  }
+  calls = [];
+  const unsupported = await getPadePortfolio(ga, { indicator: '75', period: '2026-01' });
+  assert.equal(unsupported.production, undefined);
+  assert.equal(calls.some(({ params }) => params.stores), false);
 });
 
 test('produção exige mês válido, não permite outra equipe e preserva carteira em falha', async () => {

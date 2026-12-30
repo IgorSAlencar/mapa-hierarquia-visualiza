@@ -54,6 +54,7 @@ import { useToast } from '@/hooks/use-toast';
 import { buildOutsideBrazilMaskFeature } from '@/lib/brazilOutsideMask';
 import { BRAZIL_CUTOUT_SOURCE_OPTIONS } from '@/lib/mapGeometry';
 import { attachMapDiagnostics, markMapVisible, sanitizeMapDiagnostic } from '@/lib/mapDiagnostics';
+import { setMarkerSourceData } from '@/lib/mapMarkerSources';
 import { addMapSource, setMapSourceData } from '@/lib/mapSourceData';
 import { attachMapPointerGestureGuard } from '@/lib/mapPointerGestures';
 import { cn } from '@/lib/utils';
@@ -99,6 +100,7 @@ import {
   buildProductionHeatmapFillColorExpression,
   productionHeatmapColorForClass,
   municipalityCodeFromProperties,
+  type ProductionNavigationScope,
   type ProductionQuantileScale,
 } from '@/lib/municipalityChoropleth';
 import {
@@ -196,7 +198,7 @@ import {
   writeCompareSupervisionsToMap,
 } from '@/lib/compareSupervisionsGeoJson';
 import type { VisitRoute } from '@/data/visitRoutes';
-import type { DistanceAnalysisMapPoint } from '@/lib/distanceAnalysis';
+import { relationshipAgency, type DistanceAnalysisMapPoint } from '@/lib/distanceAnalysis';
 import { useMarkerRoute } from '@/hooks/useMarkerRoute';
 
 /** Limite nacional dissolvido da malha municipal do IBGE (arquivo local). */
@@ -1360,7 +1362,7 @@ function clearRegionOverlaySources(m: mapboxgl.Map, preserveProductionStores = f
   ] as const) {
     if (preserveProductionStores && sourceId === 'region-overlay-lojas') continue;
     const source = m.getSource(sourceId) as mapboxgl.GeoJSONSource | undefined;
-    setMapSourceData(source, empty);
+    setMarkerSourceData(m, source, empty);
   }
 }
 
@@ -1922,10 +1924,22 @@ function buildMunicipalitySearchOptions(
   return options.sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
 }
 
+function canSelectProductionMunicipality(
+  scope: ProductionNavigationScope | null,
+  state: string | null,
+  feature: GeoJSON.Feature
+) {
+  if (!scope) return true;
+  const code = municipalityCodeFromProperties(feature.properties);
+  return scope.allowsMunicipality(code) && (!state || !!code?.startsWith(UF_TO_IBGE_CODE[state]));
+}
+
 function filterMunicipalitySearchOptions(
   municipalitiesFc: GeoJSON.FeatureCollection,
   query: string,
-  limit: number
+  limit: number,
+  scope: ProductionNavigationScope | null,
+  state: string | null
 ): RegionSearchOption[] {
   const q = normalizeText(query);
   if (q.length < 2) return [];
@@ -1933,6 +1947,7 @@ function filterMunicipalitySearchOptions(
     .map((feature, index) => {
       const name = municipalityNameFromProperties(feature.properties);
       if (!name || !normalizeText(name).includes(q)) return null;
+      if (!canSelectProductionMunicipality(scope, state, feature)) return null;
       return {
         id: `muni-br-${index}-${normalizeText(name)}`,
         label: name,
@@ -2588,6 +2603,7 @@ interface MapComponentProps {
   initialTerritoryRole?: 'admin' | 'gerente_area' | 'coordenador' | 'supervisor';
   territoryFocusTick?: number;
   productionHeatmapActive?: boolean;
+  productionHeatmapScope?: ProductionNavigationScope | null;
   returnToTerritoryOnHeatmapExit?: boolean;
   productionHeatmapRows?: ProductionHeatmapRow[];
   productionHeatmapScale?: ProductionQuantileScale;
@@ -2678,6 +2694,7 @@ interface MapComponentProps {
   /** Sidebar de gestão aberta à esquerda; desloca a busca do mapa no desktop. */
   leftManagementPanelExpanded?: boolean;
   padePortfolioState?: PadePortfolioMapState | null;
+  onShowPadeStores?: () => void;
   teamRouteMapState?: TeamRouteMapState | null;
   onTeamRouteMapSelect?: (selection: TeamRouteMapSelection) => void;
   onTeamRouteMapError?: (message: string | null) => void;
@@ -2853,6 +2870,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   initialTerritoryRole,
   territoryFocusTick = 0,
   productionHeatmapActive = false,
+  productionHeatmapScope = null,
   returnToTerritoryOnHeatmapExit = false,
   productionHeatmapRows = [],
   productionHeatmapScale = { thresholds: [], ranges: [] },
@@ -2899,6 +2917,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   treatmentPanelOpen = false,
   leftManagementPanelExpanded = false,
   padePortfolioState = null,
+  onShowPadeStores,
   teamRouteMapState = null,
   onTeamRouteMapSelect,
   onTeamRouteMapError,
@@ -2952,6 +2971,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
   onDistanceAnalysisPointSelectRef.current = onDistanceAnalysisPointSelect;
   const productionHeatmapActiveRef = useRef(productionHeatmapActive);
   productionHeatmapActiveRef.current = productionHeatmapActive;
+  const productionHeatmapScopeRef = useRef(productionHeatmapScope);
+  productionHeatmapScopeRef.current = productionHeatmapScope;
   // Sync via effect (abaixo): clique seta UF otimista; não sobrescrever com null no render.
   const productionHeatmapUfRef = useRef(productionHeatmapUf);
   const productionHeatmapMetricRef = useRef(productionHeatmapMetric);
@@ -3006,6 +3027,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
   useEffect(() => {
     requestProductionMunicipalitySelectRef.current = (row: ProductionHeatmapRow) => {
+      const scope = productionHeatmapScopeRef.current;
+      if (scope && !scope.allowsMunicipality(row.municipalityCode)) return;
       setProductionStoresPanelOpen(true);
       setProductionStoresPanelMinimized(false);
       setProductionMunicipalitySelectRequest({
@@ -3029,7 +3052,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
   useEffect(() => {
     setProductionMarkerBandFilter(null);
   }, [productionHeatmapMetric?.id, productionHeatmapPeriod, productionHeatmapUf,
-    productionHeatmapMunicipalityCode, productionMunicipalityDetail?.municipality?.municipalityCode]);
+    productionHeatmapMunicipalityCode, productionMunicipalityDetail?.municipality?.municipalityCode,
+    padePortfolioState?.portfolio.production?.indicator, padePortfolioState?.portfolio.production?.period,
+    padePortfolioState?.productionView, padePortfolioState?.tick]);
 
   const visitRouteFitIdRef = useRef<string | null>(null);
   const visitRoutesFitSignatureRef = useRef<string | null>(null);
@@ -3175,6 +3200,12 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const padePoints = usePadePortfolioPoints(padePortfolioState);
   const [padeMarkerVisibility, setPadeMarkerVisibility] = useState({ agencies: true, stores: true });
   const padePortfolioActive = padePortfolioState !== null;
+  const personalPortfolio = padePortfolioActive && initialTerritoryRole === 'supervisor';
+  const padeProduction = padePortfolioState?.portfolio.production;
+  const personalStoreStatus = personalPortfolio && Boolean(padeProduction?.monthlyReady);
+  useEffect(() => {
+    if (overlayLojas && !padePortfolioActive) onShowPadeStores?.();
+  }, [overlayLojas, padePortfolioActive, onShowPadeStores]);
   const baseAgenciesVisible = padePortfolioActive ? padeMarkerVisibility.agencies : territoryPanelActive
     ? territoryPoints.agencies.length > 0 && territoryMarkerVisibility.agencies : overlayAgencias;
   const productionMarkerMode = productionHeatmapActive && Boolean(productionHeatmapMetric)
@@ -3190,11 +3221,18 @@ const MapComponent: React.FC<MapComponentProps> = ({
   });
   const productionMarkerStores = productionMunicipalityDetail?.stores ?? productionMarkerData.stores;
   const productionFocusStorePoints = useMemo(() => productionStoresToMapPoints(productionMarkerStores), [productionMarkerStores]);
-  const productionFocusClassifications = useMemo(() => productionStoreClassifications(productionMarkerStores), [productionMarkerStores]);
+  const productionFocusClassifications = useMemo(() => {
+    if (padePortfolioState) {
+      if (!padePortfolioState.productionView || !padePortfolioState.portfolio.production) return {};
+      // A situação mensal das lojas independe da visão da meta do gerente.
+      return portfolioBadgeClassifications(padePortfolioState.portfolio, personalPortfolio ? 'monthly' : padePortfolioState.productionView);
+    }
+    return productionStoreClassifications(productionMarkerStores);
+  }, [padePortfolioState, personalPortfolio, productionMarkerStores]);
   const supervisorsOverlayVisible = territoryPanelActive ? territoryTeamVisibility ?? territoryPoints.seats.length > 0 : overlaySupervisores;
   useEffect(() => {
-    if (padePortfolioActive) setPadeMarkerVisibility({ agencies: true, stores: true });
-  }, [padePortfolioActive]);
+    if (padePortfolioActive) setPadeMarkerVisibility({ agencies: !padePortfolioState?.storesOnly, stores: true });
+  }, [padePortfolioActive, padePortfolioState?.storesOnly]);
   /** Lojas temporárias do planejador; não altera os toggles/filtros globais do mapa. */
   const [plannerStorePoints, setPlannerStorePoints] = useState<SqlMapPoint[]>([]);
   const [plannerStoresLoading, setPlannerStoresLoading] = useState(false);
@@ -3257,7 +3295,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     : overlayMarkerSelection;
   const padeSelectedStore = padePortfolioState?.focus?.kind === 'loja'
     ? padePortfolioState.portfolio.agencies.flatMap((agency) => agency.stores).find((store) => store.id === padePortfolioState.focus!.id) : undefined;
-  const padeProductionDetail = padeSelectedStore && padePortfolioState?.productionView && padePortfolioState.portfolio.production
+  const padeProductionDetail = padeSelectedStore && padePortfolioState?.productionView && padePortfolioState.portfolio.production?.indicator === 270
     ? { value: formatPortfolioAccounts(padeSelectedStore.production?.[padePortfolioState.productionView]),
       selectedPeriod: padePortfolioState.portfolio.production.period,
       view: padePortfolioState.productionView,
@@ -3329,7 +3367,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const clearPreparedOverlaySource = useCallback((sourceId: string) => {
     const source = map.current?.getSource(sourceId) as mapboxgl.GeoJSONSource | undefined;
     try {
-      setMapSourceData(source, { type: 'FeatureCollection', features: [] });
+      if (map.current) setMarkerSourceData(map.current, source, { type: 'FeatureCollection', features: [] });
       lastOverlayFcSignatureRef.current[sourceId] = HIDDEN_OVERLAY_SOURCE_SIGNATURE;
       lastOverlaySourceRef.current[sourceId] = source;
     } catch {
@@ -3388,7 +3426,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     // Uma camada escondida não deve continuar serializando milhares de pontos em segundo plano.
     if (!visible) {
       if (lastOverlayFcSignatureRef.current[sourceId] !== HIDDEN_OVERLAY_SOURCE_SIGNATURE) {
-        setMapSourceData(source, { type: 'FeatureCollection', features: [] });
+        setMarkerSourceData(mapInstance, source, { type: 'FeatureCollection', features: [] });
         lastOverlayFcSignatureRef.current[sourceId] = HIDDEN_OVERLAY_SOURCE_SIGNATURE;
       }
       return;
@@ -3396,7 +3434,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
     const signature = overlayPointsSignature(points);
     if (lastOverlayFcSignatureRef.current[sourceId] === signature) return;
-    setMapSourceData(source, regionPointsToFeatureCollection(points));
+    setMarkerSourceData(mapInstance, source, regionPointsToFeatureCollection(points));
     lastOverlayFcSignatureRef.current[sourceId] = signature;
   }, [storeStatusBadgesVisible]);
   /** Gerações de fetch: ignora respostas antigas e permite pan durante loading. */
@@ -3421,7 +3459,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const padePortfolioRef = useRef(padePortfolioState);
   padePortfolioRef.current = padePortfolioState;
   usePadePortfolioMap({ mapRef: map, version: mapReadyVersion, state: padePortfolioState,
-    expanded: leftManagementPanelExpanded, onSelect: onPadePlaceSelect, onError: onPadeMapError });
+    expanded: leftManagementPanelExpanded, statusRail: personalStoreStatus, onSelect: onPadePlaceSelect, onError: onPadeMapError });
   useEffect(() => {
     const mapInstance = map.current;
     if (!mapInstance || overlaySeatHierarchyRef.current?.chaveSupervisao != null) return;
@@ -4102,9 +4140,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
   ]);
   const productionStatusCounts = useMemo(() => productionMarkerCounts(regionStorePoints, productionFocusClassifications),
     [regionStorePoints, productionFocusClassifications]);
-  const filteredRegionLojas = useMemo(() => productionMarkerMode && productionMarkerBandFilter
+  const filteredRegionLojas = useMemo(() => (productionMarkerMode || personalStoreStatus) && productionMarkerBandFilter
     ? regionStorePoints.filter(point => productionFocusClassifications[point.id] === productionMarkerBandFilter)
-    : regionStorePoints, [productionMarkerMode, productionMarkerBandFilter, regionStorePoints, productionFocusClassifications]);
+    : regionStorePoints, [productionMarkerMode, personalStoreStatus, productionMarkerBandFilter, regionStorePoints, productionFocusClassifications]);
   const territoryStoreIds = useMemo(() => territoryPanelActive
     ? new Set(filteredRegionLojas.map(point => String(point.chaveLoja))) : null, [territoryPanelActive, filteredRegionLojas]);
   useTerritoryMap({ mapRef: map, version: mapReadyVersion, state: territoryState,
@@ -4112,11 +4150,6 @@ const MapComponent: React.FC<MapComponentProps> = ({
     focus: territoryFocus, expanded: leftManagementPanelExpanded,
     onSelect: onTerritorySelect, onShared: onTerritorySharedSelect, onError: onTerritoryMapError,
     markerVisibility: { stores: baseStoresVisible, agencies: baseAgenciesVisible } });
-  const padePriorityBadges = useMemo(() => buildPlannerPriorityBadgeFeatureCollection(
-    padePortfolioState ? filteredRegionLojas : [],
-    padePortfolioState?.productionView && padePortfolioState.portfolio.production
-      ? portfolioBadgeClassifications(padePortfolioState.portfolio, padePortfolioState.productionView) : {}),
-  [filteredRegionLojas, padePortfolioState]);
 
   const markerOrigin = distanceAnalysisMode || journeyRoute || visitRouteMapItems.length || teamRouteMapState || padePortfolioState
     ? null
@@ -4126,6 +4159,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
       point.commercialLevel === seatLevel && Number(point.chaveEntidade) === seatKey) ?? null : null;
   const markerRoute = useMarkerRoute(markerOrigin, filteredRegionLojas,
     territoryPanelActive ? territoryPoints.agencies : sqlAgencyPoints);
+  const routeAgency = markerOrigin?.kind === 'loja' ? markerRoute.status?.destinationAgency : undefined;
   const visibleVisitRoute = journeyRoute ?? markerRoute.status?.route ?? null;
   markerRouteDrawRef.current = markerOrigin ? markerRoute.draw : null;
   // Shift+arrastar do Mapbox captura o gesto de seleção de destino.
@@ -4144,11 +4178,14 @@ const MapComponent: React.FC<MapComponentProps> = ({
       : productionFocusStorePoints;
   }, [territoryPanelActive, territoryPoints.stores, productionMarkerMode, productionMarkerBandFilter, productionFocusStorePoints, productionFocusClassifications]);
 
+  // Desligar a camada limpa o filtro de lojas, mas pode manter a agência selecionada.
+  const selectedAgencyCode = storeFilterCodAg || (activeOverlayMarkerSelection?.kind === 'agencia'
+    ? activeOverlayMarkerSelection.codAg : null);
   const linkedStoreCountForAgency = useMemo(() => {
-    if (territoryPanelActive || !storeFilterCodAg) return filteredRegionLojas.length;
-    const key = normalizeCodAgKey(storeFilterCodAg);
+    if (!selectedAgencyCode || !storesOverlayVisible) return 0;
+    const key = normalizeCodAgKey(selectedAgencyCode);
     return filteredRegionLojas.filter((p) => normalizeCodAgKey(p.codAg) === key).length;
-  }, [territoryPanelActive, storeFilterCodAg, filteredRegionLojas]);
+  }, [selectedAgencyCode, storesOverlayVisible, filteredRegionLojas]);
 
   const clearOverlayPointCaches = useCallback(() => {
     overlayAgencyCacheRef.current.clear();
@@ -4972,11 +5009,13 @@ const MapComponent: React.FC<MapComponentProps> = ({
   const visibleSearchOptions = useMemo(() => {
     const q = normalizeText(searchQuery);
     if (q.length < 2) return [];
-    const states = stateSearchOptions.filter((item) => normalizeText(item.label).includes(q));
+    const states = stateSearchOptions.filter((item) => normalizeText(item.label).includes(q)
+      && (!productionHeatmapScope || productionHeatmapScope.allowsState(item.uf ?? null)));
     const municipalities =
       municipalitySearchOptions.length > 0
-        ? municipalitySearchOptions.filter((item) => normalizeText(item.label).includes(q))
-        : filterMunicipalitySearchOptions(allMunicipalitiesFcRef.current, searchQuery, 8);
+        ? municipalitySearchOptions.filter((item) => normalizeText(item.label).includes(q)
+          && canSelectProductionMunicipality(productionHeatmapScope, productionHeatmapUf, item.feature))
+        : filterMunicipalitySearchOptions(allMunicipalitiesFcRef.current, searchQuery, 8, productionHeatmapScope, productionHeatmapUf);
     const agencies = filterAgencySearchOptions(sqlAgencyPoints, searchQuery, 6);
     const inss = filterInssSearchOptions(inssMap.data?.points ?? [], searchQuery);
     return [
@@ -4989,6 +5028,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
   }, [
     searchQuery,
     stateSearchOptions,
+    productionHeatmapScope,
+    productionHeatmapUf,
     municipalitySearchOptions,
     municipalitiesGeoVersion,
     sqlAgencyPoints,
@@ -5142,6 +5183,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
   applyProductionMunicipalityCameraRef.current = applyProductionMunicipalityCamera;
 
   const focusProductionMunicipality = useCallback((row: ProductionHeatmapRow) => {
+    const scope = productionHeatmapScopeRef.current;
+    if (scope && !scope.allowsMunicipality(row.municipalityCode)) return;
     const uf = String(row.uf ?? '').trim().toUpperCase();
     const currentUf = String(productionHeatmapUfRef.current ?? '').trim().toUpperCase();
     if (uf && uf !== currentUf) {
@@ -5464,10 +5507,13 @@ const MapComponent: React.FC<MapComponentProps> = ({
   useEffect(() => {
     const previous = previousProductionMunicipalityCodeRef.current;
     previousProductionMunicipalityCodeRef.current = productionHeatmapMunicipalityCode;
-    if (!previous || productionHeatmapMunicipalityCode || !productionHeatmapActive || !productionHeatmapUf) return;
+    if (productionHeatmapMunicipalityCode || !productionHeatmapActive || !productionHeatmapUf) return;
+    if (productionHeatmapScope && !productionHeatmapScope.allowsState(productionHeatmapUf)) return;
+    // A UF inicial da carteira também precisa do enquadramento e do destaque do clique.
+    if (!previous && selectedStateCodeRef.current === productionHeatmapUf) return;
     const state = stateSearchOptions.find((option) => option.uf === productionHeatmapUf);
     if (state) selectStateFeatureRef.current?.(state.feature);
-  }, [productionHeatmapMunicipalityCode, productionHeatmapActive, productionHeatmapUf, stateSearchOptions]);
+  }, [productionHeatmapMunicipalityCode, productionHeatmapActive, productionHeatmapUf, productionHeatmapScope, stateSearchOptions, mapReadyVersion]);
 
   // A seleção da UF carrega e pinta a malha municipal.
   useEffect(() => {
@@ -5642,7 +5688,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
   const meshSelectionEnabled = () =>
     municipalityMeshVisibleRef.current || productionHeatmapActiveRef.current;
-  const agencyHoverEnterHandlerRef = useRef<((e: mapboxgl.MapLayerMouseEvent) => void) | null>(null);
+  const agencyHoverMoveHandlerRef = useRef<((e: mapboxgl.MapLayerMouseEvent) => void) | null>(null);
   const agencyHoverLeaveHandlerRef = useRef<((e: mapboxgl.MapLayerMouseEvent) => void) | null>(null);
   const agencyHoverPopupRef = useRef<mapboxgl.Popup | null>(null);
   const overlayMarkerHoverLayersRef = useRef<string[]>([]);
@@ -5828,7 +5874,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     }
     setLoadingAgencyPoints(true);
     setOverlayAgencias(false);
-    clearPreparedOverlaySource('region-overlay-agencias');
+    if (!routeAgency) clearPreparedOverlaySource('region-overlay-agencias');
     try {
       const points = await fetchAgencyPoints({
         hierarchy: activeHierarchy,
@@ -5914,6 +5960,11 @@ const MapComponent: React.FC<MapComponentProps> = ({
     }
     // Cada ativação começa com a situação visível; o olho pode ocultá-la depois.
     if (!storesOverlayVisible) onStoreStatusBadgesVisibilityChange?.(true);
+    if (onShowPadeStores && !padePortfolioActive && !storesOverlayVisible) {
+      setStoreSegmentMenuOpen(false);
+      onShowPadeStores();
+      return;
+    }
     if (productionMarkerMode) {
       setProductionStoreMarkersEnabled(!storesOverlayVisible);
       setStoreSegmentMenuOpen(!storesOverlayVisible);
@@ -5922,6 +5973,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
     const generationAtRequest = plannerGenerationTickRef.current;
     if (padePortfolioState) {
       setPadeMarkerVisibility((current) => ({ ...current, stores: !current.stores }));
+      setProductionMarkerBandFilter(null);
+      if (padePortfolioState.focus?.kind === 'loja') onPadePlaceSelect?.(null);
       setStoreSegmentMenuOpen(false);
       return;
     }
@@ -6528,6 +6581,10 @@ const MapComponent: React.FC<MapComponentProps> = ({
           }, 480);
         };
 
+        const managerAt = (point: mapboxgl.Point) => {
+          const layers = MANAGER_CIRCLE_LAYER_IDS.filter(id => m.getLayer(id));
+          return layers.length ? pickHighestPreferenceFeature(m.queryRenderedFeatures(point, { layers })) : null;
+        };
         let visibleHoverFeature: GeoJSON.Feature | null = null;
         let handledOverlayClickEvent: MouseEvent | null = null;
         const takeVisibleHoverFeatureForClick = (
@@ -6546,8 +6603,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
           const hovered = visibleHoverFeature;
           visibleHoverFeature = null;
-          if (!hovered) return fallback;
-          const coordinates = getPointCoordinates(hovered);
+          if (fallback?.properties?.kind === 'agencia') return managerAt(event.point) ?? fallback;
+          if (fallback || !hovered) return fallback;
+          const coordinates = hovered.geometry.type === 'Point' ? hovered.geometry.coordinates as [number, number] : null;
           if (!coordinates) return fallback;
           const screenPoint = m.project(coordinates);
           const distance = Math.hypot(screenPoint.x - event.point.x, screenPoint.y - event.point.y);
@@ -6705,13 +6763,12 @@ const MapComponent: React.FC<MapComponentProps> = ({
           pinOverlayMarkerSelection(feature);
           if (info.kind === 'agencia' && info.codAg) {
             let agencyPoint: SqlMapPoint | null = null;
-            if (feature.geometry?.type === 'Point') {
-              const [lng, lat] = feature.geometry.coordinates as [number, number];
+            if (coords) {
               agencyPoint = {
                 id: String(feature.properties?.id ?? `sql-agencia-${info.codAg}`),
                 nome: info.nome || 'Agência',
                 kind: 'agencia',
-                lngLat: [lng, lat],
+                lngLat: coords,
                 codAg: info.codAg,
                 enderecoFormatado: info.enderecoFormatado || null,
               };
@@ -6909,6 +6966,11 @@ const MapComponent: React.FC<MapComponentProps> = ({
             }
             return true;
           }
+          // Um clique direto pertence à bolinha sob o cursor. A margem de toque
+          // só deve buscar vizinhos quando nenhum marcador recebeu o clique.
+          const markerLayers = [...AGENCY_CLICK_LAYER_IDS, ...LOJA_CLICK_LAYER_IDS, ...MANAGER_CIRCLE_LAYER_IDS]
+            .filter(id => m.getLayer(id));
+          if (markerLayers.length && m.queryRenderedFeatures(point, { layers: markerLayers }).length) return true;
           if (shiftKey && distanceAnalysisModeRef.current) {
             const agencyFeature = pickAgencyFeatureAtPoint(m, point);
             if (agencyFeature) {
@@ -7233,6 +7295,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
           });
 
           const applyStateSelection = (f: GeoJSON.Feature) => {
+            const scope = productionHeatmapScopeRef.current;
+            if (scope && !scope.allowsState(resolveStateCode(f.properties))) return;
             const stateId = resolveStateId(f.properties);
             if (!stateId) return;
             municipalityPreviewRef.current?.remove();
@@ -7331,7 +7395,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
               productionHeatmapActiveRef.current && !productionHeatmapUfRef.current;
             // Estado e município ocupam o mesmo ponto. Com UF já focado, deixa o
             // handler municipal ser o responsável dentro da malha.
-            if (!heatmapPickingState && m.getLayer('municipalities-context-fill')) {
+            if ((!heatmapPickingState || productionHeatmapScopeRef.current) && m.getLayer('municipalities-context-fill')) {
               const municipalityAtPoint = m.queryRenderedFeatures(e.point, {
                 layers: ['municipalities-context-fill'],
               });
@@ -7344,9 +7408,11 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
           stateClickHandlerRef.current = onStateClick;
           m.on('click', 'br-states-hit', onStateClick);
-          m.on('mouseenter', 'br-states-hit', () => {
+          m.on('mousemove', 'br-states-hit', (event) => {
             if (!meshSelectionEnabled()) return;
-            m.getCanvas().style.cursor = 'pointer';
+            const scope = productionHeatmapScopeRef.current;
+            const uf = resolveStateCode(event.features?.[0]?.properties);
+            m.getCanvas().style.cursor = !scope || scope.allowsState(uf) ? 'pointer' : '';
           });
           m.on('mouseleave', 'br-states-hit', () => {
             m.getCanvas().style.cursor = '';
@@ -7409,6 +7475,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           }, sym);
 
           const selectMunicipalityFeature = (feature: GeoJSON.Feature) => {
+            if (!canSelectProductionMunicipality(productionHeatmapScopeRef.current, productionHeatmapUfRef.current, feature)) return;
             const source = m.getSource('selected-municipality') as mapboxgl.GeoJSONSource | undefined;
             if (!source) return;
             municipalityPreviewRef.current?.remove();
@@ -7534,6 +7601,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
               }
             }
 
+            // O rótulo do mapa base não comprova o código IBGE. Use o polígono validado.
+            if (productionHeatmapScopeRef.current) return;
             const labelLayers = cityLabelLayerIds(m);
             if (labelLayers.length === 0) {
               dismissPointFocusCamera();
@@ -7633,6 +7702,9 @@ const MapComponent: React.FC<MapComponentProps> = ({
             if (!direct) return;
             if (productionHeatmapActiveRef.current) {
               const directUf = String(direct.properties?.heatUf ?? '').trim().toUpperCase();
+              const scope = productionHeatmapScopeRef.current;
+              if (scope && (!scope.allowsState(directUf)
+                || !canSelectProductionMunicipality(scope, productionHeatmapUfRef.current, direct))) return;
               if (!productionHeatmapUfRef.current) {
                 if (!directUf) return;
                 const stateHit = m.queryRenderedFeatures(e.point, { layers: ['br-states-hit'] })[0] as
@@ -7793,9 +7865,12 @@ const MapComponent: React.FC<MapComponentProps> = ({
           m.on('click', onMapClick);
           municipalityClickHandlerRef.current = onMunicipalityPolygonClick;
           m.on('click', 'municipalities-context-fill', onMunicipalityPolygonClick);
-          m.on('mouseenter', 'municipalities-context-fill', () => {
+          m.on('mousemove', 'municipalities-context-fill', (event) => {
             if (!meshSelectionEnabled()) return;
-            m.getCanvas().style.cursor = 'pointer';
+            const feature = event.features?.[0];
+            m.getCanvas().style.cursor = feature && canSelectProductionMunicipality(
+              productionHeatmapScopeRef.current, productionHeatmapUfRef.current, feature
+            ) ? 'pointer' : '';
           });
           m.on('mouseleave', 'municipalities-context-fill', () => {
             m.getCanvas().style.cursor = '';
@@ -8387,10 +8462,13 @@ const MapComponent: React.FC<MapComponentProps> = ({
         const hoverPopup = new mapboxgl.Popup(agencyMapPopupHoverOptions);
         agencyHoverPopupRef.current = hoverPopup;
 
-        const onOverlayMarkerHoverEnter = (e: mapboxgl.MapLayerMouseEvent) => {
+        const onOverlayMarkerHoverMove = (e: mapboxgl.MapLayerMouseEvent) => {
           if (partnerAt(e.point)) return;
           const f = e.features?.[0];
           if (!f?.properties || !map.current || !f.geometry || f.geometry.type !== 'Point') return;
+          if (f.properties.kind === 'agencia' && managerAt(e.point)) return;
+          if (visibleHoverFeature?.properties?.id === f.properties.id &&
+              visibleHoverFeature?.properties?.kind === f.properties.kind && hoverPopup.isOpen()) return;
           const coordinates = [...(f.geometry.coordinates as [number, number])] as [number, number];
           const info = readAgencyPopupInfoFromProperties(f.properties);
           const storeInfo =
@@ -8421,7 +8499,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
           hoverPopup.remove();
         };
 
-        agencyHoverEnterHandlerRef.current = onOverlayMarkerHoverEnter;
+        agencyHoverMoveHandlerRef.current = onOverlayMarkerHoverMove;
         agencyHoverLeaveHandlerRef.current = onOverlayMarkerHoverLeave;
 
         const overlayHoverLayerIds = [
@@ -8441,7 +8519,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
 
         for (const layerId of overlayHoverLayerIds) {
           if (!m.getLayer(layerId)) continue;
-          m.on('mouseenter', layerId, onOverlayMarkerHoverEnter);
+          m.on('mousemove', layerId, onOverlayMarkerHoverMove);
           m.on('mouseleave', layerId, onOverlayMarkerHoverLeave);
           m.on('mousedown', layerId, onOverlayMarkerPointerDown);
         }
@@ -8503,12 +8581,12 @@ const MapComponent: React.FC<MapComponentProps> = ({
               marker.cargo !== 'supervisor' ||
               Number(resolveSqlHierarchyFromUiMarkerId(marker.id)?.chaveSupervisao) === Number(selectedSupervisor)
             );
-        setMapSourceData(srcPeople,
+        setMarkerSourceData(mapInst, srcPeople,
           markersToFeatureCollectionByKind(visiblePeople, 'pessoa', hierarchyFilter ?? null)
         );
       }
       if (srcAgencies) {
-        setMapSourceData(srcAgencies, markersToFeatureCollectionByKind(mapMarkers, 'agencia'));
+        setMarkerSourceData(mapInst, srcAgencies, markersToFeatureCollectionByKind(mapMarkers, 'agencia'));
       }
 
       if (mapMarkers.length === 0 || overlaySeatFilterKey) return;
@@ -8951,11 +9029,15 @@ const MapComponent: React.FC<MapComponentProps> = ({
     const m = map.current;
     if (!m) return;
     return runWhenMapStyleReady(m, () => {
+      // O destino usa o marcador normal da agência sem alterar a escolha de camadas.
+      const agencies = agenciesOverlayVisible ? filteredRegionAgencias : [];
       syncOverlayGeoJsonSource(
         'region-overlay-agencias',
         'region-overlay-agencias-cir',
-        agenciesOverlayVisible,
-        filteredRegionAgencias
+        agenciesOverlayVisible || !!routeAgency,
+        routeAgency && !relationshipAgency(agencies, routeAgency.codAg)
+          ? [...agencies, routeAgency]
+          : agencies
       );
       syncOverlayGeoJsonSource(
         'region-overlay-supervisores',
@@ -8977,6 +9059,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
   }, [
     mapReadyVersion,
     agenciesOverlayVisible,
+    routeAgency,
     supervisorsOverlayVisible,
     storesOverlayVisible,
     territoryPanelActive,
@@ -9195,7 +9278,8 @@ const MapComponent: React.FC<MapComponentProps> = ({
     if (!m) return;
     const syncPriorityBadges = () => {
       if (padePortfolioActive) {
-        syncPlannerPriorityBadges(m, padePriorityBadges, storesOverlayVisible && padePriorityBadges.features.length > 0);
+        syncPlannerPriorityBadges(m, productionPriorityBadgeFeatureCollection,
+          storesOverlayVisible && productionPriorityBadgeFeatureCollection.features.length > 0, { showAtOverview: personalPortfolio });
         ensureMarkerLayerStackOrder(m);
         return;
       }
@@ -9233,7 +9317,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
     productionStoresOverlayActive,
     productionPriorityBadgeFeatureCollection,
     padePortfolioActive,
-    padePriorityBadges,
+    personalPortfolio,
     storesOverlayVisible,
   ]);
 
@@ -9902,10 +9986,10 @@ const MapComponent: React.FC<MapComponentProps> = ({
           m.off('click', id, h);
         }
       }
-      if (m && agencyHoverEnterHandlerRef.current && agencyHoverLeaveHandlerRef.current) {
+      if (m && agencyHoverMoveHandlerRef.current && agencyHoverLeaveHandlerRef.current) {
         for (const id of overlayMarkerHoverLayersRef.current) {
           if (m.getLayer(id)) {
-            m.off('mouseenter', id, agencyHoverEnterHandlerRef.current);
+            m.off('mousemove', id, agencyHoverMoveHandlerRef.current);
             m.off('mouseleave', id, agencyHoverLeaveHandlerRef.current);
           }
         }
@@ -9945,7 +10029,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
         />
       ) : null}
       <StoreTutorialHud active={tutorialMapDemoMode === 'store-hover'} />
-      {padePortfolioState?.productionView && padePortfolioState.portfolio.production && storesOverlayVisible && (
+      {!personalPortfolio && padePortfolioState?.productionView && padePortfolioState.portfolio.production && storesOverlayVisible && (
         <section aria-label="Legenda da produção de Contas" className={cn(
           'absolute bottom-4 z-20 w-[264px] max-w-[calc(100vw-88px)] rounded-xl border border-slate-200 bg-white p-3 shadow-md shadow-slate-900/10',
           leftManagementPanelExpanded ? 'hidden md:block md:left-[426px]' : 'left-4',
@@ -10204,7 +10288,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
                 : selectedSeat && activeSeatScope.sup != null &&
                 <SupervisionOutlineButton hidden={seatOutlineHidden} onToggle={() => setHiddenSeat(seatOutlineHidden ? null : selectedSeat)} />}
               markerRoute={markerOrigin ? markerRoute : null}
-              storeFilterCodAg={padePortfolioState || teamRouteMapState ? null : storeFilterCodAg}
+              storeFilterCodAg={padePortfolioState || teamRouteMapState ? null : selectedAgencyCode}
               storeFilterAgencyName={padePortfolioState || teamRouteMapState ? null : storeFilterAgencyName}
               overlayMarkerSelection={activeOverlayMarkerSelection}
               portfolioProduction={padeProductionDetail}
@@ -10224,24 +10308,30 @@ const MapComponent: React.FC<MapComponentProps> = ({
           )}
         </div>
       </div>
-      {productionStoresOverlayActive && <ProductionStoreStatusRail
+      {storesOverlayVisible && (productionStoresOverlayActive || personalStoreStatus) &&
+        !productionMarkerData.loading && (filteredRegionLojas.length > 0 || productionMarkerData.error) && <ProductionStoreStatusRail
+        key={mapReadyVersion}
+        mapRef={map}
         counts={productionStatusCounts}
         selectedBand={productionMarkerBandFilter}
         onSelectBand={(band) => {
           setProductionMarkerBandFilter(band);
+          if (padePortfolioState?.focus?.kind === 'loja') onPadePlaceSelect?.(null);
           setSelectedStoreHighlightPoint(null);
           setOverlayMarkerSelection(null);
         }}
-        loading={productionMarkerData.loading}
         error={productionMarkerData.error}
         onRetry={productionMarkerData.retry}
         className={cn('absolute top-1/2 z-20 -translate-y-1/2 transition-[left] duration-300',
-          leftManagementPanelExpanded ? 'hidden lg:flex lg:left-[426px]' : 'left-4')}
+          !personalStoreStatus && !productionStoresPanelExpanded && 'max-sm:top-[60%]',
+          leftManagementPanelExpanded ? 'hidden md:flex md:left-[426px]' : 'left-4',
+          personalStoreStatus && !leftManagementPanelExpanded && 'top-[calc(50%-110px)] [@media(max-height:719px)]:top-1/2 [@media(max-height:719px)]:left-[120px]')}
       />}
       <div
         data-map-top-controls
         className={cn(
           'absolute top-4 z-20 flex-col items-end gap-2 overflow-visible transition-[right,opacity] duration-500 ease-out',
+          productionHeatmapActive && 'max-[780px]:top-28',
           leftManagementPanelExpanded ? 'hidden md:flex' : 'flex',
           treatmentPanelOpen
             ? 'right-4'
@@ -10648,7 +10738,7 @@ const MapComponent: React.FC<MapComponentProps> = ({
             </div>
           </div>
         ) : null}
-        {!productionHeatmapActive && territoryState?.presentation !== 'performance' && (!territoryPanelActive || territoryState?.legend) && (
+        {(!plannerMode || hasMapSelection) && !productionHeatmapActive && territoryState?.presentation !== 'performance' && (!territoryPanelActive || territoryState?.legend) && (
           <div data-map-view-controls style={{ transform: 'translateY(var(--territory-view-controls-offset, 0px))' }} className="shrink-0 rounded-3xl border border-slate-200 bg-white p-2 shadow-lg shadow-slate-900/10">
             {territoryPanelActive && territoryState?.legend ? (
               <TerritoryRegionLegend legend={territoryState.legend} clearFocus={() => {

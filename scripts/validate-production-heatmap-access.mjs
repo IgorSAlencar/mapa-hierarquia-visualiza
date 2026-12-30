@@ -61,7 +61,7 @@ try {
     expectedRequest.input('period', period);
     expectedRequest.input('funcional', Number(funcional));
     const expectedResult = await expectedRequest.query(`
-      SELECT DISTINCT CONVERT(nvarchar(100), cache.CHAVE_LOJA) AS chaveLoja
+      SELECT DISTINCT CONVERT(nvarchar(100), cache.CHAVE_LOJA) AS chaveLoja, cache.COD_MUNICIPIO AS municipalityCode
       FROM TESTE..TB_MAPA_PRODUCAO_LOJA AS cache
       WHERE cache.PERIODO = @period
         AND cache.MUNICIPIO_INFORMADO = 1
@@ -84,9 +84,15 @@ try {
       period,
       user,
     });
+    const expectedCodes = new Set(expectedResult.recordset.map(row => String(row.municipalityCode).trim()));
+    assert.deepEqual(new Set(heatmap.municipalityCodes), expectedCodes, `Municípios incorretos para ${config.role}.`);
     const authorizedUfs = heatmap.universeByUf
       .filter((row) => Number(row.storeCount) > 0)
       .map((row) => row.uf);
+    if (process.argv.includes('--municipalities-only')) {
+      results.push({ role: config.role, municipalities: expectedCodes.size, ufs: authorizedUfs.length });
+      continue;
+    }
     const actual = new Set();
     for (const uf of authorizedUfs) {
       const stores = await getProductionHeatmapStores({
@@ -145,6 +151,7 @@ try {
   });
   assert.equal(denied.summary.storeCount, 0);
   assert.equal(denied.rows.length, 0);
+  assert.deepEqual(denied.municipalityCodes, []);
 
   console.log(JSON.stringify({ period, levels: results, unknownRoleStores: 0 }, null, 2));
 } finally {

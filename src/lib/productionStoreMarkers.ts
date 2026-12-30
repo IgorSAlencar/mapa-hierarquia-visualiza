@@ -32,11 +32,11 @@ export function productionStoreClassifications(stores: ProductionHeatmapStoreRow
 
 /** Conta exatamente as lojas com marker, após os filtros geográficos e de tipo. */
 export function productionMarkerCounts(points: SqlMapPoint[], classifications: Record<string, PlannerPriorityBand>) {
-  const counts = { total: 0, alta: 0, media: 0, baixa: 0 };
+  // Histórico incompleto mantém a loja no total, sem inferir uma cor.
+  const counts = { total: points.length, alta: 0, media: 0, baixa: 0 };
   for (const point of points) {
     const band = classifications[point.id];
     if (!band) continue;
-    counts.total += 1;
     counts[band] += 1;
   }
   return counts;

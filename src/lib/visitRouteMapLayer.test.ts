@@ -67,7 +67,7 @@ function makeRoute(
 type Handler = (event: mapboxgl.MapLayerMouseEvent) => void;
 
 function createMapMock() {
-  const sources = new Map<string, { data: GeoJSON.FeatureCollection; setData(data: GeoJSON.FeatureCollection): void }>();
+  const sources = new Map<string, { lineMetrics?: boolean; data: GeoJSON.FeatureCollection; setData(data: GeoJSON.FeatureCollection): void }>();
   const layers = new Map<string, mapboxgl.AnyLayer>();
   const handlers = new Map<string, Handler>();
   const paint = new Map<string, unknown>();
@@ -75,8 +75,9 @@ function createMapMock() {
   const canvas = { style: { cursor: '' } };
 
   const map = {
-    addSource(id: string, definition: { data: GeoJSON.FeatureCollection }) {
+    addSource(id: string, definition: { data: GeoJSON.FeatureCollection; lineMetrics?: boolean }) {
       const source = {
+        lineMetrics: definition.lineMetrics,
         data: definition.data,
         setData(data: GeoJSON.FeatureCollection) {
           source.data = data;
@@ -127,6 +128,67 @@ function createMapMock() {
 
   return { map, sources, layers, handlers, paint, offCalls };
 }
+
+test('revela o percurso por distância sem reiniciar na seleção e cancela ao trocar ou remover', (t) => {
+  const frames = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  let reduced = false;
+  const animation = {
+    requestAnimationFrame(callback: FrameRequestCallback) {
+      frames.set(++id, callback);
+      return id;
+    },
+    cancelAnimationFrame(frame: number) { frames.delete(frame); },
+    matchMedia: () => ({ matches: reduced }),
+  };
+  for (const [name, value] of Object.entries(animation)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, name, original);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
+  const tick = (now: number) => {
+    assert.equal(frames.size, 1);
+    const [callback] = frames.values();
+    frames.clear();
+    callback(now);
+  };
+
+  const { map, paint, sources } = createMapMock();
+  const route = makeRoute('analise-distancia-driving', 101, '2026-07-28');
+  const trim = () => paint.get('visit-route-line:line-trim-offset');
+  const draw = (data: VisitRoute, stop: number | null = null) =>
+    layer.syncVisitRouteOnMap(map, data, stop, () => undefined);
+  draw(route);
+  assert.equal(sources.get('visit-route')?.lineMetrics, true);
+  assert.deepEqual(trim(), [0, 1]);
+  const original = sources.get('visit-route')!.data;
+  tick(0);
+  tick(2500);
+  assert.deepEqual(trim(), [0.5, 1]);
+  assert.equal(sources.get('visit-route')!.data, original);
+  draw(route, 1);
+  assert.deepEqual(trim(), [0.5, 1]);
+  tick(5000);
+  assert.deepEqual(trim(), [0, 0]);
+  draw(route);
+  assert.equal(frames.size, 0);
+
+  draw(makeRoute(route.id, 101, '2026-07-28', 1));
+  tick(6000);
+  tick(7000);
+  draw(route);
+  assert.deepEqual(trim(), [0, 1]);
+  assert.equal(frames.size, 1);
+  layer.removeVisitRouteFromMap(map);
+  assert.equal(frames.size, 0);
+  reduced = true;
+  draw(route);
+  assert.deepEqual(trim(), [0, 0]);
+  assert.equal(frames.size, 0);
+});
 
 test('gera coleção multi-rota com identidade, cor e chave de parada composta', () => {
   const first = makeRoute('rota-a', 101, '2026-07-28');

@@ -21,6 +21,7 @@ import expressoRoutes from '../server/routes/expressoRoutes.js';
 
 const { chromium } = await import(process.argv[2] ? pathToFileURL(path.resolve(process.argv[2])).href : 'playwright');
 const hierarchyOnly = process.argv.includes('--hierarchy-only');
+const consignadoOnly = process.argv.includes('--consignado-only');
 const directory = path.resolve('.pade-team-ui.local');
 const desktopOnly = process.argv.includes('--desktop-only');
 await mkdir(directory, { recursive: true });
@@ -56,13 +57,13 @@ try {
       }
     };
     history.replaceState(null, '', '/'); localStorage.setItem('mapa-programas-hud-oculto', '0');
-    localStorage.setItem('mapa-comercial:tutorial-progress', JSON.stringify({ schemaVersion: 1, tutorials: { 'first-steps': { tutorialId: 'first-steps', version: 3, currentStep: 0, status: 'skipped', updatedAt: new Date().toISOString() } } }));
+    localStorage.setItem('mapa-comercial:tutorial-progress', JSON.stringify({ schemaVersion: 1, welcomed: [sessionStorage.getItem('test-viewer')], tutorials: { 'first-steps': { tutorialId: 'first-steps', version: 3, currentStep: 0, status: 'skipped', updatedAt: new Date().toISOString() } } }));
     createRoot(document.getElementById('root')).render(<App />);
   `);
   vite = await createServer({ server: { host: '127.0.0.1', port: 0, open: false, proxy: { '/api': { target: `http://127.0.0.1:${backend.address().port}`, changeOrigin: true } } },
     define: { 'import.meta.env.VITE_API_BASE_URL': JSON.stringify(''), 'import.meta.env.VITE_FEATURE_NOTIFICATIONS': JSON.stringify('false') } });
   await vite.listen();
-  browser = await chromium.launch({ headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  browser = await chromium.launch({ headless: true, executablePath: process.argv[3]?.endsWith('.exe') ? process.argv[3] : undefined, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   page = await context.newPage(); page.setDefaultTimeout(30000);
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
@@ -72,6 +73,7 @@ try {
   const root = `http://127.0.0.1:${vite.httpServer.address().port}`;
   const visitAs = async (role) => {
     const token = createSession(users[role]); tokens.push(token);
+    await page.addInitScript(viewer => sessionStorage.setItem('test-viewer', viewer), users[role].funcional + ':' + role);
     await context.addCookies([{ name: SESSION_COOKIE, value: token, url: root }]);
     await page.goto(root + '/.pade-team-ui.local/index.html');
   };
@@ -131,7 +133,40 @@ try {
     return card;
   };
 
-  if (hierarchyOnly) {
+  if (consignadoOnly) {
+    const button = name => page.getByRole('button', { name, exact: true });
+    await visitAs('supervisor');
+    await page.getByRole('button', { name: /^Crédito concedido:.*Acumulado$/ }).click();
+    await button('Meu desempenho').click();
+    await page.locator('.pade-team__agency-head').first().waitFor();
+    await page.getByLabel('Meu indicador', { exact: true }).click();
+    await button('Expandir Crédito concedido').click();
+    const response = page.waitForResponse(r => r.url().includes('/api/pade/carteira?') && r.url().includes('indicator=280') && r.ok());
+    await page.getByRole('option', { name: 'Consignado', exact: true }).click();
+    const { production } = await (await response).json();
+    assert.equal(production?.indicator, 280);
+    assert.ok(production.monthlyReady && production.historyReady);
+    await button('Mostrar lojas no mapa').click();
+    const rail = page.locator('[data-production-store-status]');
+    for (const view of ['Acumulado', 'Mensal']) {
+      if (view === 'Mensal') await button(view).click();
+      assert.equal(await button(view).getAttribute('aria-pressed'), 'true');
+      await rail.waitFor();
+      await page.waitForFunction(() => {
+        const map = window.__padeMap;
+        const stores = map.getSource('region-overlay-lojas')?.serialize().data.features;
+        const badges = map.getSource('planner-priority-badges')?.serialize().data.features;
+        return stores?.length && stores.length === badges?.length &&
+          map.getLayoutProperty('planner-priority-badges-bg', 'visibility') === 'visible';
+      });
+      const counts = await rail.getByRole('button').evaluateAll(items => items.map(item => Number(item.getAttribute('aria-label').split(': ').at(-1))));
+      assert.equal(counts.length, 4);
+      assert.equal(counts[0], counts[1] + counts[2] + counts[3]);
+      assert.ok(counts[0] > 0);
+      console.log('Consignado', production.period, view, counts);
+    }
+    assert.deepEqual(errors, []);
+  } else if (hierarchyOnly) {
     for (const role of ['gerente_area', 'coordenador']) {
       const hierarchy = await getPadeHierarchy(users[role], {});
       const commercial = hierarchy.rows.find((row) => row.entityType === 3);

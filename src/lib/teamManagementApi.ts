@@ -118,11 +118,30 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await apiFetch(`${base}${path}`, init);
   const body = await response.json();
   if (!response.ok)
-    throw new Error(
+    throw Object.assign(new Error(
       body.detail || body.message || "Não foi possível carregar a equipe.",
-    );
+    ), { code: body.code });
   return body as T;
 }
+export type TeamAdmin = { funcional: string; nome: string; email: string | null };
+export const fetchTeamAdmins = (signal?: AbortSignal) =>
+  request<{ items: TeamAdmin[] }>("/administradores", { signal });
+export const removeTeamAdmin = (funcional: string) =>
+  request<{ funcional: string }>(`/administradores/${encodeURIComponent(funcional)}`, { method: "DELETE" });
+export async function lookupTeamAdmin(funcional: string): Promise<TeamAdmin | null> {
+  try {
+    return await request<TeamAdmin>(`/administradores/funcionario?funcional=${encodeURIComponent(funcional)}`);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "TEAM_EMPLOYEE_NOT_FOUND") return null;
+    throw error;
+  }
+}
+export const addTeamAdmin = (input: { funcional: string; manual?: Pick<TeamAdmin, "nome" | "email"> }) =>
+  request<TeamAdmin>("/administradores", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
 export const fetchTeam = (former: boolean, signal?: AbortSignal) =>
   request<TeamPage>(`?former=${former}`, { signal }).then((page) => ({
     ...page,

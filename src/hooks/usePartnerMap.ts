@@ -6,6 +6,8 @@ import type { SqlHierarchyFilter } from '@/data/commercialStructureMock';
 import { filterRegionMapPoints } from '@/data/regionMapPointsMock';
 import { fetchPartnerPoints, type PartnerKind, type PartnerPoint } from '@/lib/mapDataApi';
 import { buildAgencyCirclePaint } from '@/lib/agencyMarkerStyle';
+import { AGENCY_MARKER_BADGE_ICON_SIZE } from '@/lib/agencyMarkerBadge';
+import { setMarkerSourceData } from '@/lib/mapMarkerSources';
 import { multiplierColors } from '@/lib/markerColors';
 import { MANAGER_VISIT_HALO_RADIUS } from '@/lib/managerMarkerStyle';
 import { agencyMapPopupHoverOptions } from '@/components/AgencyInfoPopup';
@@ -21,11 +23,6 @@ const SOURCE = 'partner-network';
 const HALO = 'partner-highlight';
 const BADGES = 'partner-badges';
 const BADGE_SIZE = 64;
-
-// Mantém pelo menos 16 px de diâmetro para ler a letra na visão nacional.
-function partnerDiameter(unit: number): mapboxgl.ExpressionSpecification {
-  return ['interpolate', ['linear'], ['zoom'], 10, 16 / unit, 14, 22 / unit];
-}
 
 function badge(kind: PartnerKind, color: string) {
   const canvas = document.createElement('canvas');
@@ -77,13 +74,13 @@ export function usePartnerMap({ mapRef, version, styleUrl, hierarchy, codAg, mun
   otherSelection, onRouteToPoint }: Options) {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
-  const [levels, setLevels] = useState<PartnerKind[]>([]);
+  const [enabled, setEnabled] = useState(false);
+  const [levels, setLevels] = useState<PartnerKind[]>(partnerKinds);
   const [colorByMultiplier, setColorByMultiplier] = useState(false);
   const [hits, setHits] = useState<PartnerPoint[]>([]);
   const [index, setIndex] = useState(0);
   const [areaHidden, setAreaHidden] = useState(false);
   const [networkVisibility, setNetworkVisibility] = useState({ agencies: true, stores: true });
-  const enabled = levels.length > 0;
   // Pré-carrega o escopo autenticado. Abrir o menu ou ativar uma camada reutiliza a mesma consulta.
   const query = useQuery({
     queryKey: ['partner-map', user?.funcional, user?.role, user?.isAdmin, hierarchy, codAg],
@@ -98,7 +95,8 @@ export function usePartnerMap({ mapRef, version, styleUrl, hierarchy, codAg, mun
   }, [colorByMultiplier, query.data]);
   const available = useMemo(() => filterRegionMapPoints(query.data?.points ?? [], municipality, state),
     [query.data, municipality, state]);
-  const points = useMemo(() => available.filter(p => levels.includes(p.kind)), [available, levels]);
+  const points = useMemo(() => enabled ? available.filter(p => levels.includes(p.kind)) : [],
+    [enabled, available, levels]);
   const selected = points.includes(hits[index]) ? hits[index] : null;
   const area = selected?.codMult != null ? query.data?.areas?.[selected.codMult] : undefined;
   const network = selected?.codMult != null ? query.data?.networks?.[selected.codMult] : undefined;
@@ -127,7 +125,8 @@ export function usePartnerMap({ mapRef, version, styleUrl, hierarchy, codAg, mun
     };
     function draw() {
       if (!map || map.getLayer(PARTNER_LAYER)) return;
-      if (!map.getSource(SOURCE)) map.addSource(SOURCE, { type: 'geojson', data });
+      if (!map.getSource(SOURCE)) map.addSource(SOURCE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      setMarkerSourceData(map, map.getSource(SOURCE) as mapboxgl.GeoJSONSource, data);
       for (const [key, { kind, color }] of icons) {
         if (!map.hasImage(key)) map.addImage(key, badge(kind, color));
       }
@@ -136,10 +135,10 @@ export function usePartnerMap({ mapRef, version, styleUrl, hierarchy, codAg, mun
           'circle-opacity': 0.22, 'circle-stroke-width': 1.5, 'circle-stroke-color': ['get', 'color'] } });
       map.addLayer({ id: PARTNER_LAYER, type: 'circle', source: SOURCE,
         layout: { 'circle-sort-key': ['get', 'priority'] },
-        paint: { ...buildAgencyCirclePaint(styleUrl), 'circle-radius': partnerDiameter(2), 'circle-color': ['get', 'color'] } });
+        paint: { ...buildAgencyCirclePaint(styleUrl), 'circle-color': ['get', 'color'] } });
       map.addLayer({ id: BADGES, type: 'symbol', source: SOURCE,
         layout: { 'icon-image': ['get', 'icon'], 'symbol-sort-key': ['get', 'priority'],
-          'icon-size': partnerDiameter(BADGE_SIZE), 'icon-allow-overlap': true,
+          'icon-size': AGENCY_MARKER_BADGE_ICON_SIZE, 'icon-allow-overlap': true,
           'icon-ignore-placement': true, 'icon-pitch-alignment': 'viewport' } });
     }
     const click = (event: mapboxgl.MapLayerMouseEvent) => {
@@ -159,7 +158,9 @@ export function usePartnerMap({ mapRef, version, styleUrl, hierarchy, codAg, mun
       if (!point || hovered === point) return;
       hovered = point;
       map.getCanvas().style.cursor = 'pointer';
-      popup.setLngLat(point.lngLat).setDOMContent(hoverCard(point, pointColor(point))).addTo(map);
+      const geometry = event.features?.[0]?.geometry;
+      const anchor = geometry?.type === 'Point' ? geometry.coordinates as [number, number] : point.lngLat;
+      popup.setLngLat(anchor).setDOMContent(hoverCard(point, pointColor(point))).addTo(map);
     };
     const leave = () => {
       hovered = undefined;
@@ -180,7 +181,10 @@ export function usePartnerMap({ mapRef, version, styleUrl, hierarchy, codAg, mun
       map.off('mousemove', PARTNER_LAYER, move);
       map.off('mouseleave', PARTNER_LAYER, leave);
       for (const id of [BADGES, PARTNER_LAYER, HALO]) if (map.getLayer(id)) map.removeLayer(id);
-      if (map.getSource(SOURCE)) map.removeSource(SOURCE);
+      if (map.getSource(SOURCE)) {
+        setMarkerSourceData(map, map.getSource(SOURCE) as mapboxgl.GeoJSONSource, { type: 'FeatureCollection', features: [] });
+        map.removeSource(SOURCE);
+      }
       for (const key of icons.keys()) if (map.hasImage(key)) map.removeImage(key);
     };
   }, [mapRef, version, points, styleUrl, onRouteToPoint, pointColor]);
@@ -196,7 +200,7 @@ export function usePartnerMap({ mapRef, version, styleUrl, hierarchy, codAg, mun
     return () => { map.off('style.load', highlight); };
   }, [mapRef, version, points, styleUrl, selected, pointColor]);
 
-  return { open, setOpen, enabled, levels, setLevels, available, selected, index, setIndex, hits,
+  return { open, setOpen, enabled, setEnabled, levels, setLevels, available, selected, index, setIndex, hits,
     area, areaHidden, toggleArea: () => setAreaHidden(hidden => !hidden),
     network, networkVisibility, setNetworkVisibility,
     colorByMultiplier, setColorByMultiplier, pointColor,

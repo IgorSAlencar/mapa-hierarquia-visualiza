@@ -44,8 +44,22 @@ test('ritmo usa realizado mensal ate ontem e saldo pelos dias uteis restantes', 
   assert.equal(calculatePadePace(item(5, 100, 10).product.monthly, { ...calendar, elapsedBusinessDays: 0, remainingBusinessDays: 22 })?.status, 'not_started');
   assert.equal(calculatePadePace(item(6, null, null).product.monthly, calendar), null);
 });
-import { filterPortfolioAgencies, portfolioBadgeClassifications, portfolioStoreStatus } from './padePortfolioProduction.ts';
+import { filterPortfolioAgencies, formatPortfolioProduction, portfolioBadgeClassifications, portfolioStoreStatus } from './padePortfolioProduction.ts';
 import type { PadePortfolio, PadeStore } from './padeTeam.ts';
+
+test('carteira exibe o valor de cada indicador na unidade da produção por loja', () => {
+  for (const indicator of [272, 280, 356]) assert.match(formatPortfolioProduction(12345, indicator), /^R\$\s12\.345$/);
+  assert.equal(formatPortfolioProduction(1, 270), '1 conta');
+  assert.equal(formatPortfolioProduction(0, 270), '0 contas');
+  assert.equal(formatPortfolioProduction(1, 337), '1 cartão');
+  assert.equal(formatPortfolioProduction(2300, 337), '2.300 cartões');
+  for (const indicator of [400, 268, 354, 355, 358, 370, 375]) {
+    assert.equal(formatPortfolioProduction(1, indicator), '1 seguro');
+    assert.equal(formatPortfolioProduction(8, indicator), '8 seguros');
+  }
+  assert.equal(formatPortfolioProduction(null, 280), 'Dados indisponíveis');
+  assert.equal(formatPortfolioProduction(0, 75), 'Dados indisponíveis');
+});
 
 const productionStore = (id: string, monthly: number | null, accumulated: number | null, recentProduction: boolean | null): PadeStore => ({
   id, agencyId: '1', name: `Loja ${id}`, municipality: 'São Paulo', uf: 'SP', coordinates: null,

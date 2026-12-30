@@ -1,4 +1,6 @@
 import { Router } from "express";
+import { addTeamAdmin, listTeamAdmins, lookupTeamAdmin, removeTeamAdmin } from "../repositories/teamAdminRepository.js";
+import { revokeAdminSessions } from "../auth/sessionStore.js";
 import { getOwnSeats, getTeamSeat, updateTeamSeat, updateTeamSeats } from "../repositories/teamSeatRepository.js";
 import { ApiError, sendApiError } from "../domain/apiError.js";
 import { getTeamNetwork, getTeamNetworkDetails, getTeamPreview2027 } from "../repositories/teamNetworkRepository.js";
@@ -84,6 +86,20 @@ router.get(
   "/organograma/rede/:id/:kind",
   handle(async (req, res) => res.json(await getTeamNetworkDetails(req.user, req.params.id, req.params.kind))),
 );
+router.get("/administradores", handle(async (req, res) => {
+  res.json(await listTeamAdmins(req.user));
+}));
+router.get("/administradores/funcionario", handle(async (req, res) => {
+  res.json(await lookupTeamAdmin(req.user, req.query.funcional));
+}));
+router.post("/administradores", handle(async (req, res) => {
+  res.status(201).json(await addTeamAdmin(req.user, req.body?.funcional, req.body?.manual));
+}));
+router.delete("/administradores/:funcional", handle(async (req, res) => {
+  const removed = await removeTeamAdmin(req.user, req.params.funcional);
+  revokeAdminSessions(removed.funcional);
+  res.json(removed);
+}));
 router.get("/minhas-sedes", handle(async (req, res) => {
   res.json(await getOwnSeats(req.user));
 }));

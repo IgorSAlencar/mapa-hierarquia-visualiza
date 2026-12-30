@@ -23,6 +23,8 @@ export function getPointCoordinates(
   const feature = input as GeoJSON.Feature;
   const geom = feature?.geometry;
   if (geom?.type === 'Point') {
+    const { original_lng, original_lat } = feature.properties ?? {};
+    if (Number.isFinite(original_lng) && Number.isFinite(original_lat)) return [original_lng, original_lat];
     const c = geom.coordinates as [number, number];
     return [c[0], c[1]];
   }

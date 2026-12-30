@@ -2,10 +2,12 @@ import { useEffect, useRef, type RefObject } from 'react';
 import type mapboxgl from 'mapbox-gl';
 import { teamRouteMapBounds, teamRouteMapGeoJson, type TeamRouteMapState } from '@/lib/teamRouteMap';
 import { PLANNER_MARKER_COLORS } from '@/lib/plannerMarkerStyle';
+import { createRouteLineAnimation } from '@/lib/routeLineAnimation';
 
 const SOURCE = 'team-route-preview';
 const LINE = `${SOURCE}-line`, ENDPOINTS = `${SOURCE}-endpoints`, LABELS = `${SOURCE}-labels`;
 const LAYERS = [LINE, ENDPOINTS, LABELS];
+const routeAnimation = createRouteLineAnimation(SOURCE, LINE);
 const otherOverlay = (id: string) => !/^(region-overlay-lojas|selected-overlay-loja|planner-route-lojas|planner-selected-lojas|planner-priority-badges)/.test(id)
   && /^(region-overlay-|structure-|supervision-area-|supervisions-compare-|planner-|selected-overlay-|visit-route|team-now-|territory-)/.test(id);
 
@@ -44,10 +46,11 @@ export function useTeamRouteMap({ mapRef, version, state, onError }: {
       try {
         hideOriginals();
         const data = teamRouteMapGeoJson(current);
-        if (!map.getSource(SOURCE)) map.addSource(SOURCE, { type: 'geojson', data });
+        if (!map.getSource(SOURCE)) map.addSource(SOURCE, { type: 'geojson', lineMetrics: true, data });
         else (map.getSource(SOURCE) as mapboxgl.GeoJSONSource).setData(data);
         if (!map.getLayer(LINE)) map.addLayer({ id: LINE, type: 'line', source: SOURCE, slot: 'top', filter: ['==', ['get', 'kind'], 'route'],
           layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': PLANNER_MARKER_COLORS.route, 'line-width': 4, 'line-opacity': .95, 'line-emissive-strength': 1 } });
+        routeAnimation.sync(map, data);
         if (!map.getLayer(ENDPOINTS)) map.addLayer({ id: ENDPOINTS, type: 'circle', source: SOURCE, filter: ['==', ['get', 'kind'], 'endpoint'],
           paint: { 'circle-radius': 12, 'circle-color': PLANNER_MARKER_COLORS.endpoint, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2, 'circle-emissive-strength': 1 } });
         if (!map.getLayer(LABELS)) map.addLayer({ id: LABELS, type: 'symbol', source: SOURCE, filter: ['!=', ['get', 'kind'], 'route'],
@@ -73,6 +76,7 @@ export function useTeamRouteMap({ mapRef, version, state, onError }: {
     draw();
     return () => {
       disposed = true; drawRef.current = undefined;
+      routeAnimation.clear(map);
       map.off('styledata', hideOriginals); map.off('style.load', draw); map.off('render', idle);
       try {
         for (const id of [...LAYERS].reverse()) if (map.getLayer(id)) map.removeLayer(id);

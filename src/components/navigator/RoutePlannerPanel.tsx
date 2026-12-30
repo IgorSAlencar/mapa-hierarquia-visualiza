@@ -57,7 +57,8 @@ import {
 
 interface Props {
   onPlanTeam?: () => void;
-  onGenerateOpportunities?: () => void;
+  journeyComplete: boolean;
+  onJourneyCompleteChange: (complete: boolean) => void;
   onBack: () => void;
   onClose: () => void;
   onRouteChange: (route: VisitRoute | null, options?: { resultsPanelExpanded?: boolean; resetManualOrder?: boolean }) => void;
@@ -183,7 +184,8 @@ function timeToMinutes(value: string): number {
 
 const RoutePlannerPanel: React.FC<Props> = ({
   onPlanTeam,
-  onGenerateOpportunities,
+  journeyComplete,
+  onJourneyCompleteChange,
   onBack,
   onClose,
   onRouteChange,
@@ -217,7 +219,6 @@ const RoutePlannerPanel: React.FC<Props> = ({
   });
   const [startTime, setStartTime] = useState(DEFAULT_ROUTE_START_TIME);
   const [agencies, setAgencies] = useState<RegionMapPoint[]>([]);
-  const [journeyComplete, setJourneyComplete] = useState(false);
   const [journeyStartScreen, setJourneyStartScreen] = useState<RoutePlanningScreen>(0);
   const [resultsMinimized, setResultsMinimized] = useState(true);
   const [entryEmphasis, setEntryEmphasis] = useState<'suggestion' | 'restore' | null>(null);
@@ -731,7 +732,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
     onRouteReviewOpenChange(false);
     onRouteChange(null);
     setJourneyStartScreen(screen);
-    setJourneyComplete(false);
+    onJourneyCompleteChange(false);
   };
   const optimize = () => {
     if (!originCoordinates) return;
@@ -1105,7 +1106,6 @@ const RoutePlannerPanel: React.FC<Props> = ({
       onDestinationClear?.();
       onTerritoryRadiusChange?.(radiusKm);
     }} headerDragProps={headerDragProps} onComplete={(result) => {
-      onGenerateOpportunities?.();
       setOriginId(result.originId);
       setDestination(result.destination);
       setPlanningPriority(result.priority);
@@ -1113,7 +1113,7 @@ const RoutePlannerPanel: React.FC<Props> = ({
       setTerritoryRadiusKm(result.territoryRadiusKm);
       setJourneyStartScreen(0);
       setResultsMinimized(true);
-      setJourneyComplete(true);
+      onJourneyCompleteChange(true);
     }} /></div>;
   }
 

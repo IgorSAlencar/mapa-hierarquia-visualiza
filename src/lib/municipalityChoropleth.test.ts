@@ -6,7 +6,24 @@ import {
   municipalityCodeFromProperties,
   normalizeMunicipalityCode,
   productionQuantileClass,
+  productionNavigationScope,
 } from './municipalityChoropleth.ts';
+
+test('identifica a UF única pelas lojas da carteira, mesmo com outras UFs no catálogo do IBGE', () => {
+  const sp = { uf: 'SP', storeCount: 8, municipalityCount: 645 };
+  const rj = { uf: 'RJ', storeCount: 0, municipalityCount: 92 };
+  const scope = productionNavigationScope({ universeByUf: [sp, rj], rows: [], municipalityCodes: ['3550308'] });
+  assert.equal(scope.singleUf, 'SP');
+  assert.ok(scope.allowsState('SP'));
+  assert.ok(!scope.allowsState('RJ'));
+  assert.ok(scope.allowsMunicipality('3550308'));
+  assert.ok(!scope.allowsMunicipality('3509502'));
+  assert.ok(!scope.allowsMunicipality('3304557'));
+  assert.equal(productionNavigationScope({ universeByUf: [sp, { ...rj, storeCount: 1 }], rows: [] }).singleUf, null);
+  assert.equal(productionNavigationScope({ universeByUf: [rj], rows: [] }).singleUf, null);
+  assert.equal(productionNavigationScope(null).singleUf, null);
+  assert.ok(!productionNavigationScope(null).allowsState('SP'));
+});
 
 test('normaliza e resolve códigos municipais sem usar o nome', () => {
   assert.equal(normalizeMunicipalityCode('3550308'), '3550308');

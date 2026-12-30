@@ -10,6 +10,18 @@ e cinzas da guideline do projeto, com cores secundárias para as situações.
   e Ger. Comercial III, com quantidade de pessoas e indicação de ausências.
   Ao selecionar um Ger. Comercial III, a tabela detalha sua equipe diretamente,
   sem cartões individuais de Ger. Comercial.
+- **Administradores** abre ao clicar no avatar de uma conta administradora,
+  no rodapé da barra lateral ou no topo da página pelo celular. A lista permite
+  buscar por nome, funcional ou e-mail. Para conceder acesso, selecione
+  **Adicionar administrador**, informe o código funcional e clique em
+  **Consultar**. Se a funcional não existir no MESU, o formulário se expande
+  para preencher o nome completo e, opcionalmente, o e-mail. Confira a pessoa
+  antes de clicar em **Confirmar cadastro**.
+  O perfil passa a valer no próximo login. A opção **Minha jornada e agência sede**
+  aparece no rodapé do painel quando o administrador possui vínculo gerencial
+  ativo. Para os demais perfis, o avatar continua abrindo a jornada diretamente.
+  Para revogar o acesso de outra pessoa, clique em **Remover**, confira os dados
+  e confirme em **Remover acesso**. É possível cancelar antes da confirmação.
 - A tabela da **Visão geral** reúne a listagem da equipe com pesquisa por nome,
   matrícula ou região, filtros de cargo/situação e paginação. A região aparece
   abaixo do nome, sem repetir cargo e funcional ou manter uma coluna de região
@@ -263,11 +275,35 @@ Nome/matrícula do autor vêm da sessão, nunca do formulário.
 Uma chave estrangeira composta também impede que uma situação seja vinculada
 à matrícula de outra pessoa, mesmo em uma inserção SQL fora da API.
 
+## Cadastro de administradores
+
+O servidor confere o perfil da sessão e a permanência de quem opera em
+`TESTE.dbo.users_map` com `ROLE = 'admin'`. A busca por `COD_FUNC` usa
+`MESU..FUNCIONARIOS` com as colunas do script local
+`create_table/25_identificacao_funcionarios_local.sql`. A confirmação relê
+`COD_FUNC`, `NOME_FUNC` e `E_MAIL` e grava esses dados em `COD_FUNC`,
+`NOME_FUNC` e `EMAIL_FUNC`. O e-mail pode ser nulo. A API só aceita dados
+manuais se a funcional continuar ausente no MESU durante a confirmação.
+O cadastro manual grava o acesso em `TESTE.dbo.users_map` com perfil
+`admin`, sem criar ou alterar funcionários no MESU. Códigos equivalentes
+com zeros à esquerda são tratados como a mesma pessoa, conforme o login.
+A inclusão e o registro de quem concedeu o acesso em
+`TESTE.dbo.AUTH_LOGS_MAPA` (ação `ADMIN_GRANTED`) ocorrem na mesma transação.
+A remoção exclui somente a entrada de administrador em `users_map`, registra
+`ADMIN_REVOKED` e encerra as sessões administrativas dessa funcional no servidor.
+O cadastro em `MESU..FUNCIONARIOS` e os vínculos da equipe permanecem intactos.
+O sistema bloqueia a remoção do próprio acesso.
+
 ## API
 
 | Método e rota | Comportamento |
 | --- | --- |
 | `GET /api/gestao-equipe` | Vínculos atuais autorizados, situação e programações |
+| `GET /api/gestao-equipe/administradores` | Lista de administradores |
+| `GET /api/gestao-equipe/administradores/funcionario?funcional=1234567` | Consulta antes da concessão de acesso |
+| `POST /api/gestao-equipe/administradores` | Cadastro pelo corpo `{"funcional":"1234567"}` |
+| `POST /api/gestao-equipe/administradores` (funcional ausente no MESU) | Cadastro manual com `{"funcional":"1234567","manual":{"nome":"Ana Lima","email":"ana@example.test"}}` |
+| `DELETE /api/gestao-equipe/administradores/:funcional` | Revoga o acesso administrativo de outra pessoa |
 | `GET /api/gestao-equipe?former=true` | Inclui vínculos encerrados autorizados |
 | `GET /api/gestao-equipe/exportacao?former=false` | Dados e registros autorizados para exportação |
 | `GET /api/gestao-equipe/retorno-previsto?fim=YYYY-MM-DD` | Próximo dia útil do calendário corporativo; exige autenticação |

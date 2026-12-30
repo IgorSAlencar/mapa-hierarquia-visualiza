@@ -59,13 +59,13 @@ export default function AgencyRadiusTool({ center, mapRef, version, hierarchy, s
     };
   }, [enabled, mapRef]);
 
-  return <div className="border-t border-slate-100 px-3 py-2">
+  return <div className="border-t border-slate-100">
     <button type="button" aria-pressed={enabled} onClick={() => setEnabled(value => !value)}
-      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-50 aria-pressed:bg-blue-50">
-      <Radius aria-hidden className="h-4 w-4" /> Lojas no raio
+      className="flex w-full items-center gap-2 px-3 py-2 text-[11px] font-medium text-blue-800 hover:bg-blue-50 aria-pressed:bg-blue-50">
+      <Radius aria-hidden className="h-3.5 w-3.5" /> Lojas no raio
       <span aria-hidden className="ml-auto text-[11px]">{enabled ? 'Ocultar' : 'Exibir'}</span>
     </button>
-    {enabled && <div className="mt-2 px-2 text-xs text-slate-600">
+    {enabled && <div className="px-3 py-2 text-xs text-slate-600">
       <div className="flex justify-between">
         <span>Em linha reta</span>
         <strong className="tabular-nums text-blue-800">{radiusKm} km</strong>

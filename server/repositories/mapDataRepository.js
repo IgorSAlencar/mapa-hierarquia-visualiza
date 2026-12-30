@@ -20,7 +20,7 @@ import {
 
 let optionalProductionColumnsCache = null;
 
-async function sourceProductionMetricSql(metricId, indicatorAlias = 'A', consortiumAlias = 'E') {
+export async function sourceProductionMetricSql(metricId, indicatorAlias = 'A', consortiumAlias = 'E') {
   if (!['qtdSuper', 'qtdSegDebito', 'segTotal'].includes(metricId)) {
     return productionMetricSql(metricId, indicatorAlias, consortiumAlias);
   }
@@ -155,6 +155,8 @@ function agencyPointsSql({ topSql = '', bboxSql = '', hierarchySql = '', authSql
 export async function fetchAgencyDetail({ codAg, user = null }) {
   const request = pool.request();
   request.input('agencyDetailCodAg', String(codAg).trim());
+  const activeStorePeriod = previousTerritoryPeriod();
+  const activeStoreJoin = activeRetailStoreJoin(request, user, activeStorePeriod);
   const authSql = accessScopeExistsForEntity(
     request,
     user,
@@ -166,6 +168,8 @@ export async function fetchAgencyDetail({ codAg, user = null }) {
     SELECT TOP (1)
       LTRIM(RTRIM(CAST(agency.COD_AG AS NVARCHAR(50)))) AS COD_AG,
       agency.NOME_AG,
+      linked.qtdLojas,
+      ${activeStoreCountSql},
       hierarchy.CHAVE_SUPERVISAO,
       hierarchy.DESC_SUPERVISAO,
       supervisor.NOME_FUNC AS SUPERVISOR_NOME_FUNC,
@@ -179,6 +183,14 @@ export async function fetchAgencyDetail({ codAg, user = null }) {
       areaManager.NOME_FUNC AS GERENTE_AREA_NOME_FUNC,
       areaManager.GUERRA_FUNC AS GERENTE_AREA_GUERRA_FUNC
     FROM TESTE..TB_COORD_AG_IGOR AS agency
+    OUTER APPLY (
+      SELECT ${linkedStoreCountsSql(true)}
+      FROM MESU..CONS_DISTRIBUICAO_ENTIDADES AS ent
+      JOIN DATALAKE..DL_BRADESCO_EXPRESSO AS store
+        ON TRY_CONVERT(bigint, store.COD_AG_LOJA) = TRY_CONVERT(bigint, ent.COD_AG)
+      ${activeStoreJoin}
+      WHERE TRY_CONVERT(bigint, ent.COD_AG) = TRY_CONVERT(bigint, agency.COD_AG)
+    ) AS linked
     OUTER APPLY (
       SELECT TOP (1)
         ent.CHAVE_SUPERVISAO,
@@ -201,10 +213,23 @@ export async function fetchAgencyDetail({ codAg, user = null }) {
       ${authSql}
   `);
 
-  return result.recordset[0] ?? null;
+  const row = result.recordset[0];
+  return row ? { ...row, activeStorePeriod } : null;
 }
 
-// Critério comum aos cards de supervisão e da rede de parceiros.
+// Sem carga na competência, a quantidade de ativas é desconhecida, inclusive em agências sem lojas.
+const activeStoreCountSql = `CASE WHEN EXISTS (
+  SELECT 1 FROM DATAWAREHOUSE..TB_INDICADORES_BE WHERE PERIODO = @activeStorePeriod
+) THEN linked.qtdLojasAtivas END AS qtdLojasAtivas`;
+
+function linkedStoreCountsSql(includeActive) {
+  const key = 'LTRIM(RTRIM(CONVERT(NVARCHAR(100), store.CHAVE_LOJA)))';
+  return `COUNT(DISTINCT ${key}) AS qtdLojas
+    ${includeActive ? `, COUNT(DISTINCT CASE WHEN indicator.CHAVE_LOJA IS NOT NULL
+      THEN ${key} END) AS qtdLojasAtivas` : ''}`;
+}
+
+// Critério comum aos cards de agência, supervisão e rede de parceiros.
 function activeRetailStoreJoin(request, user, period) {
   request.input('activeStorePeriod', period);
   return `
@@ -780,9 +805,7 @@ export async function fetchCommercialSeatDetail({ commercialLevel, chaveEntidade
       parentInfo.superiorAcimaNomeGuerra,
       ISNULL(linked.qtdAgencias, 0) AS qtdAgencias,
       ISNULL(linked.qtdLojas, 0) AS qtdLojas
-      ${activeStorePeriod ? `, CASE WHEN EXISTS (
-        SELECT 1 FROM DATAWAREHOUSE..TB_INDICADORES_BE WHERE PERIODO = @activeStorePeriod
-      ) THEN linked.qtdLojasAtivas END AS qtdLojasAtivas` : ''}
+      ${activeStorePeriod ? `, ${activeStoreCountSql}` : ''}
     FROM TESTE..${config.table} AS person
     ${isSupervisor ? 'LEFT JOIN MESU..FUNCIONARIOS AS employee ON employee.COD_FUNC = person.COD_FUNC' : ''}
     OUTER APPLY (
@@ -795,9 +818,7 @@ export async function fetchCommercialSeatDetail({ commercialLevel, chaveEntidade
     OUTER APPLY (
       SELECT
         COUNT(DISTINCT TRY_CONVERT(bigint, ent.COD_AG)) AS qtdAgencias,
-        COUNT(DISTINCT LTRIM(RTRIM(CONVERT(NVARCHAR(100), store.CHAVE_LOJA)))) AS qtdLojas
-        ${activeStorePeriod ? `, COUNT(DISTINCT CASE WHEN indicator.CHAVE_LOJA IS NOT NULL
-          THEN LTRIM(RTRIM(CONVERT(NVARCHAR(100), store.CHAVE_LOJA))) END) AS qtdLojasAtivas` : ''}
+        ${linkedStoreCountsSql(isSupervisor)}
       FROM MESU..CONS_DISTRIBUICAO_ENTIDADES AS ent
       LEFT JOIN DATALAKE..DL_BRADESCO_EXPRESSO AS store
         ON TRY_CONVERT(bigint, store.COD_AG_LOJA) = TRY_CONVERT(bigint, ent.COD_AG)
@@ -1012,12 +1033,17 @@ async function fetchProductionHeatmapRowsFromCache({ metricId, period, user }) {
     ) AS ibge
       ON ibge.uf = stores.uf
     ORDER BY COALESCE(stores.uf, ibge.uf);
+
+    SELECT DISTINCT municipalityCode
+    FROM #ProductionHeatmapCacheBase
+    WHERE LEN(municipalityCode) = 7 AND municipalityCode NOT LIKE '%[^0-9]%';
   `);
 
   return {
     rows: result.recordsets?.[0] ?? [],
     summary: result.recordsets?.[1]?.[0] ?? null,
     universeByUf: result.recordsets?.[2] ?? [],
+    municipalities: result.recordsets?.[3] ?? [],
   };
 }
 
@@ -1162,12 +1188,15 @@ async function fetchProductionHeatmapRowsFromSource({ metricId, period, user }) 
     ) AS ibge
       ON ibge.uf = stores.uf
     ORDER BY COALESCE(stores.uf, ibge.uf);
+
+    SELECT municipalityCode FROM #HeatmapMunicipalityUniverse WHERE storeCount > 0;
   `);
 
   return {
     rows: result.recordsets?.[0] ?? [],
     summary: result.recordsets?.[1]?.[0] ?? null,
     universeByUf: result.recordsets?.[2] ?? [],
+    municipalities: result.recordsets?.[3] ?? [],
   };
 }
 

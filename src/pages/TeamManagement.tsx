@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { SelectField } from "@/components/ui/select-field";
 import TeamCalendar from "@/components/TeamCalendar";
 import TeamSeatEditor from "@/components/TeamSeatEditor";
+import TeamAdminDialog from "@/components/TeamAdminDialog";
 import TeamSeatsDialog from "@/components/TeamSeatsDialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -30,6 +31,7 @@ import {
   PencilLine,
   RefreshCw,
   Search,
+  Settings,
   ShieldCheck,
   UserRound,
   Users,
@@ -722,6 +724,9 @@ function MemberDetail({
 export default function TeamManagement() {
   const { user } = useAuth();
   const isCommercialManager = !user.isAdmin && user.role === "supervisor";
+  const canConfigure = user.isAdmin && user.role === "admin";
+  const accountLabel = canConfigure ? "Configurações de administradores" : "Minha jornada e agência sede";
+  const [adminOpen, setAdminOpen] = useState(false);
   const client = useQueryClient();
   const [view, setView] = useState<View>("overview");
   const [compact, setCompact] = useState(true);
@@ -761,14 +766,20 @@ export default function TeamManagement() {
       ),
     [query.data, former],
   );
+  const isOwnActiveLink = (member: TeamMember) => !member.endedAt && member.employeeId === Number(user.funcional);
+  // A consulta de vínculos anteriores também inclui os ativos, antes dos filtros da tabela.
+  const adminLinks = canConfigure ? query.data?.items.filter(isOwnActiveLink) ?? [] : [];
+  const openLinks = (links: TeamMember[]) => {
+    if (links.length === 1) setSelected(links[0].id);
+    else if (links.length > 1) setOwnLinks(links);
+  };
   const openAccount = async () => {
     setOpeningAccount(true);
     try {
       // Resolve the signed-in employee independently of table filters and historical records.
       const active = former || !query.data ? (await fetchTeam(false)).items : members;
-      const own = active.filter(m => !m.endedAt && m.employeeId === Number(user.funcional));
-      if (own.length === 1) setSelected(own[0].id);
-      else if (own.length > 1) setOwnLinks(own);
+      const own = active.filter(isOwnActiveLink);
+      if (own.length) openLinks(own);
       else toast.info("Sua conta não possui vínculo gerencial ativo para alterar a sede.");
     } catch {
       toast.error("Não foi possível consultar sua sede. Tente novamente.");
@@ -1057,15 +1068,16 @@ export default function TeamManagement() {
             </button>
           ))}
         </nav>
-        <div className="tm-sidebar-bottom">
+        <div className={`tm-sidebar-bottom${canConfigure ? " tm-sidebar-bottom--admin" : ""}`}>
           <Link to="/" className="tm-back" title="Voltar ao mapa">
             <ArrowLeft size={17} />
             Voltar ao mapa
           </Link>
-          <button type="button" className="tm-account" onClick={openAccount} disabled={openingAccount}
-            aria-haspopup="dialog" aria-label="Minha jornada e agência sede" title="Minha jornada e agência sede">
+          <button type="button" className="tm-account" onClick={canConfigure ? () => setAdminOpen(true) : openAccount} disabled={openingAccount}
+            aria-haspopup="dialog" aria-label={accountLabel} title={accountLabel}>
             <span className="tm-avatar tm-avatar--small">
               {openingAccount ? <Loader2 className="animate-spin" size={16}/> : initials(user.nome)}
+              {canConfigure && <Settings className="tm-account-settings" size={17} aria-hidden />}
             </span>
             <span className="tm-account-copy">
               <strong>{user.nome}</strong>
@@ -1624,6 +1636,8 @@ export default function TeamManagement() {
           onSaved={onMemberSaved}
         />
       )}
+      {canConfigure && adminOpen && <TeamAdminDialog actor={user.funcional} onClose={() => setAdminOpen(false)}
+        onJourney={adminLinks.length ? () => { setAdminOpen(false); openLinks(adminLinks); } : undefined} />}
       {seatMembers && <TeamSeatsDialog members={seatMembers} onClose={() => setSeatMembers(null)}/>}
       <Dialog open={ownLinks.length > 0} onOpenChange={open => { if (!open) setOwnLinks([]); }}>
         <DialogContent className="tm-detail">

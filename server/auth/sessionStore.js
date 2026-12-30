@@ -52,6 +52,12 @@ function destroySession(token) {
   if (token) sessions.delete(token);
 }
 
+export function revokeAdminSessions(funcional) {
+  for (const [token, { user }] of sessions) {
+    if (user.isAdmin && Number(user.funcional) === Number(funcional)) sessions.delete(token);
+  }
+}
+
 function setSessionCookie(res, token) {
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,

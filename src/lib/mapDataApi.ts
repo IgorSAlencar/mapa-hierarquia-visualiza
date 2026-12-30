@@ -151,6 +151,8 @@ export interface ProductionHeatmapData {
   rows: ProductionHeatmapRow[];
   /** Totais do território por UF (todas as lojas/municípios, não só com produção). */
   universeByUf?: ProductionHeatmapUniverseByUf[];
+  /** Municípios com lojas da carteira, inclusive sem produção no período. */
+  municipalityCodes?: string[];
   summary: {
     value: number;
     producingStores: number;
@@ -305,6 +307,9 @@ export interface AgencyHierarchyItem {
 export interface AgencyDetail {
   codAg: string | null;
   agencyName: string | null;
+  storeCount: number;
+  activeStoreCount: number | null;
+  activeStorePeriod: number;
   hierarchy: AgencyHierarchyItem[];
 }
 

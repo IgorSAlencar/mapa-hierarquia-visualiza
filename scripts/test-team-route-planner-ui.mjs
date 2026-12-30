@@ -54,6 +54,7 @@ try {
     window.collectRouteSurfaces = () => collectExpressinhoObstacles(document.querySelector('[data-map-workspace]'), null);
     const noop = () => {};
     function IndividualPlannerHarness() {
+      const [complete,setComplete] = useState(false);
       const [generation,setGeneration] = useState(0), [origin,setOrigin] = useState(null), [destination,setDestination] = useState(null);
       const [points,setPoints] = useState([]), [loading,setLoading] = useState(false), [review,setReview] = useState(false);
       const endpoints = useMemo(() => origin && destination ? {origin,destination} : null, [origin,destination]);
@@ -61,7 +62,7 @@ try {
       return <div data-map-workspace style={{height:'100vh',position:'relative'}}><MapComponent mapMarkers={markers}
         plannerMode plannerGenerationTick={generation} plannerAgencyFocus={focus} plannerRouteAgencies={endpoints}
         onPlannerStoresChange={setPoints} onPlannerStoresLoadingChange={setLoading}
-        navigatorOverlays={<RoutePlannerPanel onGenerateOpportunities={()=>setGeneration(tick=>tick+1)}
+        navigatorOverlays={<RoutePlannerPanel journeyComplete={complete} onJourneyCompleteChange={done=>{setComplete(done); if(done) setGeneration(tick=>tick+1);}}
           onBack={noop} onClose={noop} onRouteChange={noop} onAgencyFocus={setOrigin} onDestinationAgencyFocus={setDestination}
           routeReviewOpen={review} onRouteReviewOpenChange={setReview} plannerStores={points} plannerStoresLoading={loading}
           territory={null} shellStyle={{position:'absolute',top:160,left:16,zIndex:30,pointerEvents:'auto'}} />}
@@ -348,6 +349,9 @@ try {
   }
   // Gerar oportunidades limpa as camadas gerais, preservando o percurso e suas lojas.
   await page.goto(`${root}?role=supervisor&mode=individual`);
+  await page.getByRole('button', { name: 'Começar', exact: true }).waitFor();
+  const meshToggle = page.getByRole('button', { name: /malha de municípios/i });
+  assert.equal(await meshToggle.count(), 0);
   assert.equal(await page.locator('.route-planning-journey .expressinho-portrait').count(), 0);
   await page.getByRole('button', { name: 'Começar', exact: true }).click();
   await page.getByRole('button', { name: 'Continuar', exact: true }).click();
@@ -364,6 +368,7 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-tutorial="map-stores-toggle"]')?.getAttribute('aria-pressed') === 'true');
   await page.getByRole('button', { name: 'Gerar oportunidades', exact: true }).click();
   await page.locator('[data-route-planner-summary-dock]').waitFor();
+  assert.equal(await meshToggle.count(), 0);
   assert.equal(await page.evaluate(() => {
     const r=document.querySelector('[data-route-planner-summary-dock]').getBoundingClientRect(),w=document.querySelector('[data-map-workspace]').getBoundingClientRect();
     return window.collectRouteSurfaces().some(rect=>Math.abs(rect.left-(r.left-w.left))<.5&&Math.abs(rect.right-(r.right-w.left))<.5&&Math.abs(rect.top-(r.top-w.top))<.5);

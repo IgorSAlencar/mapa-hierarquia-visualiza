@@ -162,6 +162,11 @@ function agencyMapPoints(rows) {
     .filter(Boolean);
 }
 
+function numberOrNull(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
+}
+
 export async function getAgencyDetail(codAg, user) {
   const row = await fetchAgencyDetail({ codAg, user });
   if (!row) return null;
@@ -198,6 +203,9 @@ export async function getAgencyDetail(codAg, user) {
   return {
     codAg: normalizeCodAg(row.COD_AG),
     agencyName: normalizeText(row.NOME_AG),
+    storeCount: Math.max(0, numberOrNull(row.qtdLojas) ?? 0),
+    activeStoreCount: row.qtdLojasAtivas == null ? null : numberOrNull(row.qtdLojasAtivas),
+    activeStorePeriod: row.activeStorePeriod,
     hierarchy,
   };
 }
@@ -393,6 +401,7 @@ export async function getProductionHeatmap({ metricId, period, user, now = new D
     period: numericPeriod,
     rows,
     universeByUf,
+    municipalityCodes: result.municipalities.map(row => normalizeMunicipalityCode(row.municipalityCode)).filter(Boolean),
     summary: {
       value: Number(rawSummary.value) || 0,
       producingStores: Math.max(0, Number(rawSummary.producingStores) || 0),
@@ -647,11 +656,6 @@ export async function getCommercialSeatMapPoints({ hierarchy = null, user = null
 export async function getCommercialSeatDetail(commercialLevel, chaveEntidade, user) {
   const row = await fetchCommercialSeatDetail({ commercialLevel, chaveEntidade, user });
   if (!row) return null;
-
-  const numberOrNull = (value) => {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-  };
 
   return {
     commercialLevel: normalizeText(row.commercialLevel),

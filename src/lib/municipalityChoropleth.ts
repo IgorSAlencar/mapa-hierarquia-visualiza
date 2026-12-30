@@ -1,5 +1,19 @@
 import type { MunicipalityProductivityRow } from '@/lib/expressoRegionMock';
-import type { ProductionHeatmapRow } from '@/lib/mapDataApi';
+import type { ProductionHeatmapData, ProductionHeatmapRow } from '@/lib/mapDataApi';
+
+/** O universo inclui UFs do IBGE sem lojas. A produção do mês pode cobrir só parte da carteira. */
+export function productionNavigationScope(data: Pick<ProductionHeatmapData, 'universeByUf' | 'municipalityCodes' | 'rows'> | null) {
+  const ufs = new Set((data?.universeByUf ?? []).filter(row => row.storeCount > 0).map(row => row.uf.trim().toUpperCase()));
+  const codes = new Set(data?.municipalityCodes ?? data?.rows.map(row => row.municipalityCode) ?? []);
+  const [uf] = ufs;
+  return {
+    singleUf: ufs.size === 1 && /^[A-Z]{2}$/.test(uf) ? uf : null,
+    allowsState: (state: string | null) => !!state && ufs.has(state),
+    allowsMunicipality: (code: string | null) => !!code && codes.has(code),
+  };
+}
+
+export type ProductionNavigationScope = ReturnType<typeof productionNavigationScope>;
 
 export const PRODUCTION_HEATMAP_COLORS = [
   '#c8dcf0',

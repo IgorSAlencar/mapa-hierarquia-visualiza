@@ -92,6 +92,27 @@ function formatCompactValue(value: number, unit: ProductionHeatmapUnit): string 
   return Math.round(value).toLocaleString('pt-BR');
 }
 
+export function ProductionMetricSummary({ metric, value, inline = false }: {
+  metric: ProductionHeatmapMetric;
+  value: number;
+  inline?: boolean;
+}) {
+  const showQuantity = metric.productKey && metric.unit === 'quantity';
+  return (
+    <dl className={`flex min-w-0 gap-x-2 gap-y-1 rounded-xl border border-teal-200/80 bg-teal-50 px-2.5 py-2 shadow-sm ${
+      inline ? 'flex-wrap items-center justify-between' : 'flex-col justify-center'
+    }`}>
+      <dt className="flex items-center gap-1.5 text-[13px] font-semibold leading-tight text-teal-800 max-[380px]:text-xs">
+        <BarChart3 className="h-3.5 w-3.5 shrink-0 text-teal-600" aria-hidden />
+        <span>{metric.label}{showQuantity ? ' (QTD)' : ''}</span>
+      </dt>
+      <dd className="text-lg font-semibold leading-tight tabular-nums tracking-tight text-slate-900 [overflow-wrap:anywhere] max-[380px]:text-[15px]">
+        {formatHeatmapValue(value, metric.unit)}
+      </dd>
+    </dl>
+  );
+}
+
 /** Card de totais — renderizado ao lado do dock de zoom no mapa. */
 export function ProductionHeatmapTotalsCard({
   summary,
@@ -121,34 +142,10 @@ export function ProductionHeatmapTotalsCard({
   return (
     <aside
       data-tutorial="production-summary"
-      className="pointer-events-auto w-[min(260px,calc(100vw-7rem))] rounded-2xl border border-slate-200 bg-white p-2 font-sans text-slate-700 shadow-lg shadow-slate-900/15"
+      className="pointer-events-auto w-[min(260px,calc(100vw-6.25rem))] rounded-2xl border border-slate-200 bg-white p-2 font-sans text-slate-700 shadow-lg shadow-slate-900/15 max-[780px]:mt-16"
       aria-label="Totais de produção"
     >
-      <div className="rounded-xl border border-teal-200/80 bg-teal-50 px-3 py-2.5 shadow-sm">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white text-teal-700 shadow-sm">
-              <BarChart3 className="h-3.5 w-3.5" aria-hidden />
-            </span>
-            <div className="min-w-0">
-              <p className="text-[8px] font-semibold uppercase tracking-wide text-teal-700">
-                Produto
-              </p>
-              <p className="truncate text-[11px] font-semibold text-slate-800">
-                {metric.shortLabel || metric.label || 'Produção'}
-              </p>
-            </div>
-          </div>
-          <div className="min-w-0 text-right">
-            <p className="text-[8px] font-semibold uppercase tracking-wide text-teal-700">
-              Produção
-            </p>
-            <p className="truncate text-sm font-bold tabular-nums text-slate-900">
-              {formatHeatmapValue(summary.value, metric.unit)}
-            </p>
-          </div>
-        </div>
-      </div>
+      <ProductionMetricSummary metric={metric} value={summary.value} />
 
       <div className="mt-1.5 grid grid-cols-2 gap-1.5">
         <button
@@ -203,7 +200,7 @@ export function ProductionHeatmapTotalsCard({
         >
           <span className="flex items-center justify-between gap-1">
             <span className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wide text-slate-600">
-              <MapPinned className="h-3 w-3 shrink-0" aria-hidden />
+              <MapPinned className="h-3 w-3 shrink-0 max-[370px]:hidden" aria-hidden />
               Municípios
             </span>
             <span className="rounded bg-slate-100 px-1 py-0.5 text-[8px] font-semibold tabular-nums text-slate-600">
@@ -394,13 +391,13 @@ const ProductionHeatmapPanel: React.FC<ProductionHeatmapPanelProps> = ({
 
   return (
     <>
-      <h2 className={`${mapCenter} top-28 flex max-w-[calc(100%-2rem)] items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-800 shadow-md lg:top-4`}>
+      <h2 className={`${mapCenter} top-28 flex max-w-[calc(100%-2rem)] items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-800 shadow-md max-[780px]:-ml-[33px] max-[780px]:max-w-[calc(100%-6.25rem)] lg:top-4`}>
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-600 text-white shadow-sm shadow-sky-300">
           <MapPinned className="h-4 w-4" aria-hidden />
         </span>
         <span className="min-w-0">
           <span className="block text-sm font-semibold leading-tight">Mapa de produção</span>
-          <span className="mt-0.5 block text-xs font-medium leading-tight text-slate-600">{contextLabel}</span>
+          <span className="mt-0.5 block truncate text-xs font-medium leading-tight text-slate-600" title={contextLabel}>{contextLabel}</span>
         </span>
       </h2>
 

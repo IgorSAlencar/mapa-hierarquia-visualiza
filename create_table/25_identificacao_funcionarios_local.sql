@@ -1,0 +1,45 @@
+-- Ambiente de teste local. Executar após 23_funcionarios_local.sql.
+SET NOCOUNT ON;
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+
+IF COL_LENGTH('MESU.dbo.FUNCIONARIOS', 'NOME_FUNC') IS NULL
+    ALTER TABLE MESU.dbo.FUNCIONARIOS ADD NOME_FUNC NVARCHAR(200) NULL;
+IF COL_LENGTH('MESU.dbo.FUNCIONARIOS', 'E_MAIL') IS NULL
+    ALTER TABLE MESU.dbo.FUNCIONARIOS ADD E_MAIL NVARCHAR(150) NULL;
+IF COL_LENGTH('MESU.dbo.FUNCIONARIOS', 'NASC') IS NULL
+BEGIN
+    ALTER TABLE MESU.dbo.FUNCIONARIOS ADD NASC DATE NULL;
+
+    -- Exemplos fictícios somente ao criar a coluna. Preserva inclusive os nulos nas reexecuções.
+    EXEC(N'UPDATE MESU.dbo.FUNCIONARIOS
+           SET NASC = DATEADD(day, -(COD_FUNC % 365),
+                              DATEADD(year, -(18 + COD_FUNC % 21), Dt_Admissao))
+           WHERE Dt_Admissao IS NOT NULL AND COD_FUNC % 5 <> 0;');
+END;
+GO
+
+-- Priorizar a hierarquia comercial. Os administradores exclusivos vêm de users_map.
+;WITH fontes AS (
+    SELECT COD_FUNC, NOME_FUNC, EMAIL_FUNC, 1 AS prioridade FROM TESTE.dbo.TB_COORD_GA
+    UNION ALL
+    SELECT COD_FUNC, NOME_FUNC, EMAIL_FUNC, 2 FROM TESTE.dbo.TB_COORD_COORDENADOR
+    UNION ALL
+    SELECT COD_FUNC, NOME_FUNC, EMAIL_FUNC, 3 FROM TESTE.dbo.TB_COORD_SUP
+    UNION ALL
+    SELECT TRY_CONVERT(int, COD_FUNC), NOME_FUNC, EMAIL_FUNC, 4 FROM TESTE.dbo.users_map
+), cadastro AS (
+    SELECT COD_FUNC, NOME_FUNC, EMAIL_FUNC,
+           ROW_NUMBER() OVER (PARTITION BY COD_FUNC ORDER BY prioridade, NOME_FUNC, EMAIL_FUNC) AS ordem
+    FROM fontes
+)
+UPDATE f
+SET NOME_FUNC = COALESCE(f.NOME_FUNC, c.NOME_FUNC),
+    E_MAIL = COALESCE(f.E_MAIL, c.EMAIL_FUNC)
+FROM MESU.dbo.FUNCIONARIOS f
+JOIN cadastro c ON c.COD_FUNC = f.COD_FUNC AND c.ordem = 1
+WHERE (f.NOME_FUNC IS NULL AND c.NOME_FUNC IS NOT NULL)
+   OR (f.E_MAIL IS NULL AND c.EMAIL_FUNC IS NOT NULL);
+
+SELECT @@ROWCOUNT AS cadastros_preenchidos;
+COMMIT TRANSACTION;

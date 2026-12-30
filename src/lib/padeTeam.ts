@@ -33,7 +33,7 @@ export interface PadeStoreProduction {
 export interface PadeProductionSummary { value: number | null; producing: number; zero: number; unavailable: number }
 export interface PadeProductionTotals { monthly: PadeProductionSummary; accumulated: PadeProductionSummary }
 export interface PadePortfolioProduction extends PadeProductionTotals {
-  indicator: 270; period: string; monthlyReady: boolean; accumulatedReady: boolean; historyReady: boolean; failed: boolean;
+  indicator: number; period: string; monthlyReady: boolean; accumulatedReady: boolean; historyReady: boolean; failed: boolean;
 }
 export interface PadeStore extends PadePlace { agencyId: string; production?: PadeStoreProduction }
 export interface PadeAgency extends PadePlace { managers: PadeEntity[]; stores: PadeStore[]; production?: PadeProductionTotals }
@@ -46,6 +46,7 @@ export interface PadePlaceSelection { kind: 'agencia' | 'loja'; id: string }
 export interface PadePortfolioMapState {
   portfolio: PadePortfolio; entity: PadeEntity | null; label: string; focus: PadePlaceSelection | null; tick: number;
   productionView?: PadeView;
+  storesOnly?: boolean;
 }
 export type PadeTeamSort = 'gap' | 'percentage' | 'near' | 'name';
 export const canOpenPadePanel = (user: AuthUser | null) => Boolean(user && !user.isAdmin && ['gerente_area', 'coordenador', 'supervisor'].includes(user.role));

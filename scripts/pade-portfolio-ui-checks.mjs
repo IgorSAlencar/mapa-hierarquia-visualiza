@@ -26,7 +26,8 @@ export async function checkPortfolioAccounts(page, directory, personal, suffix) 
   await page.waitForFunction(() => !window.__padeMap.isMoving());
   const camera = await page.evaluate(() => ({ center: window.__padeMap.getCenter().toArray(), zoom: window.__padeMap.getZoom() }));
   const stores = portfolio.agencies.flatMap((agency) => agency.stores);
-  const waitMap = async (expected, view) => {
+  const waitMap = async (expected, selectedView) => {
+    const view = personal ? 'monthly' : selectedView;
     const ids = expected.filter((store) => store.coordinates).map((store) => store.id).sort();
     const badges = expected.filter((store) => store.coordinates && store.production[view] !== null
       && (view !== 'monthly' || store.production.monthly !== 0 || store.production.recentProduction !== null))
@@ -42,10 +43,15 @@ export async function checkPortfolioAccounts(page, directory, personal, suffix) 
   };
   await page.getByRole('button', { name: 'Mensal', exact: true }).click();
   await waitMap(stores, 'monthly');
-  const legend = page.getByRole('region', { name: 'Legenda da produção de Contas', exact: true });
+  const legend = personal ? page.locator('[data-production-store-status]')
+    : page.getByRole('region', { name: 'Legenda da produção de Contas', exact: true });
+  const checkLegend = async (bands) => {
+    if (personal) await legend.getByRole('button', { name: /^Produziu no mês:/ }).waitFor();
+    else await page.waitForFunction(count => document.querySelector('[aria-label="Legenda da produção de Contas"]')?.querySelectorAll('li').length === count, bands);
+  };
   if (page.viewportSize().width >= 768) {
     await legend.waitFor();
-    await page.waitForFunction(() => document.querySelector('[aria-label="Legenda da produção de Contas"]')?.querySelectorAll('li').length === 3);
+    await checkLegend(3);
     const panelBox = await page.locator('.pade-team').boundingBox();
     const legendBox = await legend.boundingBox();
     assert.ok(legendBox.x >= panelBox.x + panelBox.width && legendBox.y + legendBox.height <= page.viewportSize().height);
@@ -64,7 +70,7 @@ export async function checkPortfolioAccounts(page, directory, personal, suffix) 
   await page.getByRole('button', { name: 'Acumulado', exact: true }).click();
   assert.equal(await filter.getAttribute('data-select-value'), 'all');
   await waitMap(stores, 'accumulated');
-  await page.waitForFunction(() => document.querySelector('[aria-label="Legenda da produção de Contas"]')?.querySelectorAll('li').length === 2);
+  if (page.viewportSize().width >= 768) await checkLegend(2);
   const currentCamera = await page.evaluate(() => ({ center: window.__padeMap.getCenter().toArray(), zoom: window.__padeMap.getZoom() }));
   assert.deepEqual(currentCamera, camera, 'Filtros e visão não reenquadram o mapa');
   const located = stores.find((store) => store.coordinates);
@@ -181,7 +187,7 @@ export async function checkPortfolioAccounts(page, directory, personal, suffix) 
     await page.getByRole('button', { name: 'Mensal', exact: true }).click();
     await waitMap(stores, 'monthly');
     await legend.waitFor();
-    await page.waitForFunction(() => document.querySelector('[aria-label="Legenda da produção de Contas"]')?.querySelectorAll('li').length === 3);
+    await checkLegend(3);
     await page.locator('.pade-team__body').evaluate((node) => { node.scrollTop = 0; });
     await page.screenshot({ path: path.join(directory, 'meu-desempenho-contas-legenda.png'), animations: 'disabled' });
     const dailyPattern = '**/api/map/lojas/*/contas-diarias?*';
@@ -248,9 +254,10 @@ export async function checkPortfolioAccounts(page, directory, personal, suffix) 
     await page.getByLabel('Buscar na carteira', { exact: true }).fill('');
     console.log('Contas UI: três cores, histórico incompleto, falha e recuperação de produção OK.');
   }
-  await choose(indicator, previousIndicator);
+  await choose(indicator, personal ? '75' : previousIndicator);
   await page.waitForFunction(() => window.__padeMap.getSource('planner-priority-badges').serialize().data.features.length === 0);
   assert.equal(await page.getByLabel('Contas da loja na carteira', { exact: true }).count(), 0);
+  if (personal && previousIndicator !== '75') await choose(indicator, previousIndicator);
   await page.getByRole('button', { name: previousView, exact: true }).click();
   console.log(`Contas UI ${suffix}: valores, filtros, badges, busca, detalhe, visibilidade e câmera OK.`);
 }

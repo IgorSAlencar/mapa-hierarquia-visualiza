@@ -1,6 +1,7 @@
 import type { PadeAgency, PadePortfolio, PadeStore } from './padeTeam';
 import type { PadeView } from './padePerformance';
 import type { PlannerPriorityBand } from './plannerPriorityBadges';
+import { padeStoreMetric } from '../../shared/padeStoreMetrics.js';
 
 export type PortfolioProductionStatus = 'produced' | 'recent' | 'zero' | 'unknown';
 export type PortfolioProductionFilter = 'all' | 'produced' | 'without' | 'recent' | 'zero';
@@ -28,8 +29,20 @@ export function portfolioStatusLabel(store: PadeStore, view: PadeView) {
   return store.production?.[view] === 0 ? 'Zerada no mês · histórico indisponível' : 'Dados indisponíveis';
 }
 
-export const formatPortfolioAccounts = (value: number | null | undefined) => value == null
-  ? 'Dados indisponíveis' : `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 }).format(value)} ${value === 1 ? 'conta' : 'contas'}`;
+const quantity = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+
+export function formatPortfolioProduction(value: number | null | undefined, indicator: number) {
+  const metric = padeStoreMetric(indicator);
+  if (value == null || !metric) return 'Dados indisponíveis';
+  if (metric.startsWith('vlr')) return currency.format(value);
+  const unit = metric === 'qtdContas' ? (value === 1 ? 'conta' : 'contas')
+    : metric === 'qtdCartao' ? (value === 1 ? 'cartão' : 'cartões')
+    : value === 1 ? 'seguro' : 'seguros';
+  return `${quantity.format(value)} ${unit}`;
+}
+
+export const formatPortfolioAccounts = (value: number | null | undefined) => formatPortfolioProduction(value, 270);
 
 export function filterPortfolioAgencies(portfolio: PadePortfolio | undefined, view: PadeView, filter: PortfolioProductionFilter, search: string): PadeAgency[] {
   const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');

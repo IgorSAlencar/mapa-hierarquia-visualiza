@@ -222,7 +222,8 @@ export default function MiniPet({ performance = null }: { performance?: Expressi
     setHasSpace(!!position.current);
     if (!position.current) return;
     const arrangeBubbles = () => {
-      const point = position.current!;
+      const point = position.current;
+      if (!point) return;
       const bubbleWidth = performanceRef.current ? 280 : 226;
       const bubbleLeft = Math.max(8 - point.x, Math.min((WIDTH - bubbleWidth) / 2, world.width - point.x - bubbleWidth - 8));
       node.style.setProperty('--pet-bubble-left', `${bubbleLeft}px`);

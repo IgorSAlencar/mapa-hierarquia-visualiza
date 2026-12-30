@@ -11,7 +11,7 @@ export function portfolioProductionWindow(period) {
   return { monthly, accumulated, history, start: Math.min(accumulated[0], history[3]) };
 }
 
-export function attachPortfolioProduction(portfolio, period, rows, availablePeriods, failed = false) {
+export function attachPortfolioProduction(portfolio, period, rows, availablePeriods, failed = false, indicator = 270) {
   const window = portfolioProductionWindow(period);
   const available = new Set(availablePeriods.map(Number));
   const monthlyReady = !failed && available.has(window.monthly);
@@ -45,7 +45,7 @@ export function attachPortfolioProduction(portfolio, period, rows, availablePeri
   });
   const stores = agencies.flatMap((agency) => agency.stores);
   return { ...portfolio, agencies, production: {
-    indicator: 270, period, monthlyReady, accumulatedReady, historyReady, failed,
+    indicator, period, monthlyReady, accumulatedReady, historyReady, failed,
     monthly: summarize(stores, 'monthly'), accumulated: summarize(stores, 'accumulated'),
   } };
 }

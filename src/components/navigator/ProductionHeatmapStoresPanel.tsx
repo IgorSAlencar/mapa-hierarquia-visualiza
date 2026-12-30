@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  BarChart3,
   ChevronLeft,
   ChevronRight,
   FileSpreadsheet,
@@ -27,6 +26,7 @@ import {
 import {
   formatHeatmapPeriod,
   formatHeatmapValue,
+  ProductionMetricSummary,
   type ProductionHeatmapPanelSummary,
 } from '@/components/navigator/ProductionHeatmapPanel';
 import { toast } from 'sonner';
@@ -499,16 +499,16 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
 
   return (
     <div
-      className={`pointer-events-auto absolute inset-y-0 right-0 z-20 w-[min(96vw,480px)] transform transition-all duration-500 ease-out ${
+      className={`pointer-events-auto absolute inset-y-0 right-0 z-50 w-full max-w-[480px] transform transition-all duration-500 ease-out lg:z-20 ${
         animateIn ? 'translate-x-0 opacity-100' : 'translate-x-8 opacity-0'
       }`}
       role="dialog"
       aria-labelledby="production-stores-panel-title"
     >
       <div className="flex h-full max-h-full flex-col overflow-hidden rounded-l-2xl border border-slate-200 bg-slate-50 shadow-2xl">
-        <header className="shrink-0 border-b border-slate-200 bg-white px-4 py-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
+        <header className="shrink-0 border-b border-slate-200 bg-white px-4 py-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               {inStoresView ? (
                 <button
                   type="button"
@@ -520,7 +520,7 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
                   <ArrowLeft className="h-4 w-4" />
                 </button>
               ) : null}
-              <div className={inStoresView ? 'mt-2' : ''}>
+              <div className="min-w-0">
                 {!inStoresView ? (
                   <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
                     Mapa de produção
@@ -528,7 +528,7 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
                 ) : null}
                 <h2
                   id="production-stores-panel-title"
-                  className="mt-0.5 truncate text-lg font-semibold leading-tight text-slate-900"
+                  className="text-balance text-sm font-semibold leading-tight text-slate-900"
                 >
                   {inStoresView
                     ? inStateStoresView
@@ -536,49 +536,39 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
                       : selectedMunicipality!.municipalityName
                     : 'Lojas por município'}
                 </h2>
-                <p className="mt-1 text-xs leading-snug text-slate-500">
-                  {inStoresView
-                    ? `${inStateStoresView ? normalizedScopeUf : selectedMunicipality!.uf} · ${metric.shortLabel || metric.label} · ${formatHeatmapPeriod(period)}`
-                    : `${metric.label} · ${formatHeatmapPeriod(period)}`}
+                <p className="mt-0.5 flex items-center gap-1 text-[11px] leading-snug text-slate-500">
+                  {!inStateStoresView && (
+                    <>
+                      <MapPin className="h-3 w-3 shrink-0 text-teal-600" aria-hidden />
+                      <span>{selectedMunicipality?.uf ?? contextLabel}</span>
+                      <span aria-hidden>·</span>
+                    </>
+                  )}
+                  {formatHeatmapPeriod(period)}
                 </p>
               </div>
             </div>
-            <div className="flex shrink-0 flex-col items-end gap-2">
-              <div className="flex items-center gap-1">
-                {onMinimize ? (
-                  <button
-                    type="button"
-                    onClick={onMinimize}
-                    className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
-                    aria-label="Minimizar painel de lojas"
-                    title="Minimizar painel"
-                  >
-                    <Minus className="h-4 w-4" />
-                  </button>
-                ) : null}
+            <div className="flex shrink-0 items-center gap-1">
+              {onMinimize ? (
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={onMinimize}
                   className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
-                  aria-label="Fechar painel de lojas"
-                  title="Fechar painel"
+                  aria-label="Minimizar painel de lojas"
+                  title="Minimizar painel"
                 >
-                  <X className="h-4 w-4" />
+                  <Minus className="h-4 w-4" />
                 </button>
-              </div>
-              <p
-                className="inline-flex max-w-[180px] items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600"
-                title={`Escopo: ${contextLabel}`}
+              ) : null}
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Fechar painel de lojas"
+                title="Fechar painel"
               >
-                <MapPin className="h-3.5 w-3.5 shrink-0 text-teal-600" aria-hidden />
-                <span className="truncate">
-                  {inStoresView
-                    ? inStateStoresView
-                      ? contextLabel
-                      : selectedMunicipality!.uf
-                    : contextLabel}
-                </span>
-              </p>
+                <X className="h-4 w-4" />
+              </button>
             </div>
           </div>
         </header>
@@ -586,18 +576,8 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
         <div className="shrink-0 border-b border-slate-200 bg-white/80 px-4 py-2.5">
           {!inStoresView ? (
             <div className="grid grid-cols-2 gap-2">
-              <div className="col-span-2 flex items-center justify-between gap-3 rounded-xl border border-teal-200/80 bg-teal-50 px-3 py-2.5 shadow-sm">
-                <div className="flex items-center gap-2">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-md bg-white text-teal-700 shadow-sm">
-                    <BarChart3 className="h-3.5 w-3.5" aria-hidden />
-                  </span>
-                  <p className="text-[10px] font-semibold uppercase tracking-wide text-teal-800">
-                    Produção no período
-                  </p>
-                </div>
-                <p className="truncate text-base font-semibold tabular-nums tracking-tight text-slate-900">
-                  {formatHeatmapValue(summary.value, metric.unit)}
-                </p>
+              <div className="col-span-2">
+                <ProductionMetricSummary metric={metric} value={summary.value} inline />
               </div>
 
               <div className="rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-sm">
@@ -637,8 +617,8 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
               <div className="rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-sm">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <MapPin className="h-3.5 w-3.5 text-slate-500" aria-hidden />
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                    <MapPin className="h-3.5 w-3.5 text-slate-500 max-[390px]:hidden" aria-hidden />
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-600 max-[390px]:text-[9px]">
                       Municípios
                     </p>
                   </div>
@@ -670,18 +650,8 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-2">
-              <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-teal-200/80 bg-teal-50 p-2.5 shadow-sm">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <BarChart3 className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden />
-                  <p className="truncate text-[9px] font-semibold uppercase tracking-wide text-teal-800">
-                    Produção
-                  </p>
-                </div>
-                <p className="truncate text-sm font-semibold tabular-nums tracking-tight text-slate-900">
-                  {formatHeatmapValue(municipalityTotal, metric.unit)}
-                </p>
-              </div>
-              <div className="rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-sm">
+              <ProductionMetricSummary metric={metric} value={municipalityTotal} />
+              <div className="flex flex-col justify-center rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-sm">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <Store className="h-3.5 w-3.5 text-slate-500" aria-hidden />
@@ -758,7 +728,7 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
                         title={`Ver lojas de ${row.municipalityName}`}
                       >
                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
-                          <Store className="h-3.5 w-3.5" aria-hidden />
+                          <MapPin className="h-4 w-4" aria-hidden />
                         </span>
                         <span className="min-w-0 flex-1 text-left">
                           <span className="block truncate text-[12px] font-semibold leading-tight text-slate-900">
@@ -823,7 +793,7 @@ const ProductionHeatmapStoresPanel: React.FC<ProductionHeatmapStoresPanelProps> 
                     <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-500">
                       Ranking por
                     </p>
-                    <p className="truncate text-[12px] font-semibold text-slate-900">
+                    <p className="text-xs font-semibold leading-tight text-slate-900">
                       {metric.shortLabel || metric.label || 'Produção'}
                     </p>
                   </div>

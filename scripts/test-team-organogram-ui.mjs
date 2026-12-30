@@ -91,6 +91,8 @@ async function run() {
       return route.fulfill({ json: { user: { funcional: "100", nome: "Gabriela Santos", email: null,
         role: "admin", isAdmin: true, scope: null } } });
     if (url.pathname === "/api/gestao-equipe") return route.fulfill({ json: data });
+    if (url.pathname === "/api/gestao-equipe/administradores")
+      return route.fulfill({json: {items:[{funcional:"100",nome:"Gabriela Santos",email:null}]}});
     if (url.pathname === "/api/gestao-equipe/exportacao") {
       const events = [
         [300,"ferias","2026-12-01","2026-12-15"], [301,"licenca","2026-11-20","2026-12-05"],
@@ -150,6 +152,18 @@ async function run() {
   });
   await page.goto(`${origin}/equipe`);
   await page.getByRole("button", {name:"Expandir painel lateral"}).waitFor();
+  const checkAccount = async target => {
+    await page.locator(target).click();
+    const adminPanel = page.getByRole("dialog", {name:"Administradores", exact:true});
+    await adminPanel.getByText("Gabriela Santos", {exact:true}).waitFor();
+    await adminPanel.getByRole("button", {name:"Minha jornada e agência sede"}).click();
+    const account = page.getByRole("dialog");
+    await account.getByRole("button", {name:"Alterar sede"}).waitFor();
+    assert.match(await account.locator(".tm-person-card").innerText(), /Gabriela Santos/i);
+    await page.keyboard.press("Escape");
+    await account.waitFor({state:"hidden"});
+  };
+  await checkAccount(".tm-account .tm-avatar");
   if (process.argv[4] === "journey-only") {
     const journey = page.getByRole("dialog", { name: "Jornada do funcionário" });
     await page.getByLabel("Buscar funcionário, funcional ou região", { exact: true }).fill("Ana Moura");
@@ -191,15 +205,6 @@ async function run() {
     return;
   }
   assert.equal(await page.locator(".tm-sidebar").evaluate(el => el.offsetWidth), 76);
-  const checkAccount = async target => {
-    await page.locator(target).click();
-    const account = page.getByRole("dialog");
-    await account.getByRole("button", {name:"Alterar sede"}).waitFor();
-    assert.match(await account.locator(".tm-person-card").innerText(), /Gabriela Santos/i);
-    await page.keyboard.press("Escape");
-    await account.waitFor({state:"hidden"});
-  };
-  await checkAccount(".tm-account .tm-avatar");
   const checkSidebar = async (label) => {
     const trigger = page.getByRole("combobox", { name:label, exact:true });
     await trigger.waitFor();

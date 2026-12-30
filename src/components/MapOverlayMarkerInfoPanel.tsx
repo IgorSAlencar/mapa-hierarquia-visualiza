@@ -180,6 +180,19 @@ function StoreSelectedInfoCard({
   );
 }
 
+function CommercialDetails({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <details className="group/contact border-t border-slate-100">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-[11px] font-medium text-slate-600 hover:bg-slate-50 focus-visible:outline-offset-[-2px] [&::-webkit-details-marker]:hidden">
+        <Network className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+        {label}
+        <ChevronDown className="ml-auto h-3.5 w-3.5 transition-transform group-open/contact:rotate-180" aria-hidden />
+      </summary>
+      <div className="space-y-2 px-3 pb-3">{children}</div>
+    </details>
+  );
+}
+
 function CommercialSeatInfoCard({
   selection,
   routeControls,
@@ -321,13 +334,7 @@ function CommercialSeatInfoCard({
               activeStoreCount={detail?.activeStoreCount} activeStorePeriod={detail?.activeStorePeriod} />
           </div>
 
-          <details key={selection.commercialLevel + "-" + selection.chaveEntidade} className="group/contact border-t border-slate-100">
-            <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-[11px] font-medium text-slate-600 hover:bg-slate-50 focus-visible:outline-offset-[-2px] [&::-webkit-details-marker]:hidden">
-              <Network className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-              Hierarquia e contato
-              <ChevronDown className="ml-auto h-3.5 w-3.5 transition-transform group-open/contact:rotate-180" aria-hidden />
-            </summary>
-            <div className="space-y-2 px-3 pb-3">
+          <CommercialDetails key={selection.commercialLevel + "-" + selection.chaveEntidade} label="Hierarquia e contato">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[10px] text-slate-600">
                 <div className="flex min-w-0 items-center gap-2">
                   <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
@@ -403,8 +410,7 @@ function CommercialSeatInfoCard({
                   </div>
                 )}
               </div>
-            </div>
-          </details>
+          </CommercialDetails>
 
           {loading ? <div className="h-0.5 animate-pulse bg-[#cc092f]" aria-label="Carregando detalhes" /> : null}
           {error ? <p className="border-t border-red-100 bg-red-50 px-3 py-2 text-[9px] text-red-600">{error}</p> : null}
@@ -434,16 +440,12 @@ function AgencySelectedInfoCard({
   onDismiss: () => void;
 }) {
   const [detail, setDetail] = useState<AgencyDetail | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [minimized, setMinimized] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
-    setMinimized(false);
-    setLoading(true);
-    setError(null);
-    setDetail(null);
     fetchAgencyDetail(codAg, controller.signal)
       .then(setDetail)
       .catch((requestError) => {
@@ -451,7 +453,7 @@ function AgencySelectedInfoCard({
         setError(
           requestError instanceof Error
             ? requestError.message
-            : 'Não foi possível carregar a hierarquia da agência.'
+            : 'Não foi possível carregar os detalhes da agência.'
         );
       })
       .finally(() => {
@@ -473,14 +475,14 @@ function AgencySelectedInfoCard({
           <Building2 className="h-4 w-4" aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#a8072a]">
+          <p className="text-[9px] font-semibold uppercase tracking-[0.08em] text-[#a8072a]">
             Agência selecionada
           </p>
-          <p className="mt-0.5 truncate text-base font-semibold leading-snug text-slate-900" title={`${codAg} - ${displayName}`}>
+          <p className="mt-0.5 truncate text-sm font-semibold leading-snug text-slate-900" title={`${codAg} - ${displayName}`}>
             {codAg} - {displayName}
           </p>
           {!minimized && address ? (
-            <p className="mt-1.5 flex min-w-0 items-start gap-1.5 text-[13px] leading-snug text-slate-600">
+            <p className="mt-1 flex min-w-0 items-start gap-1.5 text-[11px] leading-snug text-slate-600">
               <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
               <span className="line-clamp-2" title={address}>{address}</span>
             </p>
@@ -508,63 +510,42 @@ function AgencySelectedInfoCard({
         </div>
       </div>
 
+      {!minimized && (
+        <>
+          {routeControls}
+          <div className="border-t border-slate-100 bg-slate-50/40">
+            <MapStoreCounts storeCount={detail?.storeCount ?? null} loading={loading}
+              activeStoreCount={detail?.activeStoreCount} activeStorePeriod={detail?.activeStorePeriod}
+              visibleStoreCount={storesVisible ? visibleStoreCount : undefined} />
+          </div>
+        </>
+      )}
       <div hidden={minimized}>{agencyRadius}</div>
       {!minimized ? (
         <>
-          <div className="border-t border-slate-100 px-3 py-2.5">
-            <div className="mb-1.5 flex items-center gap-1.5">
-              <Network className="h-3.5 w-3.5 text-[#cc092f]" aria-hidden />
-              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
-                Atendimento comercial
-              </p>
-            </div>
+          <CommercialDetails label="Atendimento comercial">
             {detail?.hierarchy.length ? (
-              <div className="grid grid-cols-1 divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-100 bg-slate-50/70">
-                {detail.hierarchy.map((item, index) => {
-                  const person = item.warName || item.personName || 'Não informado';
-                  const region = item.description?.trim() || 'Região não informada';
-                  return (
-                    <div
-                      key={`${item.level}-${item.key ?? index}`}
-                      className={index === 0 ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-3 bg-rose-50/60 px-2.5 py-2' : 'grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-3 px-2.5 py-2'}
-                      title={[item.level, item.description, item.personName].filter(Boolean).join(' • ')}
-                    >
-                      <p className="min-w-0 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                        {item.level}
-                      </p>
-                      <div className="min-w-0 text-right">
-                        <p className={index === 0 ? 'break-words text-[13px] font-semibold leading-snug text-[#a8072a]' : 'break-words text-[13px] font-medium leading-snug text-slate-700'}>
-                          {region}
-                        </p>
-                        <p className="mt-0.5 break-words text-[11px] leading-snug text-slate-500">
-                          {person}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <dl className="divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-100 bg-slate-50/70">
+                {detail.hierarchy.map((item) => (
+                  <div key={item.level} className="flex items-center justify-between gap-2 px-2.5 py-2 first:bg-rose-50/60">
+                    <dt className="min-w-0">
+                      <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-500">{item.level}</span>
+                      <span className="block break-words text-[11px] font-medium text-slate-800">
+                        {item.description?.trim() || 'Região não informada'}
+                      </span>
+                    </dt>
+                    <dd className="max-w-[45%] break-words text-right text-[11px] text-slate-600" title={item.personName || undefined}>
+                      {item.warName || item.personName || 'Não informado'}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
             ) : (
               <p className="rounded-lg bg-slate-50 px-2.5 py-2 text-xs text-slate-600">
                 {loading ? 'Carregando responsáveis...' : 'Hierarquia comercial não informada.'}
               </p>
             )}
-          </div>
-
-          {routeControls}
-          {storesVisible && visibleStoreCount > 0 ? (
-            <div className="flex items-center gap-2 border-t border-slate-100 bg-slate-50/40 px-3 py-2">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
-                <Store className="h-3.5 w-3.5" aria-hidden />
-              </span>
-              <p className="text-[13px] text-slate-600">
-                <strong className="font-semibold tabular-nums text-slate-800">
-                  {visibleStoreCount.toLocaleString('pt-BR')}
-                </strong>{' '}
-                loja(s) vinculada(s) visível(is)
-              </p>
-            </div>
-          ) : null}
+          </CommercialDetails>
 
           {loading ? <div className="h-0.5 animate-pulse bg-[#cc092f]" aria-label="Carregando detalhes da agência" /> : null}
           {error ? <p className="border-t border-red-100 bg-red-50 px-3 py-2 text-[11px] text-red-600">{error}</p> : null}
@@ -626,7 +607,7 @@ const MapOverlayMarkerInfoPanel: React.FC<MapOverlayMarkerInfoPanelProps> = ({
     );
   }
 
-  const routeControls = markerRoute && <MarkerRouteControls markerRoute={markerRoute} compact={agencySelection?.kind === 'supervisor'} />;
+  const routeControls = markerRoute && <MarkerRouteControls markerRoute={markerRoute} compact={!!storeFilterCodAg || agencySelection?.kind === 'supervisor'} />;
   if (agencySelection?.kind === 'supervisor') {
     return <CommercialSeatInfoCard selection={agencySelection} routeControls={routeControls} supervisionOutline={supervisionOutline} onDismiss={onDismiss} />;
   }
@@ -634,10 +615,11 @@ const MapOverlayMarkerInfoPanel: React.FC<MapOverlayMarkerInfoPanelProps> = ({
   if (storeFilterCodAg) {
     return (
       <AgencySelectedInfoCard
+        key={storeFilterCodAg}
         agencyRadius={agencyRadius}
         routeControls={routeControls}
         codAg={storeFilterCodAg}
-        agencyName={storeFilterAgencyName}
+        agencyName={storeFilterAgencyName || agencySelection?.nome || null}
         address={agencySelection?.enderecoFormatado || null}
         visibleStoreCount={storeCountOnMap}
         storesVisible={overlayLojasActive}

@@ -104,7 +104,11 @@ try {
     CREATE TABLE dbo.TB_COORD_GA(CHAVE_GERENCIA_AREA int PRIMARY KEY,COD_FUNC int,NOME_FUNC nvarchar(150),EMAIL_FUNC nvarchar(150));
     CREATE TABLE dbo.TB_COORD_COORDENADOR(CHAVE_COORDENACAO int PRIMARY KEY,COD_FUNC int,NOME_FUNC nvarchar(150),EMAIL_FUNC nvarchar(150));
     CREATE TABLE dbo.TB_COORD_SUP(CHAVE_SUPERVISAO int PRIMARY KEY,COD_FUNC int,NOME_FUNC nvarchar(150),EMAIL_FUNC nvarchar(150));
-    CREATE TABLE dbo.users_map(COD_FUNC int,NOME_FUNC nvarchar(150),EMAIL_FUNC nvarchar(150),ROLE varchar(20));
+    CREATE TABLE dbo.users_map(COD_FUNC nvarchar(20) NOT NULL, NOME_FUNC nvarchar(100) NOT NULL,
+      EMAIL_FUNC nvarchar(100), ROLE varchar(5) NOT NULL);
+    CREATE TABLE dbo.AUTH_LOGS_MAPA(COD_FUNC nvarchar(20), ACAO varchar(30), STATUS varchar(20), DETALHES nvarchar(max));
+    INSERT dbo.users_map VALUES ('1',N'Administrador de homologação',NULL,'admin');
+    ALTER TABLE dbo.FUNCIONARIOS ADD NOME_FUNC nvarchar(200), E_MAIL nvarchar(150);
     CREATE TABLE dbo.TB_DIA_UTIL(DT_REFERENCIA date PRIMARY KEY,QT_DIAS_UTEIS_MES tinyint NOT NULL);
     WITH days AS (SELECT CONVERT(date,'20200101',112) AS d UNION ALL SELECT DATEADD(day,1,d) FROM days WHERE d<CONVERT(date,'20351231',112))
     INSERT dbo.TB_DIA_UTIL SELECT d,CASE WHEN DATEDIFF(day,CONVERT(date,'19000101',112),d)%7 IN (5,6) OR d=CONVERT(date,'20261225',112) THEN 0 ELSE 1 END FROM days OPTION(MAXRECURSION 0);
@@ -158,6 +162,13 @@ try {
   const { default: authRoutes } = await import(
     "../server/routes/authRoutes.js"
   );
+  await isolatedPool.request().query(`
+    INSERT dbo.FUNCIONARIOS (COD_FUNC, NOME_FUNC, E_MAIL) VALUES
+      (7000201, N'Bianca Carvalho', 'bianca@example.test'),
+      (7000202, N'Felipe Alves', NULL),
+      (7000203, N'Camila Santos', 'camila@example.test'),
+      (7000204, REPLICATE(N'X',101), NULL);
+  `);
   const hierarchy = { gaFunc: 10001, coordFunc: 20001, supFunc: 30001 };
   const users = {
     admin: {
@@ -201,6 +212,88 @@ try {
     return data;
   };
   await call(null, "", null, null, 401);
+  const admins = "/administradores";
+  const lookup = code => admins + "/funcionario?funcional=" + code;
+  await call(null, admins, null, null, 401);
+  const revoke = (role, code, status) => call(role, admins + "/" + code, null, null, status, "DELETE");
+  await revoke(null, "1", 401);
+  for (const role of ["ga", "coord", "sup"]) {
+    await call(role, admins, null, null, 403);
+    await call(role, lookup("7000201"), null, null, 403);
+    await call(role, admins, { funcional: "7000201", isAdmin: true }, null, 403);
+    await revoke(role, "1", 403);
+  }
+  assert.equal((await call("admin", admins)).items.length, 1);
+  await call("admin", lookup("0000001"), null, null, 409);
+  await call("admin", lookup("7000299"), null, null, 404);
+  await call("admin", admins, {funcional:"7000299"}, null, 404);
+  await call("admin", admins, {funcional:"7000204"}, null, 422);
+  for (const funcional of ["", "0000000", "12345678", "7x1", ["7000201"]]) {
+    await call("admin", admins, { funcional }, null, 400);
+  }
+  const bianca = { funcional: "7000201", nome: "Bianca Carvalho", email: "bianca@example.test" };
+  assert.deepEqual(await call("admin", lookup(bianca.funcional)), bianca);
+  assert.equal((await call("admin", admins)).items.length, 1);
+  assert.deepEqual(await call("admin", admins, {funcional:bianca.funcional, nome:"Outro", email:"outro@example.test", role:"supervisor"}, null, 201), bianca);
+  const granted = await findEligibleUser(bianca.funcional);
+  assert.equal(granted.isAdmin, true);
+  assert.equal(granted.nome, bianca.nome);
+  assert.equal(granted.email, bianca.email);
+  await call("admin", admins, {funcional:bianca.funcional}, null, 409);
+  const concurrent = await Promise.all([1,2].map(() => fetch(origin + "/api/gestao-equipe" + admins, {
+    method: "POST", headers: { cookie: `${SESSION_COOKIE}=${sessions.admin}`, "Content-Type":"application/json" },
+    body: JSON.stringify({funcional:"7000202"}),
+  })));
+  assert.deepEqual(concurrent.map(r => r.status).sort(), [201,409]);
+  const after = (await call("admin", admins)).items;
+  assert.equal(after.length, 3);
+  assert.equal(after.find(p => p.funcional === "7000202").email, null);
+  const log = await isolatedPool.request().query("SELECT * FROM dbo.AUTH_LOGS_MAPA WHERE ACAO='ADMIN_GRANTED' AND COD_FUNC='1'");
+  assert.equal(log.recordset.length, 2);
+  assert.equal(JSON.parse(log.recordset[0].DETALHES).funcional, bianca.funcional);
+  await revoke("admin", "0000001", 409);
+  await revoke("admin", "invalid", 400);
+  await revoke("admin", "7000299", 404);
+  await isolatedPool.request().query(`
+    UPDATE dbo.FUNCIONARIOS SET NOME_FUNC=N'Pedro Souza' WHERE COD_FUNC=30001;
+    INSERT dbo.users_map VALUES ('7000298', N'Outro perfil', NULL, 'other');
+  `);
+  await revoke("admin", "7000298", 404);
+  assert.equal((await isolatedPool.request().query("SELECT ROLE FROM dbo.users_map WHERE COD_FUNC='7000298'")).recordset[0].ROLE, "other");
+  await call("admin", admins, { funcional:"0030001" }, null, 201);
+  const promoted = await findEligibleUser("0030001");
+  assert.equal(promoted.isAdmin, true);
+  for (const key of ["promoted", "secondSession"]) {
+    sessions[key] = createSession(promoted);
+    tokens.push(sessions[key]);
+    await call(key, admins);
+  }
+  await revoke("admin", "0030001", 200);
+  await revoke("admin", "30001", 404);
+  await call("promoted", "", null, null, 401);
+  await call("secondSession", "", null, null, 401);
+  assert.equal((await findEligibleUser("0030001")).role, "supervisor");
+  assert.equal((await call("admin", lookup("0030001"))).nome, "Pedro Souza");
+  const revoked = await isolatedPool.request().query("SELECT DETALHES FROM dbo.AUTH_LOGS_MAPA WHERE ACAO='ADMIN_REVOKED' AND COD_FUNC='1'");
+  assert.deepEqual(revoked.recordset.map(r => JSON.parse(r.DETALHES)), [{ funcional: "30001" }]);
+  const manual = {nome:" Diego Paiva ", email:"diego@example.test", role:"supervisor"};
+  await call("sup", admins, {funcional:"7000211", manual}, null, 403);
+  await call("admin", admins, {funcional:"7000203", manual}, null, 409);
+  for (const invalid of [{}, {nome:" "}, {nome:"x".repeat(101)}, {nome:"Diego",email:"errado"}]) {
+    await call("admin", admins, {funcional:"7000211", manual: invalid}, null, 422);
+  }
+  const created = await call("admin", admins, {funcional:"7000211", manual, role:"other"}, null, 201);
+  assert.deepEqual(created, {funcional:"7000211", nome:"Diego Paiva", email:"diego@example.test"});
+  assert.equal((await findEligibleUser(created.funcional)).role, "admin");
+  await call("admin", admins, {funcional:"7000211", manual}, null, 409);
+  await revoke("admin", created.funcional, 200);
+  await call("admin", lookup(created.funcional), null, null, 404);
+  assert.equal((await call("admin", lookup("7000203"))).nome, "Camila Santos");
+  await isolatedPool.request().query("UPDATE dbo.users_map SET ROLE='other' WHERE COD_FUNC='1'");
+  await call("admin", admins, null, null, 403);
+  await call("admin", admins, {funcional:"7000203"}, null, 403);
+  await revoke("admin", bianca.funcional, 403);
+  await isolatedPool.request().query("UPDATE dbo.users_map SET ROLE='admin' WHERE COD_FUNC='1'");
   await call(null, "/retorno-previsto?fim=2026-11-27", null, null, 401);
   assert.equal(
     (await call("coord", "/retorno-previsto?fim=2026-11-27")).returnDate,
@@ -1092,7 +1185,94 @@ try {
       fullPage: true,
       animations: "disabled",
     });
+    await isolatedPool.request().query(`
+      INSERT dbo.users_map (COD_FUNC, NOME_FUNC, EMAIL_FUNC, ROLE)
+      SELECT code, name, CONCAT('equipe.',code,'@example.test'), 'admin'
+      FROM (VALUES ('7000301',N'André Lima'),('7000302',N'Camila Alves'),('7000303',N'Beatriz Mendes'),
+        ('7000304',N'Marcos Gomes'),('7000305',N'Luciana Santos'),('7000306',N'Fernanda Ribeiro'),
+        ('7000307',N'João Pereira'),('7000308',N'Maria Costa'),('7000309',N'Ricardo Almeida')) p(code,name);
+    `);
+    const account = page.getByRole("button", {name:"Configurações de administradores"});
+    await account.locator(".tm-avatar").click();
+    const settings = page.locator(".tm-admin-panel");
+    await settings.getByText("12 administradores", {exact:true}).waitFor();
+    assert.equal(await settings.getByRole("button", {name:"Minha jornada e agência sede"}).count(), 0);
+    assert.equal(await page.getByText(/Sua conta não possui vínculo gerencial ativo/).count(), 0);
+    await settings.screenshot({path:"tmp/team-management-admin-list.png", animations:"disabled"});
+    const bounds = await settings.boundingBox();
+    assert.ok(bounds.width > 1.5 * bounds.height);
+    assert.ok(await settings.locator(".tm-admin-scroll").evaluate(el => el.clientHeight < el.scrollHeight));
+    for (const column of ["email", "code"]) {
+      const header = await settings.locator(`.tm-admin-${column}-label`).boundingBox();
+      const cell = settings.locator(`.tm-admin-row .tm-admin-${column}`).first();
+      const rect = await cell.boundingBox();
+      assert.ok(Math.abs(header.x + header.width / 2 - rect.x - rect.width / 2) < 1);
+      assert.equal(await cell.evaluate(el => getComputedStyle(el).textAlign), "center");
+    }
+    assert.equal(await settings.locator("li").filter({hasText:"Você"}).getByRole("button").count(), 0);
+    await settings.getByLabel("Buscar administrador").fill("bianca");
+    assert.equal(await settings.locator("li").count(), 1);
+    await settings.getByRole("button", {name:"Remover acesso de Bianca Carvalho"}).click();
+    await settings.getByRole("heading", {name:"Remover acesso de administrador?"}).waitFor();
+    await settings.screenshot({path:"tmp/team-management-admin-remove.png", animations:"disabled"});
+    await settings.getByRole("button", {name:"Cancelar"}).click();
+    assert.equal((await findEligibleUser("7000201")).role, "admin");
+    await settings.getByRole("button", {name:"Adicionar administrador"}).click();
+    const field = settings.getByLabel("Código funcional");
+    const searchAdmin = async code => {
+      await field.fill(code);
+      await settings.getByRole("button", {name:"Consultar"}).click();
+    };
+    await searchAdmin("7000201");
+    await settings.getByText(/já é administradora/).waitFor();
+    assert.equal(await settings.getByLabel("Nome completo").count(), 0);
+    const collapsed = await settings.boundingBox();
+    await searchAdmin("7000299");
+    await settings.getByText(/Funcional não encontrada no MESU/).waitFor();
+    const manualName = settings.getByLabel("Nome completo");
+    const manualEmail = settings.getByLabel("E-mail", {exact:false});
+    await manualName.fill("Diana Lima");
+    await manualEmail.fill("diana@example.test");
+    await settings.screenshot({path:"tmp/team-management-admin-manual.png", animations:"disabled"});
+    assert.ok((await settings.boundingBox()).height > collapsed.height);
+    await searchAdmin("7000203");
+    assert.equal(await manualName.count(), 0);
+    await settings.getByText("camila@example.test", {exact:true}).waitFor();
+    await settings.screenshot({path:"tmp/team-management-admin-confirm.png", animations:"disabled"});
+    await field.fill("700020");
+    assert.equal(await settings.getByRole("button", {name:"Confirmar cadastro"}).count(), 0);
+    await settings.getByRole("button", {name:"Cancelar"}).click();
+    assert.equal((await call("admin", admins)).items.length, 12);
+    await settings.getByRole("button", {name:"Fechar", exact:true}).click();
     await page.setViewportSize({ width: 390, height: 900 });
+    await account.click();
+    await settings.getByRole("button", {name:"Adicionar administrador"}).click();
+    await searchAdmin("7000203");
+    await settings.getByText("Camila Santos", {exact:true}).waitFor();
+    await settings.getByRole("button", {name:"Confirmar cadastro"}).click();
+    await settings.getByText("13 administradores", {exact:true}).waitFor();
+    await settings.getByText("camila@example.test", {exact:true}).waitFor();
+    assert.equal((await findEligibleUser("7000203")).role, "admin");
+    await settings.screenshot({path:"tmp/team-management-admin-mobile.png", animations:"disabled"});
+    assert.ok(await settings.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await settings.getByRole("button", {name:"Remover acesso de Camila Santos"}).click();
+    await settings.getByRole("button", {name:"Remover acesso", exact:true}).click();
+    await settings.getByText("12 administradores", {exact:true}).waitFor();
+    assert.equal(await settings.getByText("camila@example.test", {exact:true}).count(), 0);
+    assert.equal(await findEligibleUser("7000203"), null);
+    assert.equal((await call("admin", lookup("7000203"))).nome, "Camila Santos");
+    await settings.getByRole("button", {name:"Adicionar administrador"}).click();
+    await searchAdmin("7000299");
+    await manualName.fill("Diana Lima");
+    await manualEmail.fill("inválido");
+    await settings.getByRole("button", {name:"Confirmar cadastro"}).click();
+    assert.equal(await findEligibleUser("7000299"), null);
+    await manualEmail.fill("diana@example.test");
+    await settings.getByRole("button", {name:"Confirmar cadastro"}).click();
+    await settings.getByText("diana@example.test", {exact:true}).waitFor();
+    assert.equal((await findEligibleUser("7000299")).isAdmin, true);
+    assert.equal((await isolatedPool.request().query("SELECT COD_FUNC FROM dbo.FUNCIONARIOS WHERE COD_FUNC=7000299")).recordset.length, 0);
+    await settings.getByRole("button", {name:"Fechar", exact:true}).click();
     assert.ok(
       await page.evaluate(() => document.body.scrollWidth <= innerWidth),
     );
@@ -1110,6 +1290,7 @@ try {
     await page
       .getByRole("heading", { name: "Minha situação", exact: true })
       .waitFor();
+    assert.equal(await account.count(), 0);
     assert.equal(await page.locator(".tm-table tbody tr").count(), 1);
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });

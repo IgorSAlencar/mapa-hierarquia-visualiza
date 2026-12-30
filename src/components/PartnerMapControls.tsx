@@ -8,7 +8,7 @@ import { PARTNERS, partnerKinds, type usePartnerMap } from '@/hooks/usePartnerMa
 type Partners = ReturnType<typeof usePartnerMap>;
 
 export function PartnerLayersControl({ model }: { model: Partners }) {
-  const { open, setOpen, levels, setLevels, enabled, available, loaded, colorByMultiplier, setColorByMultiplier } = model;
+  const { open, setOpen, levels, setLevels, enabled, setEnabled, available, loaded, colorByMultiplier, setColorByMultiplier } = model;
   const hint = model.error ? 'Falha ao carregar parceiros.' : model.loading ? 'Carregando parceiros…'
     : loaded && !available.length ? 'Nenhum parceiro nesta área ou hierarquia.'
     : !available.some(p => p.kind === 'consultor') && loaded ? 'Sem consultores vinculados nesta seleção.'
@@ -23,12 +23,13 @@ export function PartnerLayersControl({ model }: { model: Partners }) {
           <Palette className="h-3.5 w-3.5" aria-hidden />
         </button>
       }
-      trigger={<button type="button" aria-label="Mostrar rede de parceiros" aria-expanded={open} aria-pressed={enabled}
+      trigger={<button type="button" title="Mostrar equipe de terceiros no mapa"
+        aria-label="Mostrar equipe de terceiros no mapa" aria-expanded={open} aria-pressed={enabled}
         aria-haspopup="true"
         onClick={event => {
           setOpen(true);
-          if (event.nativeEvent instanceof PointerEvent && event.nativeEvent.pointerType === 'touch') return;
-          setLevels(enabled ? [] : partnerKinds.filter(kind => !loaded || available.some(p => p.kind === kind)));
+          if (!open && event.nativeEvent instanceof PointerEvent && event.nativeEvent.pointerType === 'touch') return;
+          setEnabled(current => !current);
         }}
         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm transition-colors hover:bg-slate-50 aria-pressed:border-slate-600 aria-pressed:bg-slate-700 aria-pressed:text-white">
         {enabled && model.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Network className="h-4 w-4" />}
@@ -36,8 +37,12 @@ export function PartnerLayersControl({ model }: { model: Partners }) {
       {partnerKinds.map(kind => {
         const checked = levels.includes(kind);
         return <MapLayerOption key={kind} label={PARTNERS[kind].label} checked={checked}
-          disabled={loaded && !checked && !available.some(p => p.kind === kind)}
-          onChange={() => setLevels(checked ? levels.filter(k => k !== kind) : [...levels, kind])} />;
+          disabled={loaded && !available.some(p => p.kind === kind)}
+          onChange={() => {
+            if (checked && levels.length === 1) return;
+            setLevels(checked ? levels.filter(k => k !== kind) : [...levels, kind]);
+            setEnabled(true);
+          }} />;
       })}
       {model.error && <button type="button" onClick={model.retry} className="px-1 text-xs text-blue-700 underline">Tentar novamente</button>}
     </MapLayerMenu>

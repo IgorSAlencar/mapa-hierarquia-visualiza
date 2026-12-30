@@ -8,13 +8,16 @@ import { dissolveTerritoryGroups, sharedAcrossGroups } from '@/lib/territoryHier
 import { simulationComparisonPoints, simulationPresentationFeatures } from '@/lib/territorySimulationPresentation';
 import { comparisonColors } from '@/lib/territorySimulationComparison';
 import { createTerritorySeatPopup } from '@/lib/territorySeatPopup';
+import { createRouteLineAnimation } from '@/lib/routeLineAnimation';
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 const COVERAGE_LAYERS = ['territory-coverage-fill', 'territory-coverage-line'];
 const coverageColor: mapboxgl.Expression = ['match', ['get', 'method'], 'active', coverageColors.active,
   'history', coverageColors.history, 'neighbor', coverageColors.neighbor, '#64748b'];
 const GROUP_LAYERS = ['territory-group-fill', 'territory-group-line', 'territory-proposed-group-fill', 'territory-proposed-group-line'];
-const SEAT_ROUTE_LAYERS = ['territory-seat-routes-casing', 'territory-seat-routes-line', 'territory-seat-routes-label'];
+const SEAT_ROUTE_LINES = ['territory-seat-routes-casing', 'territory-seat-routes-line'];
+const SEAT_ROUTE_LAYERS = [...SEAT_ROUTE_LINES, 'territory-seat-routes-label'];
+const seatRouteAnimation = createRouteLineAnimation('territory-seat-routes', ...SEAT_ROUTE_LINES);
 const LAYERS = ['territory-label', 'territory-fill', 'territory-shared-fill', 'territory-line', 'territory-focus-line', 'territory-performance-label', 'territory-simulation-links', 'territory-simulation-links-current', 'territory-simulation-seats', 'territory-simulation-seat-badge', 'territory-simulation-proposed-fill', 'territory-simulation-proposed-outline', 'territory-simulation-proposed-focus', ...SEAT_ROUTE_LAYERS];
 
 function seatPin(color: string) {
@@ -98,12 +101,13 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       write('territory-simulation', EMPTY);
       write('territory-simulation-changes', EMPTY); write('territory-simulation-proposed-areas', EMPTY);
       write('territory-seat-routes', EMPTY);
+      seatRouteAnimation.clear(map);
       for (const id of [...LAYERS, ...GROUP_LAYERS, ...COVERAGE_LAYERS]) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
       return;
     }
     try {
       for (const id of ['territory-areas', 'territory-groups', 'territory-proposed-groups', 'territory-shared', 'territory-labels', 'territory-simulation', 'territory-simulation-changes', 'territory-simulation-proposed-areas', 'territory-seat-routes']) {
-        if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: EMPTY });
+        if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: EMPTY, lineMetrics: id === 'territory-seat-routes' });
       }
       if (!map.hasImage('territory-hatch')) {
         const size = 8;
@@ -190,8 +194,10 @@ export function useTerritoryMap({ mapRef, version, state, focus, expanded, onSel
       write('territory-simulation', visible.simulation?.links ?? { type: 'FeatureCollection', features: state.simulationLinks?.features.filter(feature => state.selectedKeys.includes(Number(feature.properties?.chave_supervisao))) ?? [] });
       write('territory-simulation-changes', visible.simulation?.changes ?? EMPTY);
       write('territory-simulation-proposed-areas', visible.simulation?.areas ?? EMPTY);
-      write('territory-seat-routes', state.simulationComparison?.seatRoutes ?? EMPTY);
       const comparison = state.simulationComparison;
+      const seatRoutes = comparison?.seatRoutes ?? EMPTY;
+      write('territory-seat-routes', seatRoutes);
+      seatRouteAnimation.sync(map, seatRoutes);
       const comparing = comparison?.mode === 'compare';
       const withPoints = markerVisibility?.stores || state.showAllPoints || state.presentation === 'simulation' || callbacks.current.focus != null;
       map.setLayoutProperty('territory-label', 'text-anchor', withPoints ? 'bottom' : 'center');

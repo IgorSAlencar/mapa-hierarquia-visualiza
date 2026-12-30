@@ -8,12 +8,12 @@ const LAYERS = ['region-overlay-lojas-cir', 'region-overlay-agencias-cir', 'regi
 const isOtherOverlay = (id: string) => /^(structure-|supervision-area-|supervisions-compare-|planner-)/.test(id)
   && !PLANNER_PRIORITY_BADGE_LAYER_IDS.some((layer) => layer === id);
 
-export function usePadePortfolioMap({ mapRef, version, state, expanded, onSelect, onError }: {
+export function usePadePortfolioMap({ mapRef, version, state, expanded, statusRail, onSelect, onError }: {
   mapRef: RefObject<mapboxgl.Map | null>; version: number; state: PadePortfolioMapState | null;
-  expanded: boolean; onSelect?: (place: PadePlaceSelection) => void; onError?: (message: string | null) => void;
+  expanded: boolean; statusRail: boolean; onSelect?: (place: PadePlaceSelection) => void; onError?: (message: string | null) => void;
 }) {
-  const live = useRef({ state, expanded, onSelect, onError });
-  live.current = { state, expanded, onSelect, onError };
+  const live = useRef({ state, expanded, statusRail, onSelect, onError });
+  live.current = { state, expanded, statusRail, onSelect, onError };
   const drawRef = useRef<(() => void) | null>(null);
   const active = state !== null;
 
@@ -44,15 +44,17 @@ export function usePadePortfolioMap({ mapRef, version, state, expanded, onSelect
         const current = live.current.state;
         if (!current || disposed) return;
         try {
-          const places = padePortfolioPlaces(current.portfolio).filter((place) => place.coordinates);
+          const places = padePortfolioPlaces(current.portfolio).filter((place) =>
+            place.coordinates && (!current.storesOnly || place.kind === 'loja'));
           if (current.tick !== fittedTick) {
             fittedTick = current.tick;
             const targets = current.focus ? places.filter((place) => place.kind === current.focus!.kind && place.id === current.focus!.id) : places;
             if (targets.length) {
               const bounds = new mapboxgl.LngLatBounds(); targets.forEach((place) => bounds.extend(place.coordinates!));
               const width = map.getContainer().clientWidth;
-              map.fitBounds(bounds, { padding: { top: 65, right: 45, bottom: 75,
-                left: live.current.expanded && width >= 768 ? 435 : 35 },
+              const rail = live.current.statusRail;
+              map.fitBounds(bounds, { padding: { top: rail ? 120 : 65, right: 45, bottom: 75,
+                left: (live.current.expanded && width >= 768 ? 435 : 35) + (rail ? 65 : 0) },
                 maxZoom: current.focus ? 15 : 12, duration: 650 });
             }
             live.current.onError?.(targets.length ? null : 'Nenhum item desta carteira possui coordenadas disponíveis.');

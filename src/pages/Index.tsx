@@ -33,7 +33,7 @@ import {
   type ProductionHeatmapMetric,
   type SqlMapPoint,
 } from '@/lib/mapDataApi';
-import { buildProductionQuantileScale } from '@/lib/municipalityChoropleth';
+import { buildProductionQuantileScale, productionNavigationScope } from '@/lib/municipalityChoropleth';
 import { usePanelDrag } from '@/hooks/usePanelDrag';
 import {
   FILTROS_INICIAIS,
@@ -46,6 +46,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { fetchDrivingRoute } from '@/lib/mapboxDirections';
 import { useAuth } from '@/context/AuthContext';
+import { padeStoreMetric } from '../../shared/padeStoreMetrics.js';
 import type { AuthUser } from '@/lib/authApi';
 import VisitTreatmentDrawer from '@/components/visits/VisitTreatmentDrawer';
 import { FEATURE_FLAGS } from '@/lib/featureFlags';
@@ -140,6 +141,7 @@ const Index = () => {
   const [padeInitialPath, setPadeInitialPath] = useState<PadeEntity[]>([]);
   const [expressinhoReport, setExpressinhoReport] = useState<ExpressinhoReport | null>(null);
   const [padePortfolioState, setPadePortfolioState] = useState<PadePortfolioMapState | null>(null);
+  const [padeStoresRequested, setPadeStoresRequested] = useState(false);
   const [padeExpanded, setPadeExpanded] = useState(true);
   const [padeMapError, setPadeMapError] = useState<string | null>(null);
   const [padeTerritoryState, setPadeTerritoryState] = useState<TerritoryMapState | null>(null);
@@ -181,6 +183,7 @@ const Index = () => {
   const [visitFocus, setVisitFocus] = useState<{ tick: number; stopId: number | null } | null>(null);
   const [plannerTerritory, setPlannerTerritory] = useState<string | null>(null);
   const [plannerGenerationTick, setPlannerGenerationTick] = useState(0);
+  const [plannerJourneyComplete, setPlannerJourneyComplete] = useState(false);
   const [plannerTerritoryRadiusKm, setPlannerTerritoryRadiusKm] = useState<number | null>(null);
   const [plannerAgencyFocus, setPlannerAgencyFocus] = useState<(PlannerAgencyEndpoint & { tick: number }) | null>(null);
   const [plannerOriginAgency, setPlannerOriginAgency] = useState<PlannerRouteEndpoint | null>(null);
@@ -216,7 +219,16 @@ const Index = () => {
   const [heatmapPeriods, setHeatmapPeriods] = useState<number[]>([]);
   const [heatmapMetricId, setHeatmapMetricId] = useState('');
   const [heatmapPeriod, setHeatmapPeriod] = useState<number | null>(null);
-  const [heatmapData, setHeatmapData] = useState<ProductionHeatmapData | null>(null);
+  const [loadedHeatmap, setHeatmapData] = useState<ProductionHeatmapData | null>(null);
+  const [heatmapAutoOpen, setHeatmapAutoOpen] = useState(false);
+  const restrictedHeatmap = user != null && !user.isAdmin && ['supervisor', 'coordenador', 'gerente_area'].includes(user.role);
+  // Mesmo sem indicador selecionado, a carteira determina onde é possível navegar.
+  const requestedMetricId = heatmapMetricId || (restrictedHeatmap ? heatmapMetrics[0]?.id : '');
+  const currentHeatmap = loadedHeatmap?.period === heatmapPeriod && loadedHeatmap?.metric.id === requestedMetricId
+    ? loadedHeatmap : null;
+  const heatmapData = heatmapAutoOpen || !heatmapMetricId ? null : currentHeatmap;
+  const heatmapScope = useMemo(() => activeSection === 'heatmap' && restrictedHeatmap
+    ? productionNavigationScope(currentHeatmap) : null, [activeSection, restrictedHeatmap, currentHeatmap]);
   const [heatmapUf, setHeatmapUf] = useState<string | null>(null);
   const [returnToTerritoryOnHeatmapExit, setReturnToTerritoryOnHeatmapExit] = useState(false);
   const [heatmapMunicipality, setHeatmapMunicipality] = useState<{ code: string; name: string } | null>(null);
@@ -272,6 +284,7 @@ const Index = () => {
     setHeatmapOptionsError(null);
     void fetchProductionHeatmapOptions(controller.signal)
       .then((options) => {
+        if (controller.signal.aborted) return;
         setHeatmapMetrics(Array.isArray(options.metrics) ? options.metrics : []);
         setHeatmapPeriods(Array.isArray(options.periods) ? options.periods : []);
         setHeatmapPeriod((current) =>
@@ -291,7 +304,7 @@ const Index = () => {
   }, [activeSection, heatmapRetryTick]);
 
   useEffect(() => {
-    if (activeSection !== 'heatmap' || !heatmapMetricId || !heatmapPeriod) {
+    if (activeSection !== 'heatmap' || !requestedMetricId || !heatmapPeriod) {
       setHeatmapData(null);
       setHeatmapDataLoading(false);
       setHeatmapDataError(null);
@@ -301,8 +314,10 @@ const Index = () => {
     setHeatmapData(null);
     setHeatmapDataLoading(true);
     setHeatmapDataError(null);
-    void fetchProductionHeatmap(heatmapMetricId, heatmapPeriod, controller.signal)
-      .then((data) => setHeatmapData(data))
+    void fetchProductionHeatmap(requestedMetricId, heatmapPeriod, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setHeatmapData(data);
+      })
       .catch((error) => {
         if (error instanceof DOMException && error.name === 'AbortError') return;
         setHeatmapDataError(error instanceof Error ? error.message : 'Falha ao carregar a produção.');
@@ -311,7 +326,25 @@ const Index = () => {
         if (!controller.signal.aborted) setHeatmapDataLoading(false);
       });
     return () => controller.abort();
-  }, [activeSection, heatmapMetricId, heatmapPeriod, heatmapRetryTick]);
+  }, [activeSection, requestedMetricId, heatmapPeriod, heatmapRetryTick]);
+
+  useEffect(() => {
+    if (!heatmapScope || !currentHeatmap) return;
+    // Revalida também o atalho da ficha regional e a troca de período.
+    const outside = heatmapUf && !heatmapScope.allowsState(heatmapUf);
+    if (outside || (heatmapMunicipality && !heatmapScope.allowsMunicipality(heatmapMunicipality.code))) {
+      setHeatmapMunicipality(null);
+    }
+    if (outside) {
+      setHeatmapStateLabel(null);
+      setHeatmapUf(null);
+    }
+    if ((heatmapAutoOpen || outside) && heatmapScope.singleUf) {
+      setHeatmapUf(heatmapScope.singleUf);
+      setHeatmapMetricId(currentHeatmap.metric.id);
+    }
+    setHeatmapAutoOpen(false);
+  }, [heatmapAutoOpen, currentHeatmap, heatmapScope, heatmapUf, heatmapMunicipality]);
 
   // Município quando um estado está selecionado OU quando o usuário pede a visão detalhada.
   const heatmapByMunicipality = Boolean(heatmapUf) || heatmapViewByMunicipality;
@@ -585,6 +618,7 @@ const Index = () => {
   const handleSelectSection = (section: NavigatorSection | null, returnToTerritory = false) => {
     if (section === 'pade-equipe' && !canOpenPadePanel(user)) return;
     if (section !== 'pade-equipe') {
+      setPadeStoresRequested(false);
       setPadeInitialPath([]);
       setPadePortfolioState(null); setPadeMapError(null);
       handlePadeTerritoryMapChange(null);
@@ -600,6 +634,8 @@ const Index = () => {
     const leavingHeatmap = activeSection === 'heatmap' && section !== 'heatmap';
     setReturnToTerritoryOnHeatmapExit(leavingHeatmap && returnToTerritory);
     if (section === 'heatmap' && activeSection !== 'heatmap') {
+      setHeatmapAutoOpen(restrictedHeatmap);
+      setHeatmapMetrics([]);
       setHeatmapMetricId('');
       setHeatmapData(null);
       setHeatmapDataError(null);
@@ -624,6 +660,7 @@ const Index = () => {
       setNavigatorMinimized(true);
     }
     if (section === 'planejar') {
+      if (activeSection !== 'planejar') setPlannerJourneyComplete(false);
       const viewportHeight = window.innerHeight;
       const compactNotebook = window.innerWidth <= 1600 && viewportHeight <= 900;
       const plannerHeightLimit = compactNotebook ? 468 : 520;
@@ -648,6 +685,7 @@ const Index = () => {
       setNavigatorMinimized(true);
     }
     if (leavingHeatmap) {
+      setHeatmapAutoOpen(false);
       setHeatmapMunicipality(null);
       setHeatmapMetricId('');
       setHeatmapData(null);
@@ -1020,6 +1058,7 @@ const Index = () => {
           onExpressinhoReport={setExpressinhoReport}
           onClose={() => handleSelectSection(null)} onExpandedChange={setPadeExpanded}
           mapState={padePortfolioState} onMapChange={handlePadeMapChange} mapError={padeMapError}
+          storesRequested={padeStoresRequested}
           onTerritoryMapChange={handlePadeTerritoryMapChange} territoryState={padeTerritoryState} territoryFocus={padeTerritoryFocus}
           territoryShared={padeTerritoryShared} onTerritorySelect={handlePadeTerritorySelect} territoryMapError={padeTerritoryError} />
       )}
@@ -1043,7 +1082,11 @@ const Index = () => {
       )}
       {!treatmentOpen && activeSection === 'planejar' && (
         <RoutePlannerPanel
-          onGenerateOpportunities={() => setPlannerGenerationTick(tick => tick + 1)}
+          journeyComplete={plannerJourneyComplete}
+          onJourneyCompleteChange={complete => {
+            setPlannerJourneyComplete(complete);
+            if (complete) setPlannerGenerationTick(tick => tick + 1);
+          }}
           onPlanTeam={canPlanTeamRoutes(user) ? () => handleSelectSection('planejar-equipe') : undefined}
           onBack={() => {
             handleSelectSection(null);
@@ -1291,11 +1334,12 @@ const Index = () => {
           fitInitialAgencyScope={!user?.isAdmin}
           initialTerritoryRole={user?.role}
           productionHeatmapActive={activeSection === 'heatmap'}
+          productionHeatmapScope={heatmapScope}
           returnToTerritoryOnHeatmapExit={returnToTerritoryOnHeatmapExit}
           productionHeatmapRows={heatmapRows}
           productionHeatmapScale={heatmapScale}
           productionHeatmapMetric={
-            heatmapData?.metric ?? heatmapMetrics.find((metric) => metric.id === heatmapMetricId) ?? null
+            heatmapData?.metric ?? (heatmapAutoOpen ? null : heatmapMetrics.find((metric) => metric.id === heatmapMetricId)) ?? null
           }
           productionHeatmapPeriod={heatmapPeriod}
           productionHeatmapUf={heatmapUf}
@@ -1304,6 +1348,7 @@ const Index = () => {
           productionHeatmapLevel={heatmapByMunicipality ? 'municipio' : 'estado'}
           productionHeatmapStateRows={heatmapStateRows}
           onProductionHeatmapStateChange={(uf, label) => {
+            setHeatmapAutoOpen(false);
             setHeatmapMunicipality(null);
             setHeatmapUf(uf);
             setHeatmapStateLabel(label);
@@ -1311,6 +1356,7 @@ const Index = () => {
           onProductionHeatmapRequest={(scope) => {
             handleSelectSection('heatmap');
             if (scope) {
+              setHeatmapAutoOpen(false);
               setHeatmapUf(scope.uf);
               setHeatmapStateLabel(scope.label);
               setHeatmapMunicipality(scope.municipalityCode ? {
@@ -1353,6 +1399,8 @@ const Index = () => {
           onTeamRouteMapSelect={setTeamRouteMapSelection}
           onTeamRouteMapError={setTeamRouteMapError}
           padePortfolioState={activeSection === 'pade-equipe' ? padePortfolioState : null}
+          onShowPadeStores={activeSection === 'pade-equipe' && user?.role === 'supervisor' && padeStoreMetric(padeSelection.indicator)
+            ? () => setPadeStoresRequested(true) : undefined}
           onPadePlaceSelect={handlePadePlaceSelect}
           onPadeMapError={setPadeMapError}
           territoryState={activeSection === 'comparar' ? territoryState : activeSection === 'pade-equipe' ? padeTerritoryState : null}
@@ -1420,7 +1468,8 @@ const Index = () => {
             />
           </div>
         )}
-        {activeSection !== 'comparar' && activeSection !== 'heatmap' && <MiniPet performance={activeSection === 'pade-equipe' && !treatmentOpen && user?.role === 'supervisor'
+        {activeSection !== 'comparar' && activeSection !== 'heatmap' &&
+          !(activeSection === 'planejar' && plannerJourneyComplete) && <MiniPet performance={activeSection === 'pade-equipe' && !treatmentOpen && user?.role === 'supervisor'
           && !user.isAdmin && expressinhoReport?.owner === user.funcional && expressinhoReport.indicator === padeSelection.indicator
           && expressinhoReport.view === padeSelection.view && (!padeSelection.period || expressinhoReport.period === padeSelection.period)
           ? expressinhoReport : null} />}

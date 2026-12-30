@@ -1,18 +1,20 @@
 import type mapboxgl from 'mapbox-gl';
 import type { VisitRoute } from '@/data/visitRoutes';
 import { fetchDrivingGeometry, getCachedDrivingGeometry } from '@/lib/mapboxDirections';
+import { createRouteLineAnimation } from './routeLineAnimation';
 
 /**
  * Camada de roteiro de visitas: linha azul ligando as paradas + círculos
  * numerados coloridos por status. Mantida fora do MapComponent para não
  * inchar o arquivo principal.
  *
- * A linha usa a Mapbox Directions API para seguir as ruas; enquanto a
- * resposta não chega (ou se falhar), mostra a ligação reta entre paradas.
+ * O planejamento aguarda o trajeto pelas ruas. Roteiros salvos sem
+ * geometria usam a ligação direta entre paradas.
  */
 
 const SOURCE_ID = 'visit-route';
 const LINE_LAYER_ID = 'visit-route-line';
+const routeAnimation = createRouteLineAnimation(SOURCE_ID, LINE_LAYER_ID);
 const STOP_CIRCLE_LAYER_ID = 'visit-route-stops';
 const STOP_NUMBER_LAYER_ID = 'visit-route-stop-numbers';
 
@@ -61,11 +63,12 @@ const featureClickCallbacks = new WeakMap<mapboxgl.Map, VisitRouteMapFeatureClic
 /** Id do roteiro exibido em cada mapa, para descartar respostas atrasadas da Directions API. */
 const activeRouteIds = new WeakMap<mapboxgl.Map, string>();
 
-/**
- * Chave dos dados desenhados por mapa (`roteiro:tipoDeLinha`). Evita
- * reprocessar o GeoJSON quando só a parada selecionada mudou.
- */
-const renderedDataKeys = new WeakMap<mapboxgl.Map, string>();
+function drawRoutes(m: mapboxgl.Map, data: GeoJSON.FeatureCollection): void {
+  const source = m.getSource(SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
+  if (!source) return;
+  source.setData(data);
+  routeAnimation.sync(m, data);
+}
 
 /** Aceita array de [lng,lat] ou GeoJSON LineString vindo do banco. */
 function normalizeRouteGeometry(
@@ -194,10 +197,9 @@ function ensureLayers(m: mapboxgl.Map): void {
   if (!m.getSource(SOURCE_ID)) {
     m.addSource(SOURCE_ID, {
       type: 'geojson',
+      lineMetrics: true,
       data: { type: 'FeatureCollection', features: [] },
     });
-    // Fonte recriada (primeira vez ou troca de estilo): força novo setData.
-    renderedDataKeys.delete(m);
   }
 
   if (!m.getLayer(LINE_LAYER_ID)) {
@@ -452,9 +454,7 @@ function applyRouteSelectionStyles(
 }
 
 /**
- * Busca o trajeto pelas ruas (Directions API) e, quando disponível, troca a
- * linha reta pela geometria real. Se o roteiro ativo mudar antes da resposta,
- * o resultado é descartado.
+ * Desenha o trajeto pelas ruas somente se o roteiro ainda estiver ativo.
  */
 function applyStreetGeometry(m: mapboxgl.Map, route: VisitRoute): void {
   const stops = [
@@ -463,14 +463,10 @@ function applyStreetGeometry(m: mapboxgl.Map, route: VisitRoute): void {
     ...(route.destination ? [[route.destination.lng, route.destination.lat] as [number, number]] : []),
   ];
   void fetchDrivingGeometry(route.id, stops).then((geometry) => {
-    // Sem rota de carro possível: mantém a linha reta já desenhada.
     if (!geometry) return;
     if (activeRouteIds.get(m) !== route.id) return;
     try {
-      const src = m.getSource(SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
-      if (!src) return;
-      src.setData(buildFeatureCollection(route, geometry));
-      renderedDataKeys.set(m, `${route.id}:street`);
+      drawRoutes(m, buildFeatureCollection(route, geometry));
     } catch {
       /* mapa ou estilo descartado durante a requisição */
     }
@@ -479,7 +475,7 @@ function applyStreetGeometry(m: mapboxgl.Map, route: VisitRoute): void {
 
 export function removeVisitRouteFromMap(m: mapboxgl.Map): void {
   activeRouteIds.delete(m);
-  renderedDataKeys.delete(m);
+  routeAnimation.clear(m);
   stopClickCallbacks.delete(m);
   featureClickCallbacks.delete(m);
   removeInteractions(m);
@@ -550,14 +546,8 @@ export function syncVisitRouteOnMap(
     const lineCoordinates: [number, number][] | undefined = awaitingStreetGeometry
       ? []
       : (streetGeometry ?? undefined);
-    const dataKey = `${route.id}:${persistedGeometry ? 'persisted' : streetGeometry ? 'street' : awaitingStreetGeometry ? 'pending' : 'straight'}`;
-
-    const src = m.getSource(SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
-    if (!src) return;
-    // Sempre reescreve o GeoJSON: confiar só na chave falha quando um sync
-    // anterior marcou sucesso mas a fonte foi esvaziada no meio do fitBounds.
-    src.setData(buildFeatureCollection(route, lineCoordinates));
-    renderedDataKeys.set(m, dataKey);
+    // Reenvia os dados após fitBounds sem reiniciar a animação do mesmo caminho.
+    drawRoutes(m, buildFeatureCollection(route, lineCoordinates));
 
     // Snapshot salvo não recalcula Directions (preserva o caminho histórico).
     // Sem geometria salva, a linha reta acima já cobre o "Ver rota".
@@ -598,13 +588,7 @@ export function syncVisitRoutesOnMap(
     showRouteLayers(m);
     ensureInteractions(m);
 
-    const source = m.getSource(SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
-    if (!source) return;
-    source.setData(buildVisitRoutesFeatureCollection(items));
-    renderedDataKeys.set(
-      m,
-      `multi:${items.map(({ route }) => route.id).join('|')}`
-    );
+    drawRoutes(m, buildVisitRoutesFeatureCollection(items));
     applyRouteSelectionStyles(m, selectedRouteId, selectedStopKey, true);
   } catch {
     /* estilo recarregando; o efeito reexecuta via mapReadyVersion */

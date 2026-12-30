@@ -1,14 +1,15 @@
-import { Store } from 'lucide-react';
+import { MapPin, Store } from 'lucide-react';
 
 interface Props {
-  storeCount: number;
+  storeCount: number | null;
   activeStoreCount?: number | null;
   activeStorePeriod?: number;
+  visibleStoreCount?: number;
   showActive?: boolean;
   loading?: boolean;
 }
 
-export function MapStoreCounts({ storeCount, activeStoreCount, activeStorePeriod: period, showActive = true, loading = false }: Props) {
+export function MapStoreCounts({ storeCount, activeStoreCount, activeStorePeriod: period, visibleStoreCount, showActive = true, loading = false }: Props) {
   const periodLabel = period
     ? new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' })
       .format(new Date(Math.floor(period / 100), period % 100 - 1, 1))
@@ -21,7 +22,7 @@ export function MapStoreCounts({ storeCount, activeStoreCount, activeStorePeriod
       </span>
       <span>
         <strong className="block text-sm font-semibold tabular-nums text-slate-900">
-          {loading ? '—' : storeCount.toLocaleString('pt-BR')}
+          {loading ? '—' : storeCount?.toLocaleString('pt-BR') ?? '—'}
         </strong>
         <span className="block text-[8px] uppercase tracking-wide text-slate-400">Lojas</span>
       </span>
@@ -36,6 +37,16 @@ export function MapStoreCounts({ storeCount, activeStoreCount, activeStorePeriod
             <span className="sr-only">{activeStoreHint}</span>
           </span>
         </>
+      )}
+      {visibleStoreCount != null && (
+        <span className="ml-auto flex items-center gap-2 border-l border-slate-200 pl-3 pr-2 text-blue-800"
+          title="Lojas vinculadas à agência exibidas com os filtros atuais">
+          <MapPin className="h-4 w-4" aria-hidden />
+          <span>
+            <strong className="block text-sm font-semibold tabular-nums">{visibleStoreCount.toLocaleString('pt-BR')}</strong>
+            <span className="block text-[8px] uppercase tracking-wide">No mapa</span>
+          </span>
+        </span>
       )}
     </div>
   );

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { pool, poolConnect, sql } from '../server/db/sqlServer.js';
 import { fetchAgencyCoordinates } from '../server/repositories/mapDataRepository.js';
+import { getAgencyDetail } from '../server/services/mapDataService.js';
+import { previousTerritoryPeriod } from '../server/domain/territory.js';
 
 let transaction;
 try {
@@ -32,6 +34,19 @@ try {
     INSERT #AreaManagers VALUES (100,10);
     INSERT #Coordinators VALUES (200,20);
     INSERT #Supervisors VALUES (300,30);
+    ALTER TABLE #AreaManagers ADD NOME_FUNC nvarchar(100), GUERRA_FUNC nvarchar(100);
+    ALTER TABLE #Coordinators ADD NOME_FUNC nvarchar(100), GUERRA_FUNC nvarchar(100);
+    ALTER TABLE #Supervisors ADD NOME_FUNC nvarchar(100), GUERRA_FUNC nvarchar(100);
+    CREATE TABLE #Entities(COD_AG bigint,CHAVE_GERENCIA_AREA int,CHAVE_COORDENACAO int,CHAVE_SUPERVISAO int,
+      DESC_GERENCIA_AREA nvarchar(100),DESC_COORDENACAO nvarchar(100),DESC_SUPERVISAO nvarchar(100));
+    INSERT #Entities VALUES (1,10,20,30,'GA','CO','SUP'),(1,10,20,30,'GA','CO','SUP'),(4,10,20,30,'GA','CO','SUP');
+    CREATE TABLE #Stores(COD_AG_LOJA bigint,CHAVE_LOJA int,TIPO_POSTO nvarchar(50));
+    INSERT #Stores VALUES (1,10,'Tradicional'),(1,10,'Tradicional'),(1,11,'Ilha'),(1,12,'Outro'),
+      (1,13,'Ilha'),(1,14,'Tradicional'),(8,15,'Tradicional');
+    CREATE TABLE #Indicators(CHAVE_LOJA int,PERIODO int,QTD_ATIVOS int);
+    DECLARE @period int = ${previousTerritoryPeriod()};
+    INSERT #Indicators VALUES (10,@period,1),(10,@period,1),(11,@period,2),(12,@period,1),
+      (13,@period,0),(14,@period-100,1),(15,@period,1);
   `);
   const tables = {
     'TESTE..TB_COORD_AG_IGOR': '#Agencies',
@@ -39,13 +54,16 @@ try {
     'TESTE..TB_COORD_GA': '#AreaManagers',
     'TESTE..TB_COORD_COORDENADOR': '#Coordinators',
     'TESTE..TB_COORD_SUP': '#Supervisors',
+    'MESU..CONS_DISTRIBUICAO_ENTIDADES': '#Entities',
+    'DATALAKE..DL_BRADESCO_EXPRESSO': '#Stores',
+    'DATAWAREHOUSE..TB_INDICADORES_BE': '#Indicators',
   };
   const requestMock = mock.method(pool, 'request', () => {
     const request = new sql.Request(transaction);
     const query = request.query.bind(request);
     request.query = source => {
       for (const [table, replacement] of Object.entries(tables)) source = source.replaceAll(table, replacement);
-      assert.doesNotMatch(source, /\b(?:TESTE|PADE|MESU)\s*\./i);
+      assert.doesNotMatch(source, /\b(?:TESTE|PADE|MESU|DATALAKE|DATAWAREHOUSE)\s*\./i);
       return query(source);
     };
     return request;
@@ -67,6 +85,16 @@ try {
     assert.deepEqual(await codes({ user, hierarchy: { chaveSupervisao: 31 } }), [], 'hierarchy filters cannot widen access');
   }
   assert.deepEqual(await codes({ user: { role: 'supervisor', funcional: '999' } }), []);
+  const supervisor = { role: 'supervisor', funcional: '300' };
+  const detail = await getAgencyDetail('1', supervisor);
+  assert.equal(detail.hierarchy.length, 3);
+  assert.equal(detail.storeCount, 5);
+  assert.equal(detail.activeStorePeriod, previousTerritoryPeriod());
+  assert.equal(detail.activeStoreCount, 2, 'distinct active retail stores from the previous month only');
+  assert.equal((await getAgencyDetail('4', admin)).activeStoreCount, 0);
+  assert.equal(await getAgencyDetail('1', { role: 'supervisor', funcional: '999' }), null);
+  await new sql.Request(transaction).query('DELETE FROM #Indicators;');
+  assert.equal((await getAgencyDetail('1', admin)).activeStoreCount, null, 'no monthly data is distinct from zero');
   assert.deepEqual(await codes({ user: admin, bbox: { minLng: -47.5, maxLng: -46.5, minLat: -24.5, maxLat: -23.5 } }), [4]);
   const limited = await codes({ user: admin, limit: 1 });
   assert.equal(limited.length, 1);

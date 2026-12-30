@@ -16,6 +16,11 @@ test('indicador usa M0 verde, histórico amarelo e quatro meses sem produção v
   assert.deepEqual(productionMarkerCounts(productionStoresToMapPoints(stores), classifications), { total: 3, alta: 1, media: 1, baixa: 1 });
 });
 
+test('a loja sem histórico entra apenas no total, sem simular produção zero', () => {
+  const points = productionStoresToMapPoints([store('unknown'), store('red')]);
+  assert.deepEqual(productionMarkerCounts(points, { 'sql-loja-red': 'alta' }), { total: 2, baixa: 0, media: 0, alta: 1 });
+});
+
 test('lojas sem coordenadas válidas e duplicatas não aumentam a contagem do mapa', () => {
   const stores = [store('valid'), store('valid'), store('missing', { lat: null }), store('zero', { lng: 0, lat: 0 }),
     store('invalid', { lat: 91 }), store('nan', { lng: NaN }), store('')];
