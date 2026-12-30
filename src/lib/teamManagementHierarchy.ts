@@ -1,8 +1,9 @@
-import type { CommercialPeer, TeamMember, TeamNetworkCounts, TeamPreview2027 } from "./teamManagementApi";
+import type { CommercialPeer, TeamMember, TeamNetworkCounts, TeamNetworkLeader, TeamPreview2027 } from "./teamManagementApi";
 export interface TeamHierarchyFocus { area: number; coordination?: number }
 
 type HierarchyMember = Pick<TeamMember, "id" | "name" | "level" | "label" | "areaKey" | "areaLabel" | "coordinationKey" | "coordinationLabel" | "endedAt">;
 export interface PreviewMember extends HierarchyMember {
+  owner: TeamNetworkLeader;
   counts: TeamNetworkCounts;
 }
 export type DirectoryMember = HierarchyMember & { readOnly: true; key: number };
@@ -31,14 +32,31 @@ export interface TeamHierarchyArea<T = TeamMember> {
   coordinations: TeamHierarchyCoordination<T>[];
 }
 
+const normalizedName = (name: string) => name.trim().replace(/\s+/g, " ").normalize("NFC").toLocaleUpperCase("pt-BR");
+
+// Preview paths identify branches, never employee assignments. Senior and
+// leader rows in the simulation currently only supply the person's name.
+export function previewAssignments(members: TeamMember[], owner: Pick<TeamNetworkLeader, "name" | "employeeId">, commercialKey?: number | null) {
+  const name = normalizedName(owner.name ?? "");
+  const matches = members.filter(member => !member.endedAt && (owner.employeeId != null
+    ? member.employeeId === owner.employeeId
+    : name && normalizedName(member.name) === name));
+  if (matches.length > 1 && commercialKey) {
+    const sameSeat = matches.filter(member => member.level === 3 && member.key === commercialKey);
+    if (sameSeat.length === 1) return sameSeat;
+  }
+  return matches;
+}
+
 // Group by the full path so that repeated keys in different branches stay separate.
 export function buildPreviewHierarchy(data?: TeamPreview2027) {
   const nodes = new Map<string, PreviewMember>();
   const seen = new Set<string>();
   for (const row of data?.items ?? []) {
+    const { area, coordination, commercial } = row.hierarchy;
+    if (![area, coordination, commercial].some(level => (level.key ?? 0) > 0)) continue;
     if (seen.has(row.code)) continue;
     seen.add(row.code);
-    const { area, coordination, commercial } = row.hierarchy;
     const areaKey = area.key ?? 0;
     const coordinationKey = coordination.key ?? 0;
     const areaLabel = area.region || (areaKey ? `Sênior ${areaKey}` : "Sênior não identificado");
@@ -46,14 +64,14 @@ export function buildPreviewHierarchy(data?: TeamPreview2027) {
     const areaId = String(areaKey);
     const leaderId = `${areaId}-${coordinationKey}`;
     const commercialLabel = commercial.region || `Comercial ${commercial.key ?? "sem identificação"}`;
-    for (const [level, id, label, name] of [
-      [5, areaId, areaLabel, area.name],
-      [4, leaderId, coordinationLabel, coordination.name],
-      [3, `${leaderId}-${commercial.key ?? 0}`, commercialLabel, commercial.name || commercialLabel],
+    for (const [level, id, label, owner] of [
+      [5, areaId, areaLabel, area],
+      [4, leaderId, coordinationLabel, coordination],
+      [3, `${leaderId}-${commercial.key ?? 0}`, commercialLabel, commercial],
     ] as const) {
       let node = nodes.get(id);
       if (!node) {
-        node = { id, level, label, name: name || "Gestor não informado", areaKey,
+        node = { id, level, label, owner, name: owner.name || (level === 3 ? commercialLabel : "Gestor não informado"), areaKey,
           areaLabel, coordinationKey: level === 5 ? 0 : coordinationKey, coordinationLabel, endedAt: null,
           counts: { id, agencies: data.snapshot ? 0 : null, pas: data.snapshot ? 0 : null, stores: data.storesAvailable ? 0 : null } };
         nodes.set(id, node);

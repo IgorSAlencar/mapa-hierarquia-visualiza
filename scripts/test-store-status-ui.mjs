@@ -12,11 +12,17 @@ const app = path.join(directory, 'app.tsx');
 const closedLayer = 'region-overlay-lojas-closed-badge';
 const blockedLayer = 'region-overlay-lojas-blocked-badge';
 const storeLayer = 'region-overlay-lojas-cir';
+const seat = { id: 'seat-1', kind: 'supervisor', nome: 'Supervisão 1', commercialLevel: 'supervisor',
+  chaveEntidade: 1, chaveCoordenacao: 1, chaveGerenciaArea: 1, lngLat: [-46.9, -22.63] };
+const agency = { id: 'agency-1', kind: 'agencia', nome: 'Agência 1', codAg: '1', lngLat: [-46.1, -23.35] };
 const stores = [
   { id: 'closed', nome: 'Encerrada', lngLat: [-47, -23], dataEncerramentoBacen: '2026-08-01', dataBloqueio: '2026-07-15' },
   { id: 'blocked', nome: 'Bloqueada', lngLat: [-46.5, -23], dataEncerramentoBacen: null, dataBloqueio: '2026-07-15' },
   { id: 'active', nome: 'Ativa', lngLat: [-46, -23], dataEncerramentoBacen: null, dataBloqueio: null },
-].map(store => ({ ...store, kind: 'loja', segmento: 'Varejo', tipoPosto: 'Tradicional' }));
+  { id: 'inactive', nome: 'Sem atividade', lngLat: [-46.25, -23], hasPortfolioActivity: false },
+  { id: 'future', nome: 'Encerramento futuro', lngLat: [-46.75, -23], tipoPosto: 'Exclusivo', dataEncerramentoBacen: '2099-01-01' },
+].map(store => ({ kind: 'loja', tipoPosto: 'Tradicional', hasPortfolioActivity: true,
+  codAg: store.id === 'blocked' ? '2' : '1', ...store }));
 let server; let browser; let page;
 try {
   await mkdir(directory, { recursive: true });
@@ -35,7 +41,7 @@ try {
     history.replaceState(null,'','/');
     createRoot(document.getElementById('root')).render(<App/>);
   `);
-  server = await createServer({ server: { host: '127.0.0.1', port: 0, open: false }, define: {
+  server = await createServer({ server: { host: '127.0.0.1', port: 0, open: false, hmr: false, watch: null }, define: {
     'import.meta.env.VITE_API_BASE_URL': JSON.stringify(''),
     'import.meta.env.VITE_FEATURE_NOTIFICATIONS': JSON.stringify('false'),
   } });
@@ -58,13 +64,17 @@ try {
     let data = { items: [], points: [], data: [] };
     if (url.pathname === '/api/auth/me') data = { user: { role: 'admin', funcional: 'store-status-test', nome: 'Teste', isAdmin: true,
       scope: { gerenciasArea: [], coordenacoes: [], supervisoes: [] } } };
-    if (url.pathname === '/api/map/lojas') data = { points: stores };
+    if (url.pathname === '/api/map/sedes') data = { points: [seat] };
+    if (url.pathname === '/api/map/agencias') data = { points: [agency] };
+    if (url.pathname === '/api/map/lojas') data = { points: stores.filter(store =>
+      !url.searchParams.has('codAg') || store.codAg === url.searchParams.get('codAg')) };
+    if (url.pathname.endsWith('/areas-supervisao')) data = { type: 'FeatureCollection', features: [] };
     if (url.pathname === '/api/pade/desempenho') data = { period: '2026-10', availablePeriods: ['2026-10'], scope: { type: 1, label: 'Equipe', entities: [] }, programs: [] };
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
   });
   const visibility = async expected => page.waitForFunction(({ layers, expected }) => {
     const map = window.storeStatusMap;
-    return map?.loaded() && layers.every(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') === expected);
+    return map?.getStyle()?.layers && layers.every(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') === expected);
   }, { layers: [storeLayer, closedLayer, blockedLayer], expected });
   const assertBadges = async () => {
     await visibility('visible');
@@ -78,6 +88,21 @@ try {
     }, { closedLayer, blockedLayer });
     assert.deepEqual(ids, [['closed'], ['blocked']], 'encerramento tem prioridade; lojas ativas não recebem avisos');
   };
+  const expectStores = ids => page.waitForFunction(expected => {
+    const features = window.storeStatusMap.getSource('region-overlay-lojas')?.serialize()?.data?.features;
+    return features?.map(f => f.properties.id).sort().join(',') === expected;
+  }, ids.sort().join(','));
+  const clickMarker = async (layer, marker) => {
+    const position = await page.waitForFunction(({ layer, marker }) => {
+      const map = window.storeStatusMap;
+      if (!map.loaded() || map.isMoving()) return;
+      const p = map.project(marker.lngLat);
+      if (!map.queryRenderedFeatures(p, { layers: [layer] }).some(f => f.properties.id === marker.id)) return;
+      const rect = map.getCanvas().getBoundingClientRect();
+      return [rect.x + p.x, rect.y + p.y];
+    }, { layer, marker });
+    await page.mouse.click(...await position.jsonValue());
+  };
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/.store-status-ui.local/index.html`);
@@ -86,6 +111,23 @@ try {
     assert.equal(await eye.getAttribute('aria-pressed'), 'true');
     const toggle = page.getByRole('button', { name: 'Mostrar lojas no mapa', exact: true });
     await toggle.click();
+    await expectStores(['active', 'blocked', 'future']);
+    const menu = page.getByRole('group', { name: 'Tipos de lojas' });
+    await menu.getByRole('button', { name: 'Configurar exibição de lojas' }).click();
+    const activeOnly = menu.getByRole('radio', { name: 'Somente lojas ativas' });
+    const all = menu.getByRole('radio', { name: 'Todas as lojas (geral)' });
+    assert.equal(await activeOnly.isChecked(), true);
+    const exclusive = menu.getByRole('checkbox', { name: 'Exclusivo' });
+    await exclusive.click();
+    await expectStores(['active', 'blocked']);
+    await all.check();
+    await expectStores(['active', 'blocked', 'closed', 'inactive']);
+    await activeOnly.check();
+    await expectStores(['active', 'blocked']);
+    await exclusive.click();
+    await expectStores(['active', 'blocked', 'future']);
+    await all.check();
+    await expectStores(stores.map(store => store.id));
     await assertBadges();
     await eye.click();
     await page.waitForFunction(({ storeLayer, closedLayer, blockedLayer }) => {
@@ -103,9 +145,35 @@ try {
     await toggle.click();
     await assertBadges();
     assert.equal(await eye.getAttribute('aria-pressed'), 'true', 'reabrir lojas restaura a identificação');
+    if (width === 1440) {
+      await menu.getByRole('button', { name: 'Configurar exibição de lojas' }).click();
+      await activeOnly.check();
+      await toggle.click();
+      await page.getByRole('button', { name: 'Mostrar Equipe Comercial', exact: true }).click();
+      await page.keyboard.press('Escape');
+      await Promise.all([
+        page.waitForRequest(request => new URL(request.url()).searchParams.get('chaveSupervisao') === '1'
+          && new URL(request.url()).pathname === '/api/map/lojas'),
+        clickMarker('region-overlay-supervisores-cir', seat),
+      ]);
+      await expectStores(['active', 'blocked', 'future']);
+      await Promise.all([
+        page.waitForRequest(request => new URL(request.url()).searchParams.get('codAg') === '1'
+          && new URL(request.url()).pathname === '/api/map/lojas'),
+        clickMarker('region-overlay-agencias-cir', agency),
+      ]);
+      await expectStores(['active', 'future']);
+      await toggle.hover();
+      await menu.getByRole('button', { name: 'Configurar exibição de lojas' }).click();
+      await all.check();
+      await expectStores(['active', 'future', 'closed', 'inactive']);
+      await activeOnly.check();
+      await expectStores(['active', 'future']);
+    }
+    console.log('OK', width);
   }
   assert.deepEqual(errors, []);
-  console.log('Situação das lojas OK: identificação automática na ativação, botão do olho oculta/exibe somente avisos, prioridade de encerramento e reabertura restaura avisos em desktop e mobile; App e WebGL reais, API simulada.');
+  console.log('Passaram os filtros de atividade e tipo, os cliques em supervisão e agência e os avisos de situação. App e WebGL reais com API simulada.');
 } finally {
   await browser?.close();
   await server?.close();

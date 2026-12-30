@@ -108,7 +108,7 @@ Uma agência pode estar vinculada a mais de uma supervisão. A verificação de 
 4. Deduplica lojas por combinação agência/loja no recorte preparado.
 5. Anexa produção média e quantidade de meses encontrados.
 6. Anexa coordenadas e UF cadastradas sem inventar posição para dados ausentes.
-7. Entrega apenas as geometrias municipais disponíveis para os códigos encontrados.
+7. Entrega a malha da área autorizada com a origem de cada atribuição. Municípios de lojas ativas em que outra equipe lidera também podem vir para o cálculo de raio, com `coverage: null` e sem direito de pintar a área.
 
 Os raios e os contornos dependem de dados diferentes: uma loja pode compor o total e ter produção sem ter uma geometria municipal utilizável. Uma posição válida não comprova que o município cadastrado esteja correto.
 
@@ -507,7 +507,37 @@ Reduzir a equipe a um gerente não é, por si só, evidência de equilíbrio mel
 
 ## 16. Mapa, contornos e rotas
 
-`territorySimulationMap.ts` reconstrói o território proposto atribuindo municípios às carteiras a partir das lojas e agências. Une geometrias municipais; municípios compartilhados podem aparecer hachurados. O contorno representa uma abrangência por municípios, não um polígono preciso ao redor dos pontos ou um tempo máximo de carro.
+A mancha usa a supervisão comercial como equivalente da regional. `territoryRepository.js` cruza `COD_AG_LOJA` com a hierarquia vigente ou a prévia de 2027. A apuração nacional usa contagens agregadas para manter as divisas ao filtrar a tela. O servidor devolve somente as áreas e vínculos autorizados. Sem indicadores da competência, a mancha fica indisponível.
+
+1. Cada município fica com a supervisão com mais lojas distintas Tradicional ou Ilha com `QTD_ATIVOS > 0`. O menor código vence empates. As hachuras identificam municípios com lojas ativas de mais de uma supervisão visível.
+2. Na ausência de lojas ativas vinculadas, vale a mesma disputa pelo histórico. Cada loja entra uma vez se foi inaugurada, encerrada no Bacen, teve equipamento retirado ou teve bloqueio elegível. As três condições com data consideram até o último dia da competência. Os códigos aceitos são 3, 32, 45, 66, 110, 130, 131, 107, 117, 77 e 92.
+3. Sem dados, o município herda a supervisão do vizinho já atribuído com a maior divisa. O cálculo avança em rodadas simultâneas. Para uma ilha sem fronteira terrestre, vale a menor distância entre vértices da malha na mesma UF.
+
+`coverageSummary` separa as quatro origens da cor. Os cartões, raios e cálculos da simulação mantêm o critério de atividade da competência. Uma supervisão pode atender municípios e não liderar nenhum. Nas simulações, a transferência da agência muda os votos no município de origem e acompanha os municípios que herdaram sua cor. A malha mantém o perímetro autorizado.
+
+Na Visão atual e na Prévia 2027, a engrenagem de **Mostrar lojas no mapa** controla só os marcadores. Por padrão, aparecem lojas com `QTD_ATIVOS > 0` pelo menos uma vez entre o mês atual e os três anteriores e sem encerramento efetivo na data de São Paulo. O modo geral inclui lojas sem atividade e encerradas. Os dois modos respeitam os tipos selecionados e as agências autorizadas da região. A quantidade de pontos pode diferir do total do cartão.
+
+`shared/territoryGeometry.js` recupera ilhas pela diferença simétrica dos anéis e dissolve os limites internos com arcos compartilhados da malha IBGE. O rótulo usa `polylabel` na maior parte da área. A cobertura de multiplicadores preserva vínculos compartilhados e só completa lacunas cercadas inteiramente pelo mesmo multiplicador.
+
+Ao trocar o nível, o mapa une as supervisões visíveis de cada grupo e recalcula um rótulo por território. Isso vale para Comercial III e Gestão na estrutura atual, Líder e Sênior na prévia de 2027 e grupos executivos do simulador. A hachura indica compartilhamento entre grupos distintos no nível exibido. A seleção individual destaca temporariamente o contorno da supervisão. A fusão preserva o vencedor de cada município e os totais das carteiras.
+
+Na camada de nomes, todas as regiões concorrem por espaço desde a visão nacional. O zoom ajusta o tamanho da fonte e a quebra de linhas. O Mapbox evita sobreposições e prioriza a parte principal das regiões maiores. Quando o nome fica oculto, basta manter o ponteiro sobre a mancha para ler o texto completo. A legenda também permite consultar e isolar cada região.
+
+Na visão atual e na prévia de 2027, um clique na legenda isola uma região. Use **Shift + clique** para adicionar ou remover outras regiões no mesmo nível. **Mostrar todas** restaura o conjunto marcado no painel lateral. A troca de nível ou de visão limpa a seleção da legenda.
+
+O painel reutiliza os dados disponíveis por uma hora a partir da consulta, sem atualização periódica. A chave distingue usuário, permissões, visão, competência e filtros. O React Query mantém os dados em memória e o IndexedDB guarda até oito resultados para reaberturas e recargas da página. Se o navegador bloquear o IndexedDB, o cache em memória continua funcionando. Login, saída e expiração da sessão limpam o cache. As camadas por origem ficam apenas em memória e acompanham a versão da mancha.
+
+Selecione uma supervisão pelo mapa ou pelo cartão, ou um conjunto de regiões pela legenda. O painel passa a mostrar os indicadores da seleção. **Voltar à lista** recupera a busca e as marcações anteriores. Se abrir uma supervisão dentro de um grupo, **Voltar à seleção** recupera o grupo.
+
+Abra **Camadas da mancha** para consultar a quantidade e o percentual de municípios de cada origem. **Só ativas** mostra em verde os municípios atribuídos por liderança nas lojas ativas. Marque **Histórico da carteira** para adicionar os municípios em laranja. **Vizinhança** mostra em roxo as atribuições geográficas estimadas, inclusive ilhas. O tracejado mantém o perímetro completo como referência. **Todas** restaura as três origens e fechar o controle restaura as cores das regiões. **Como funciona?** explica os critérios.
+
+Os números e a barra medem municípios, sem ponderação pela área em km². Cada município conta uma vez, mesmo quando mais de uma supervisão tem lojas nele. Os pontos de loja continuam independentes da cor da mancha. O parâmetro `camadas` em `/api/map/territorios-atuacao` solicita os polígonos por origem só para as chaves selecionadas dentro do escopo autorizado. A consulta reutiliza os vencedores do cálculo original.
+
+A **Visão geral** resume os quatro indicadores do escopo e separa os municípios da mancha pelas três origens. Expanda **Como são calculados os totais?** para consultar os critérios.
+
+**Exibir todos os pontos** liga ou desliga lojas e agências juntas. Os botões do mapa alteram cada camada separadamente. O interruptor permanece ligado enquanto pelo menos uma das duas estiver ativa e a descrição indica quais estão visíveis. As camadas acompanham as regiões selecionadas na legenda ou a gerência em foco. As sedes comerciais têm controle independente.
+
+Para reproduzir a base fictícia, execute [22_territorios_historico_local.sql](../create_table/22_territorios_historico_local.sql) no banco TESTE local. O script acrescenta somente as colunas ausentes de `DL_BRADESCO_EXPRESSO` e preenche somente as que criou. Os valores sintéticos são para desenvolvimento. Valide com `npm run validate:territories` e `npm run test:territory-markers`.
 
 `Atual` mostra donos e sedes originais; `Proposta`, donos e sedes propostos; `Comparar` reúne as duas situações sem duplicar pontos de negócio. Lojas/agências mantêm suas coordenadas. Cores das sedes nas visões individuais seguem a região/carteira; a comparação mantém convenções próprias para distinguir os lados e sedes coincidentes.
 

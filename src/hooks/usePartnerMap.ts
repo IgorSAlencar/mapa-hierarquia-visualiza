@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState, type RefObject } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import mapboxgl from 'mapbox-gl';
+import { useAuth } from '@/context/AuthContext';
 import type { SqlHierarchyFilter } from '@/data/commercialStructureMock';
 import { filterRegionMapPoints } from '@/data/regionMapPointsMock';
 import { fetchPartnerPoints, type PartnerKind, type PartnerPoint } from '@/lib/mapDataApi';
 import { buildAgencyCirclePaint } from '@/lib/agencyMarkerStyle';
 import { multiplierColors } from '@/lib/markerColors';
-import { AGENCY_MARKER_BADGE_ICON_SIZE } from '@/lib/agencyMarkerBadge';
 import { MANAGER_VISIT_HALO_RADIUS } from '@/lib/managerMarkerStyle';
 import { agencyMapPopupHoverOptions } from '@/components/AgencyInfoPopup';
 
@@ -20,10 +20,16 @@ export const PARTNER_LAYER = 'partner-points';
 const SOURCE = 'partner-network';
 const HALO = 'partner-highlight';
 const BADGES = 'partner-badges';
+const BADGE_SIZE = 64;
+
+// Mantém pelo menos 16 px de diâmetro para ler a letra na visão nacional.
+function partnerDiameter(unit: number): mapboxgl.ExpressionSpecification {
+  return ['interpolate', ['linear'], ['zoom'], 10, 16 / unit, 14, 22 / unit];
+}
 
 function badge(kind: PartnerKind, color: string) {
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 64;
+  canvas.width = canvas.height = BADGE_SIZE;
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = color;
   ctx.beginPath();
@@ -34,7 +40,7 @@ function badge(kind: PartnerKind, color: string) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(PARTNERS[kind].badge, 32, 34);
-  return ctx.getImageData(0, 0, 64, 64);
+  return ctx.getImageData(0, 0, BADGE_SIZE, BADGE_SIZE);
 }
 
 function hoverCard(point: PartnerPoint, color: string) {
@@ -69,6 +75,7 @@ interface Options {
 
 export function usePartnerMap({ mapRef, version, styleUrl, hierarchy, codAg, municipality, state,
   otherSelection, onRouteToPoint }: Options) {
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [levels, setLevels] = useState<PartnerKind[]>([]);
   const [colorByMultiplier, setColorByMultiplier] = useState(false);
@@ -77,11 +84,12 @@ export function usePartnerMap({ mapRef, version, styleUrl, hierarchy, codAg, mun
   const [areaHidden, setAreaHidden] = useState(false);
   const [networkVisibility, setNetworkVisibility] = useState({ agencies: true, stores: true });
   const enabled = levels.length > 0;
+  // Pré-carrega o escopo autenticado. Abrir o menu ou ativar uma camada reutiliza a mesma consulta.
   const query = useQuery({
-    queryKey: ['partner-map', hierarchy, codAg],
+    queryKey: ['partner-map', user?.funcional, user?.role, user?.isAdmin, hierarchy, codAg],
     queryFn: ({ signal }) => fetchPartnerPoints(hierarchy, codAg, signal),
-    enabled: open || enabled,
-    staleTime: 60_000,
+    enabled: !!user,
+    staleTime: 5 * 60_000,
     retry: false,
   });
   const pointColor = useMemo(() => {
@@ -128,10 +136,10 @@ export function usePartnerMap({ mapRef, version, styleUrl, hierarchy, codAg, mun
           'circle-opacity': 0.22, 'circle-stroke-width': 1.5, 'circle-stroke-color': ['get', 'color'] } });
       map.addLayer({ id: PARTNER_LAYER, type: 'circle', source: SOURCE,
         layout: { 'circle-sort-key': ['get', 'priority'] },
-        paint: { ...buildAgencyCirclePaint(styleUrl), 'circle-color': ['get', 'color'] } });
-      map.addLayer({ id: BADGES, type: 'symbol', source: SOURCE, minzoom: 7,
+        paint: { ...buildAgencyCirclePaint(styleUrl), 'circle-radius': partnerDiameter(2), 'circle-color': ['get', 'color'] } });
+      map.addLayer({ id: BADGES, type: 'symbol', source: SOURCE,
         layout: { 'icon-image': ['get', 'icon'], 'symbol-sort-key': ['get', 'priority'],
-          'icon-size': AGENCY_MARKER_BADGE_ICON_SIZE, 'icon-allow-overlap': true,
+          'icon-size': partnerDiameter(BADGE_SIZE), 'icon-allow-overlap': true,
           'icon-ignore-placement': true, 'icon-pitch-alignment': 'viewport' } });
     }
     const click = (event: mapboxgl.MapLayerMouseEvent) => {
@@ -192,6 +200,6 @@ export function usePartnerMap({ mapRef, version, styleUrl, hierarchy, codAg, mun
     area, areaHidden, toggleArea: () => setAreaHidden(hidden => !hidden),
     network, networkVisibility, setNetworkVisibility,
     colorByMultiplier, setColorByMultiplier, pointColor,
-    close: () => setHits([]), links: query.data?.links ?? [], loading: query.isFetching, error: query.isError,
+    close: () => setHits([]), links: query.data?.links ?? [], loading: query.isLoading, error: query.isError,
     retry: () => void query.refetch(), loaded: !!query.data };
 }

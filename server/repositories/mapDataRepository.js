@@ -1,5 +1,7 @@
 import { pool } from '../db/sqlServer.js';
+import { employeeProfileColumns } from './employeeProfileSql.js';
 import { previousTerritoryPeriod } from '../domain/territory.js';
+import { markerStoreTypeSql, portfolioActivitySql } from './storeMarkerSql.js';
 import {
   applyAccessScope,
   applyProductionAccessScope,
@@ -291,16 +293,11 @@ function storePopupSql({ topSql = '', filters = '', orderBySql = '', partners = 
       be.MUNICIPIO,
       be.UF,
       be.DT_ENCERRAMENTO_BACEN,
+      ${portfolioActivitySql('be')},
       be.STATUS_TABLET,
       be.DATA_BLOQUEIO AS DT_BLOQUEIO,
       be.MOTIVO_BLOQUEIO,
-      CASE
-        WHEN LTRIM(RTRIM(be.TIPO_POSTO)) IN (N'Tradicional', N'Ilha') THEN N'Varejo'
-        WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Gerenciada' THEN N'Grandes Redes'
-        WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Exclusivo' THEN N'Exclusivo'
-        WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Mesa de Negócios' THEN N'Casas Bahia'
-        ELSE be.TIPO_POSTO
-      END AS TIPO_POSTO,
+      ${markerStoreTypeSql('be')} AS TIPO_POSTO,
       be.DESC_SEGTO,
       be.DT_INAUG_LOJA,
       be.DATA_ULT_TRANSACAO AS DT_ULT_TRX,
@@ -470,14 +467,9 @@ export async function fetchStoreCoordinates({
         be.MUNICIPIO,
         be.UF,
         be.DT_ENCERRAMENTO_BACEN,
+        ${portfolioActivitySql('be')},
         be.DATA_BLOQUEIO AS DT_BLOQUEIO,
-        CASE
-          WHEN LTRIM(RTRIM(be.TIPO_POSTO)) IN (N'Tradicional', N'Ilha') THEN N'Varejo'
-          WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Gerenciada' THEN N'Grandes Redes'
-          WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Exclusivo' THEN N'Exclusivo'
-          WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Mesa de Negócios' THEN N'Casas Bahia'
-          ELSE be.TIPO_POSTO
-        END AS TIPO_POSTO,
+        ${markerStoreTypeSql('be')} AS TIPO_POSTO,
         be.DESC_SEGTO
       FROM TESTE..TB_COORD_BE_IGOR AS l
       INNER JOIN DATALAKE..DL_BRADESCO_EXPRESSO AS be
@@ -519,16 +511,11 @@ export async function fetchStoreCoordinates({
       be.MUNICIPIO,
       be.UF,
       be.DT_ENCERRAMENTO_BACEN,
+      ${portfolioActivitySql('be')},
       be.STATUS_TABLET,
       be.DATA_BLOQUEIO AS DT_BLOQUEIO,
       be.MOTIVO_BLOQUEIO,
-      CASE
-        WHEN LTRIM(RTRIM(be.TIPO_POSTO)) IN (N'Tradicional', N'Ilha') THEN N'Varejo'
-        WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Gerenciada' THEN N'Grandes Redes'
-        WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Exclusivo' THEN N'Exclusivo'
-        WHEN LTRIM(RTRIM(be.TIPO_POSTO)) = N'Mesa de Negócios' THEN N'Casas Bahia'
-        ELSE be.TIPO_POSTO
-      END AS TIPO_POSTO,
+      ${markerStoreTypeSql('be')} AS TIPO_POSTO,
       be.DESC_SEGTO,
       be.DT_INAUG_LOJA,
       be.DATA_ULT_TRANSACAO AS DT_ULT_TRX,
@@ -725,7 +712,8 @@ export async function fetchCommercialSeatDetail({ commercialLevel, chaveEntidade
   const request = pool.request();
   request.input('seatDetailKey', Math.round(Number(chaveEntidade)));
   const authSql = applyAccessScope(request, user, 'ent');
-  const activeStorePeriod = commercialLevel === 'supervisor' ? previousTerritoryPeriod() : null;
+  const isSupervisor = commercialLevel === 'supervisor';
+  const activeStorePeriod = isSupervisor ? previousTerritoryPeriod() : null;
   const activeStoreJoin = activeStorePeriod ? activeRetailStoreJoin(request, user, activeStorePeriod) : '';
   const grandParentSelectSql = config.grandParentTable
     ? `,
@@ -781,6 +769,7 @@ export async function fetchCommercialSeatDetail({ commercialLevel, chaveEntidade
       person.NOME_FUNC AS pessoaNome,
       person.GUERRA_FUNC AS nomeGuerra,
       person.EMAIL_FUNC AS email,
+      ${isSupervisor ? employeeProfileColumns + ',' : ''}
       parentInfo.superiorChave,
       parentInfo.superiorDescricao,
       parentInfo.superiorPessoaNome,
@@ -795,6 +784,7 @@ export async function fetchCommercialSeatDetail({ commercialLevel, chaveEntidade
         SELECT 1 FROM DATAWAREHOUSE..TB_INDICADORES_BE WHERE PERIODO = @activeStorePeriod
       ) THEN linked.qtdLojasAtivas END AS qtdLojasAtivas` : ''}
     FROM TESTE..${config.table} AS person
+    ${isSupervisor ? 'LEFT JOIN MESU..FUNCIONARIOS AS employee ON employee.COD_FUNC = person.COD_FUNC' : ''}
     OUTER APPLY (
       SELECT CASE WHEN COUNT(DISTINCT UPPER(NULLIF(LTRIM(RTRIM(agency.UF)), ''))) = 1
         THEN MAX(UPPER(NULLIF(LTRIM(RTRIM(agency.UF)), ''))) END AS seatUf
@@ -1271,13 +1261,9 @@ async function fetchProductionHeatmapStoresFromSource({
       CAST(coord.LONGITUDE AS float) AS lon,
       CAST(coord.LATITUDE AS float) AS lat,
       store.DT_ENCERRAMENTO_BACEN AS dataEncerramentoBacen,
+      ${portfolioActivitySql('store')},
       store.DATA_BLOQUEIO AS dataBloqueio,
-      CASE
-        WHEN LTRIM(RTRIM(store.TIPO_POSTO)) IN (N'Tradicional', N'Ilha') THEN N'Varejo'
-        WHEN LTRIM(RTRIM(store.TIPO_POSTO)) = N'Gerenciada' THEN N'Grandes Redes'
-        WHEN LTRIM(RTRIM(store.TIPO_POSTO)) = N'Mesa de Negócios' THEN N'Casas Bahia'
-        ELSE LTRIM(RTRIM(store.TIPO_POSTO))
-      END AS tipoPosto,
+      ${markerStoreTypeSql('store')} AS tipoPosto,
       LTRIM(RTRIM(store.DESC_SEGTO)) AS segmento
     FROM DATALAKE..DL_BRADESCO_EXPRESSO AS store
     LEFT JOIN DATAWAREHOUSE..TB_INDICADORES_BE AS A
@@ -1366,13 +1352,9 @@ async function fetchProductionHeatmapStoresFromCache({
       CAST(cache.LONGITUDE AS float) AS lon,
       CAST(cache.LATITUDE AS float) AS lat,
       details.DT_ENCERRAMENTO_BACEN AS dataEncerramentoBacen,
+      ${portfolioActivitySql('details')},
       details.DATA_BLOQUEIO AS dataBloqueio,
-      CASE
-        WHEN LTRIM(RTRIM(details.TIPO_POSTO)) IN (N'Tradicional', N'Ilha') THEN N'Varejo'
-        WHEN LTRIM(RTRIM(details.TIPO_POSTO)) = N'Gerenciada' THEN N'Grandes Redes'
-        WHEN LTRIM(RTRIM(details.TIPO_POSTO)) = N'Mesa de Negócios' THEN N'Casas Bahia'
-        ELSE LTRIM(RTRIM(details.TIPO_POSTO))
-      END AS tipoPosto,
+      ${markerStoreTypeSql('details')} AS tipoPosto,
       LTRIM(RTRIM(details.DESC_SEGTO)) AS segmento
     FROM TESTE..TB_MAPA_PRODUCAO_LOJA AS cache
     LEFT JOIN DATALAKE..DL_BRADESCO_EXPRESSO AS details

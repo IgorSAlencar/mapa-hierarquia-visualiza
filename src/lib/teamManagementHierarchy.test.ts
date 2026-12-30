@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildPreviewHierarchy, buildTeamHierarchy } from "./teamManagementHierarchy.ts";
+import { buildPreviewHierarchy, buildTeamHierarchy, previewAssignments } from "./teamManagementHierarchy.ts";
 import type { TeamMember, TeamPreview2027 } from "./teamManagementApi.ts";
 
 const member = (id: string, level: TeamMember["level"], areaKey = 1, coordinationKey = 2): TeamMember => ({
@@ -46,6 +46,41 @@ test("a management-only match remains visible without pulling nonmatching report
   const result = buildTeamHierarchy(items, [items[1]]);
   assert.equal(result[0].managers[0].id, "1");
   assert.equal(result[0].coordinations[0].members.length, 0);
+});
+
+test("preview journeys resolve active assignments without treating a simulated path as an employee ID", () => {
+  const current = { ...member("51", 4), name: "Maria Silva" };
+  const former = { ...member("52", 5), name: current.name, endedAt: "2026-11-01" };
+  const people = [former, current];
+  const owner = { name: "  MARIA  silva ", employeeId: null };
+  assert.deepEqual(previewAssignments(people, owner), [current]);
+  assert.deepEqual(previewAssignments(people, { ...owner, employeeId: 52 }), []);
+  assert.deepEqual(previewAssignments(people, { name: null, employeeId: null }), []);
+  assert.deepEqual(previewAssignments(people, { name: "Maria", employeeId: null }), []);
+  const other = { ...member("53", 3), name: current.name };
+  assert.deepEqual(previewAssignments([current, other], owner), [current, other]);
+  assert.deepEqual(previewAssignments([current, other], { ...owner, employeeId: 53 }), [other]);
+  assert.deepEqual(previewAssignments([current, other], owner, 53), [other]);
+});
+
+test("2027 skips unassigned agencies without hiding a valid assignment for the same code", () => {
+  const level = (key: number | null) => ({ key, region: null, name: null, employeeId: null });
+  const unassigned = (code: string, key: number | null) => ({
+    code, agencies: 1, pas: 2, stores: 3,
+    hierarchy: { area: level(key), coordination: level(key), commercial: level(key) },
+  });
+  const data: TeamPreview2027 = {
+    period: 202611, snapshot: "2026-12-06", storesAvailable: true,
+    items: [unassigned("1", null), unassigned("2", 0)],
+  };
+  assert.deepEqual(buildPreviewHierarchy(data), []);
+
+  const assigned = { code: "1", agencies: 1, pas: 4, stores: 5,
+    hierarchy: { area: level(51), coordination: level(41), commercial: level(31) } };
+  const areas = buildPreviewHierarchy({ ...data, items: [...data.items, assigned] });
+  assert.deepEqual(areas.map(area => area.key), [51]);
+  assert.deepEqual(areas[0].managers[0].counts, { id: "51", agencies: 1, pas: 4, stores: 5 });
+  assert.equal(areas[0].coordinations[0].members[0].id, "51-41-31");
 });
 
 test("2027 totals follow the agency at all three levels, including stores of closed agencies", () => {

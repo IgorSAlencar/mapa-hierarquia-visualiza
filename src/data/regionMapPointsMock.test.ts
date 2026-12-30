@@ -2,8 +2,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { regionPointsToFeatureCollection } from './regionMapPointsMock.ts';
 import { STORE_BLOCKED_BADGE_FILTER } from '../lib/storeClosureBadge.ts';
+import { isActivePortfolioStore, storeMapDate } from '../lib/storeMapVisibility.ts';
 
-test('marca a loja como encerrada quando existe data do BACEN', () => {
+test('a carteira exige atividade e exclui lojas a partir da data de encerramento em São Paulo', () => {
+  const today = storeMapDate(new Date('2027-01-01T02:59:59Z'));
+  assert.equal(today, '2026-12-31');
+  assert.equal(isActivePortfolioStore({}, today), false);
+  assert.equal(isActivePortfolioStore({ hasPortfolioActivity: false }, today), false);
+  const active = { hasPortfolioActivity: true };
+  assert.equal(isActivePortfolioStore(active, today), true);
+  assert.equal(isActivePortfolioStore({ ...active, dataEncerramentoBacen: '2026-12-30' }, today), false);
+  assert.equal(isActivePortfolioStore({ ...active, dataEncerramentoBacen: '2026-12-31' }, today), false);
+  assert.equal(isActivePortfolioStore({ ...active, dataEncerramentoBacen: '2027-01-01T00:00:00.000Z' }, today), true);
+});
+
+test('marca a loja como encerrada quando a data do BACEN já passou', () => {
   const collection = regionPointsToFeatureCollection([
     {
       id: 'loja-encerrada',

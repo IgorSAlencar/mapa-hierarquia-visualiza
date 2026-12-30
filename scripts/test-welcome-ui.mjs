@@ -43,6 +43,28 @@ try {
   });
   const button = name => page.getByRole('button', { name, exact: true });
   const dialog = page.getByRole('dialog', { name: 'Bem-vindo ao Mapa Comercial' });
+  const animateClick = async name => {
+    await dialog.evaluate(card => {
+      card.addEventListener('click', () => {
+        window.welcomeFrames = new Promise(resolve => {
+          const frames = [];
+          const sample = () => {
+            if (card.isConnected) {
+              frames.push({ height: card.getBoundingClientRect().height, opacity: Number(getComputedStyle(card).opacity) });
+              if (card.getAnimations({ subtree: true }).some(a => a.playState === 'running')) {
+                requestAnimationFrame(sample);
+                return;
+              }
+            }
+            resolve(frames);
+          };
+          requestAnimationFrame(sample);
+        });
+      }, { once: true, capture: true });
+    });
+    await button(name).click();
+    return page.evaluate(() => window.welcomeFrames);
+  };
   const access = async (role, funcional) => {
     user = { role, funcional, nome: 'Maria', isAdmin: role === 'admin', scope: null };
     await page.goto('http://127.0.0.1:' + server.httpServer.address().port);
@@ -64,16 +86,31 @@ try {
   await dialog.waitFor();
   assert.equal(await button('Ir para o mapa').count(), 0);
   await screenshot('seat');
-  await button('Confirmar sede').click();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const closed = await dialog.boundingBox();
+  const expanding = await animateClick('Alterar sede');
+  const expanded = await dialog.boundingBox();
+  assert.equal(expanded.width, closed.width);
+  assert.ok(expanding.some(f => f.height > closed.height && f.height < expanded.height));
+  const collapsing = await animateClick('Cancelar');
+  assert.ok(collapsing.some(f => f.height > closed.height && f.height < expanded.height));
+  assert.deepEqual(await dialog.boundingBox(), closed);
+  assert.equal(await button('Nova sede de Maria').count(), 0);
+  const confirming = await animateClick('Confirmar sede');
+  assert.ok(confirming.length > 1);
   assert.equal(writes.length, 0);
-  await button('Iniciar tutorial').click();
+  const exiting = await animateClick('Iniciar tutorial');
+  assert.ok(exiting.some(f => f.opacity > 0 && f.opacity < 1));
   await page.locator('.driver-popover').waitFor();
+  await dialog.waitFor({state: 'hidden'});
   await button('Pular este tutorial').click();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await access('supervisor', '20001');
   assert.equal(await dialog.count(), 0);
   await page.setViewportSize({ width: 360, height: 640 });
   await access('supervisor', '20002');
   await button('Alterar sede').click();
+  assert.equal(await dialog.evaluate(el => el.getAnimations({subtree:true}).length), 0);
   const choose = async () => {
     await button('Nova sede de Maria').click();
     await page.getByPlaceholder('Código ou nome da agência').fill('sao paulo');

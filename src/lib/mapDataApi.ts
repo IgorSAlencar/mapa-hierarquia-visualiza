@@ -32,6 +32,7 @@ export interface SqlMapPoint {
   uf?: string | null;
   /** Data preenchida pelo BACEN quando a loja foi encerrada. */
   dataEncerramentoBacen?: string | null;
+  hasPortfolioActivity?: boolean;
   statusTablet?: string | null;
   dataBloqueio?: string | null;
   motivoBloqueio?: string | null;
@@ -181,6 +182,7 @@ export interface ProductionHeatmapStoreRow {
   lng: number | null;
   lat: number | null;
   dataEncerramentoBacen?: string | null;
+  hasPortfolioActivity?: boolean;
   dataBloqueio?: string | null;
   tipoPosto?: string | null;
   segmento?: string | null;
@@ -284,6 +286,10 @@ export interface CommercialSeatDetail {
   upperSuperiorWarName: string | null;
   agencyCount: number;
   storeCount: number;
+  mobilePhone?: string | null;
+  employeeAddress?: string | null;
+  admissionDate?: string | null;
+  departmentStartDate?: string | null;
   activeStoreCount?: number | null;
   activeStorePeriod?: number;
 }
@@ -470,6 +476,7 @@ async function fetchPoints(path: string, options: FetchPointsOptions = {}): Prom
     cached?.points.every((point) => {
       if (point.kind !== 'loja') return true;
       const hasStatusFields =
+        typeof point.hasPortfolioActivity === 'boolean' &&
         Object.prototype.hasOwnProperty.call(point, 'dataEncerramentoBacen') &&
         Object.prototype.hasOwnProperty.call(point, 'dataBloqueio');
       if (!hasStatusFields) return false;

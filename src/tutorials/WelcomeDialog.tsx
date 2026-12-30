@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpen, Check, CircleCheck, Loader2, MapPin, PencilLine } from 'lucide-react';
@@ -10,6 +10,8 @@ import { fetchOwnSeats, invalidateTeamSeatQueries, saveTeamSeat, type OwnSeat, t
 import { useTutorial } from './TutorialContext';
 import { TutorialStorageService } from './TutorialStorageService';
 import { onboardingTutorial } from './tutorialRegistry';
+
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function WelcomeMap() {
   return (
@@ -59,7 +61,7 @@ function SeatForm({ seat, agencies, name, onConfirm, onReload }: {
           </div>
           {current && (
             <button type="button" className="flex items-center gap-1 rounded text-xs font-semibold text-blue-700 hover:underline"
-              disabled={save.isPending} onClick={() => {
+              aria-expanded={editing} disabled={save.isPending} onClick={() => {
                 if (save.isError) return onReload();
                 setEditing(!editing);
                 setChoice(undefined);
@@ -69,15 +71,17 @@ function SeatForm({ seat, agencies, name, onConfirm, onReload }: {
             </button>
           )}
         </div>
-        {editing && (
-          <div className="welcome-agency mt-3">
-            <p className="mb-2 text-xs text-slate-600">
-              {!current && seat.code && 'A agência cadastrada está indisponível. '}Selecione sua agência sede.
-            </p>
-            <AgencyPicker welcome agencies={agencies} name={name} selected={choice} disabled={save.isPending}
-              onChoose={agency => { setChoice(agency); save.reset(); }} />
+        <div className="welcome-seat-expansion" data-expanded={editing} aria-hidden={!editing}>
+          <div className="min-h-0 overflow-clip [overflow-clip-margin:3px]">
+            <div className="welcome-agency pt-3">
+              <p className="mb-2 text-xs text-slate-600">
+                {!current && seat.code && 'A agência cadastrada está indisponível. '}Selecione sua agência sede.
+              </p>
+              <AgencyPicker welcome agencies={agencies} name={name} selected={choice} disabled={!editing || save.isPending}
+                onChoose={agency => { setChoice(agency); save.reset(); }} />
+            </div>
           </div>
-        )}
+        </div>
       </div>
       {save.isError && (
         <p role="alert" className="mt-3 text-sm text-red-700">
@@ -94,15 +98,18 @@ function SeatForm({ seat, agencies, name, onConfirm, onReload }: {
   );
 }
 
-function ConfirmSeats({ user, onDone }: { user: AuthUser; onDone: () => void }) {
+function ConfirmSeats({ user, index, onStep }: {
+  user: AuthUser;
+  index: number;
+  onStep: (next: number | null) => void;
+}) {
   const { logout } = useAuth();
-  const [index, setIndex] = useState(0);
   const query = useQuery({
     queryKey: ['own-seats', user.funcional, user.role],
     queryFn: ({ signal }) => fetchOwnSeats(signal),
     retry: 1, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false,
   });
-  const reload = () => { setIndex(0); void query.refetch(); };
+  const reload = () => { onStep(0); void query.refetch(); };
   if (query.isFetching) return <p role="status" className="text-sm text-slate-600">Consultando sua sede…</p>;
   const seat = query.data?.seats[index];
   if (query.isError || !seat || !query.data?.agencies.length) {
@@ -123,7 +130,7 @@ function ConfirmSeats({ user, onDone }: { user: AuthUser; onDone: () => void }) 
     <>
       {count > 1 && <p className="mb-2 text-sm font-medium" role="status">Sede {index + 1} de {count} · Região {seat.regionKey}</p>}
       <SeatForm key={seat.id} seat={seat} agencies={query.data.agencies} name={user.nome} onReload={reload}
-        onConfirm={() => index + 1 === count ? onDone() : setIndex(index + 1)} />
+        onConfirm={() => onStep(index + 1 === count ? null : index + 1)} />
     </>
   );
 }
@@ -133,9 +140,43 @@ export function WelcomeDialog({ user }: { user: AuthUser }) {
   const account = `${user.funcional}:${user.role}`;
   const requiresSeat = !user.isAdmin && ['supervisor', 'coordenador', 'gerente_area'].includes(user.role);
   const [open, setOpen] = useState(() => !TutorialStorageService.hasSeenWelcome(account, requiresSeat, onboardingTutorial.id));
-  const [pending, setPending] = useState(requiresSeat);
-  const finish = (tutorial: boolean) => {
-    if (pending) return;
+  const [seatIndex, setSeatIndex] = useState<number | null>(requiresSeat ? 0 : null);
+  const pending = seatIndex !== null;
+  const card = useRef<HTMLDivElement>(null);
+  const step = useRef<HTMLDivElement>(null);
+  const previousHeight = useRef<number | null>(null);
+  const leaving = useRef(false);
+
+  const changeStep = (next: number | null) => {
+    if (next === seatIndex) return;
+    previousHeight.current = step.current?.getBoundingClientRect().height ?? null;
+    setSeatIndex(next);
+  };
+
+  useLayoutEffect(() => {
+    const content = step.current;
+    const from = previousHeight.current;
+    previousHeight.current = null;
+    if (!content || from === null || reducedMotion()) return;
+    const animation = content.animate([
+      { height: `${from}px`, opacity: 0, transform: 'translateY(6px)', overflow: 'clip' },
+      { height: `${content.getBoundingClientRect().height}px`, opacity: 1, transform: 'translateY(0)', overflow: 'clip' },
+    ], { duration: 320, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+    return () => animation.cancel();
+  }, [seatIndex]);
+
+  const finish = async (tutorial: boolean) => {
+    if (pending || leaving.current) return;
+    leaving.current = true;
+    const element = card.current;
+    if (tutorial && element && !reducedMotion()) {
+      const exit = element.animate([
+        { opacity: 1, scale: 1 },
+        { opacity: 0, scale: 0.94 },
+      ], { duration: 210, easing: 'ease-in', fill: 'forwards' });
+      await exit.finished.catch(() => {});
+      if (card.current !== element) return;
+    }
     TutorialStorageService.markWelcomeSeen(account);
     setOpen(false);
     if (tutorial) void startTutorial(onboardingTutorial.id, { restart: true });
@@ -145,7 +186,7 @@ export function WelcomeDialog({ user }: { user: AuthUser }) {
     <Dialog.Root open onOpenChange={next => { if (!next) finish(false); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[var(--tutorial-overlay-z)] bg-[var(--tutorial-overlay-fill)]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-[var(--tutorial-card-z)] max-h-[94dvh] w-[min(480px,94vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-3xl bg-white text-center text-slate-900 shadow-2xl outline-none"
+        <Dialog.Content ref={card} className="fixed left-1/2 top-1/2 z-[var(--tutorial-card-z)] max-h-[94dvh] w-[min(480px,94vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-3xl bg-white text-center text-slate-900 shadow-2xl outline-none"
           onOpenAutoFocus={event => {
             event.preventDefault();
             (event.currentTarget as HTMLElement).focus();
@@ -159,22 +200,24 @@ export function WelcomeDialog({ user }: { user: AuthUser }) {
             <Dialog.Description className="mb-5 mt-2 text-sm leading-relaxed text-slate-600">
               Encontre agências e lojas na sua região, planeje visitas e acompanhe os resultados da sua equipe.
             </Dialog.Description>
-            {pending ? <ConfirmSeats user={user} onDone={() => setPending(false)} /> : (
-              <>
-                {requiresSeat && <p role="status" className="mb-4 flex items-center justify-center gap-1.5 text-sm font-medium text-emerald-700">
-                  <CircleCheck size={16} aria-hidden /> Sede confirmada
-                </p>}
-                <div className="flex flex-col-reverse gap-3 sm:flex-row">
-                  <Button variant="outline" className="rounded-xl font-semibold sm:flex-1" onClick={() => finish(false)}>Ir para o mapa</Button>
-                  <Button className="rounded-xl bg-blue-600 font-semibold hover:bg-blue-700 sm:flex-1" onClick={() => finish(true)}>
-                    <BookOpen aria-hidden /> Iniciar tutorial
-                  </Button>
-                </div>
-                <p className="mt-4 text-xs leading-relaxed text-slate-500">
-                  O tutorial leva cerca de {onboardingTutorial.estimatedMinutes} minutos. Você também pode iniciá-lo depois pelo ícone de livro no topo do mapa.
-                </p>
-              </>
-            )}
+            <div ref={step}>
+              {pending ? <ConfirmSeats user={user} index={seatIndex} onStep={changeStep} /> : (
+                <>
+                  {requiresSeat && <p role="status" className="mb-4 flex items-center justify-center gap-1.5 text-sm font-medium text-emerald-700">
+                    <CircleCheck size={16} aria-hidden /> Sede confirmada
+                  </p>}
+                  <div className="flex flex-col-reverse gap-3 sm:flex-row">
+                    <Button variant="outline" className="rounded-xl font-semibold sm:flex-1" onClick={() => finish(false)}>Ir para o mapa</Button>
+                    <Button className="rounded-xl bg-blue-600 font-semibold hover:bg-blue-700 sm:flex-1" onClick={() => finish(true)}>
+                      <BookOpen aria-hidden /> Iniciar tutorial
+                    </Button>
+                  </div>
+                  <p className="mt-4 text-xs leading-relaxed text-slate-500">
+                    O tutorial leva cerca de {onboardingTutorial.estimatedMinutes} minutos. Você também pode iniciá-lo depois pelo ícone de livro no topo do mapa.
+                  </p>
+                </>
+              )}
+            </div>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

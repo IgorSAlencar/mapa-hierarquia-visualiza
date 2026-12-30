@@ -201,6 +201,15 @@
 }
 
 /* Informações da sede na simulação territorial. */
+.territory-name-hint.mapboxgl-popup, .territory-name-hint .mapboxgl-popup-content { pointer-events: none; }
+.territory-name-hint .mapboxgl-popup-content {
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: #17263b;
+  font: 600 12px/1.35 system-ui, sans-serif;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
 .territory-seat-map-popup.mapboxgl-popup { z-index: 30; }
 .territory-seat-map-popup .mapboxgl-popup-content { padding: 0; border-radius: 10px; background: transparent; box-shadow: none; }
 .territory-seat-map-popup .mapboxgl-popup-tip { filter: none; }

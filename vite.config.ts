@@ -5,6 +5,11 @@ import { DEV_API_PROXY_TARGET, DEV_FRONTEND_PORT, DEV_HOST } from "./dev.network
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  // Os testes de UI também iniciam o Vite e podem substituir o cache do servidor aberto.
+  cacheDir: process.env.npm_lifecycle_event === "dev" ? "node_modules/.vite-dev" : undefined,
+  optimizeDeps: {
+    include: ["exceljs"],
+  },
   server: {
     host: DEV_HOST,
     port: DEV_FRONTEND_PORT,

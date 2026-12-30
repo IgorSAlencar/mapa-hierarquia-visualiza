@@ -1,4 +1,6 @@
 import { pool, sql } from "../db/sqlServer.js";
+import { employeeProfile, normalizeText } from "../domain/employeeProfile.js";
+import { employeeProfileColumns } from "./employeeProfileSql.js";
 import { ApiError } from "../domain/apiError.js";
 import {
   effectiveSituation,
@@ -136,10 +138,21 @@ async function read(user, { id, former = false } = {}) {
   if (id) request.input("id", sql.UniqueIdentifier, id);
   const result = await request.query(`
     SELECT v.*,e.NOME,e.VERSAO,
+      ${id ? `${employeeProfileColumns}, contact.EMAIL_FUNC,` : ""}
       labels.DESC_GERENCIA_AREA AS AREA_LABEL,labels.DESC_COORDENACAO AS COORD_LABEL,
       CASE v.NIVEL WHEN 5 THEN labels.DESC_GERENCIA_AREA WHEN 4 THEN labels.DESC_COORDENACAO ELSE labels.DESC_SUPERVISAO END AS REGION_LABEL
       ${user?.isAdmin ? ",ga.COD_FUNC AS GA_FUNC,ga.NOME_FUNC AS GA_NAME,coord.COD_FUNC AS COORD_FUNC,coord.NOME_FUNC AS COORD_NAME" : ""}
     FROM TESTE.dbo.TB_EQUIPE_VINCULO v JOIN TESTE.dbo.TB_EQUIPE_FUNCIONARIO e ON e.COD_FUNC=v.COD_FUNC
+    ${id ? `
+    LEFT JOIN MESU..FUNCIONARIOS employee ON employee.COD_FUNC=v.COD_FUNC
+    OUTER APPLY (
+      SELECT EMAIL_FUNC FROM TESTE.dbo.TB_COORD_SUP
+        WHERE v.NIVEL=3 AND COD_FUNC=v.COD_FUNC AND CHAVE_SUPERVISAO=v.CHAVE_SUPERVISAO
+      UNION ALL SELECT EMAIL_FUNC FROM TESTE.dbo.TB_COORD_COORDENADOR
+        WHERE v.NIVEL=4 AND COD_FUNC=v.COD_FUNC AND CHAVE_COORDENACAO=v.CHAVE_COORDENACAO
+      UNION ALL SELECT EMAIL_FUNC FROM TESTE.dbo.TB_COORD_GA
+        WHERE v.NIVEL=5 AND COD_FUNC=v.COD_FUNC AND CHAVE_GERENCIA_AREA=v.CHAVE_GERENCIA_AREA
+    ) contact` : ""}
     OUTER APPLY (SELECT TOP(1) h.DESC_GERENCIA_AREA,h.DESC_COORDENACAO,h.DESC_SUPERVISAO FROM MESU..CONS_DISTRIBUICAO_ENTIDADES h
       WHERE h.CHAVE_GERENCIA_AREA=v.CHAVE_GERENCIA_AREA AND (v.CHAVE_COORDENACAO=0 OR h.CHAVE_COORDENACAO=v.CHAVE_COORDENACAO)
         AND (v.CHAVE_SUPERVISAO=0 OR h.CHAVE_SUPERVISAO=v.CHAVE_SUPERVISAO)) labels
@@ -180,7 +193,9 @@ async function read(user, { id, former = false } = {}) {
         : entries.filter((e) => !e.cancelledAt && e.start > today),
     };
   });
-  return { date: today, items, events };
+  const row = result.recordsets[0][0];
+  const profile = id && row ? { ...employeeProfile(row), email: normalizeText(row.EMAIL_FUNC) } : null;
+  return { date: today, items, events, ...(profile && { profile }) };
 }
 // Only for read-only projections. The server derives the branch from the session.
 async function commercialBranch(user) {
@@ -264,13 +279,16 @@ export async function exportTeam(user, former) {
 }
 export async function getTeamMember(user, id) {
   await synchronize();
-  const { date, items, events } = await read(user, { id });
+  return memberDetail(user, id);
+}
+async function memberDetail(user, id) {
+  const { date, items, events, profile } = await read(user, { id });
   if (!items.length)
     throw new ApiError("Vínculo não encontrado no seu escopo.", {
       status: 404,
       code: "TEAM_MEMBER_NOT_FOUND",
     });
-  return { date, member: items[0], events };
+  return { date, member: items[0], events, profile };
 }
 async function mutateMember(user, id, expectedVersion, mutate) {
   if (!/^\d+$/.test(String(expectedVersion ?? "")))
@@ -315,13 +333,7 @@ async function mutateMember(user, id, expectedVersion, mutate) {
     await tx.rollback().catch(() => {});
     throw error;
   }
-  const { date, items, events } = await read(user, { id });
-  if (!items.length)
-    throw new ApiError("Vínculo não encontrado no seu escopo.", {
-      status: 404,
-      code: "TEAM_MEMBER_NOT_FOUND",
-    });
-  return { date, member: items[0], events };
+  return memberDetail(user, id);
 }
 export async function saveTeamSituation(user, id, body, expectedVersion) {
   const value = parseSituation(body);

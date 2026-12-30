@@ -6,6 +6,7 @@ import { requireAuth } from '../server/auth/authMiddleware.js';
 import { createSession } from '../server/auth/sessionStore.js';
 import { getTerritorySimulationData } from '../server/services/territoryService.js';
 import { simulateTerritories } from '../src/lib/territorySimulation.ts';
+import { territorySimulationCurrent, territorySimulationPreview } from '../src/lib/territorySimulationMap.ts';
 let server;
 try {
   await poolConnect;
@@ -26,6 +27,15 @@ try {
   const started = performance.now();
   const result = simulateTerritories(input, { managerKeys: keys, metrics: ['stores', 'credit', 'business', 'accounting'], priority: 60, preserve: 25, radiusKm: null, relocate: true });
   assert.ok(result.maximumAfter <= result.radiusKm + 1e-7);
+  const current = territorySimulationCurrent(input.territory, input, result);
+  assert.deepEqual(current.areas, input.territory.areas);
+  function validatePerimeter(proposal) {
+    const preview = territorySimulationPreview(input.territory, input, proposal);
+    const codes = preview.areas.features.flatMap(area => area.properties.municipios);
+    assert.equal(codes.length, 5570);
+    assert.equal(new Set(codes).size, 5570);
+  }
+  validatePerimeter(result);
   assert.ok(result.after.every(row => row.agencies > 0));
   for (const metric of ['agencies', 'stores', 'credit', 'business', 'accounting']) {
     const total = side => result[side].reduce((sum, row) => sum + row[metric], 0);
@@ -40,6 +50,7 @@ try {
   const consolidated = simulateTerritories(input, { managerKeys: keys, metrics: ['stores', 'credit', 'business'], priority: 60, preserve: 25,
     radiusKm: null, relocate: true, reduceManagers: true, minimumManagers: Math.max(1, keys.length - 1), storeTolerancePercent: 20, ignoreCoordinateOutliers: true });
   assert.ok(consolidated.maximumAfter <= consolidated.radiusKm + 1e-7);
+  validatePerimeter(consolidated);
   assert.equal(Object.keys(consolidated.assignments).length, Object.keys(result.assignments).length);
   assert.ok(Object.values(consolidated.assignments).every(key => consolidated.activeManagerKeys.includes(key)));
   const managersByKey = new Map(input.managers.map(manager => [manager.key, manager]));
@@ -75,6 +86,12 @@ try {
   const allowedKeys = new Set(allowed.recordset.map(row => Number(row.id)));
   assert.ok(scoped.managers.length > 0 && scoped.managers.every(m => allowedKeys.has(m.key)));
   assert.ok(scoped.agencies.every(a => allowedKeys.has(a.owner)));
+  const allowedAgencies = new Set(scoped.agencies.map(a => a.id));
+  for (const feature of scoped.municipalities.features) {
+    for (const vote of feature.properties.coverage?.votes ?? []) {
+      assert.ok(allowedKeys.has(vote.key) && allowedAgencies.has(String(vote.agency)));
+    }
+  }
   console.log('PASS: real SQL preparation, two production months, simulation constraints, HTTP authorization and coordinator scope. No business data written.');
 } finally {
   if (server) await new Promise(resolve => server.close(resolve));

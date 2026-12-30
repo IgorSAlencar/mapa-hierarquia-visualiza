@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ChevronLeft, ChevronRight, Loader2, MapPin, Maximize2, Minus, Network, Palette, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { MapStoreCounts } from '@/components/MapStoreCounts';
 import SupervisionOutlineButton from '@/components/SupervisionOutlineButton';
-import MapLayerMenu from '@/components/MapLayerMenu';
+import MapLayerMenu, { MapLayerOption } from '@/components/MapLayerMenu';
 import { PARTNERS, partnerKinds, type usePartnerMap } from '@/hooks/usePartnerMap';
 
 type Partners = ReturnType<typeof usePartnerMap>;
@@ -24,30 +24,20 @@ export function PartnerLayersControl({ model }: { model: Partners }) {
         </button>
       }
       trigger={<button type="button" aria-label="Mostrar rede de parceiros" aria-expanded={open} aria-pressed={enabled}
-        aria-haspopup="true" title="Rede de parceiros"
+        aria-haspopup="true"
         onClick={event => {
           setOpen(true);
           if (event.nativeEvent instanceof PointerEvent && event.nativeEvent.pointerType === 'touch') return;
           setLevels(enabled ? [] : partnerKinds.filter(kind => !loaded || available.some(p => p.kind === kind)));
         }}
         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm transition-colors hover:bg-slate-50 aria-pressed:border-slate-600 aria-pressed:bg-slate-700 aria-pressed:text-white">
-        {model.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Network className="h-4 w-4" />}
+        {enabled && model.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Network className="h-4 w-4" />}
       </button>}>
       {partnerKinds.map(kind => {
-        const { label, color, badge } = PARTNERS[kind];
         const checked = levels.includes(kind);
-        const count = available.filter(p => p.kind === kind).length;
-        return <button type="button" key={kind} role="checkbox" aria-label={label} aria-checked={checked}
-          disabled={loaded && !count && !checked}
-          onClick={() => setLevels(checked ? levels.filter(k => k !== kind) : [...levels, kind])}
-          className="flex w-full items-center gap-2 rounded-lg px-1.5 py-2 text-left text-xs text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 aria-checked:bg-slate-100">
-          <span aria-hidden className="grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-bold text-white"
-            style={{ background: colorByMultiplier && kind !== 'consultor'
-              ? 'linear-gradient(125deg, #7043c5, #b62f6b 48%, #007e78)' : color }}>{badge}</span>
-          <span className="flex-1 leading-snug">{label}</span>
-          {loaded && <span className="text-[11px] tabular-nums text-slate-500">{count}</span>}
-          <span aria-hidden className={`grid h-4 w-4 shrink-0 place-items-center rounded border text-[10px] ${checked ? 'border-slate-700 bg-slate-700 text-white' : 'border-slate-300 bg-white text-transparent'}`}>✓</span>
-        </button>;
+        return <MapLayerOption key={kind} label={PARTNERS[kind].label} checked={checked}
+          disabled={loaded && !checked && !available.some(p => p.kind === kind)}
+          onChange={() => setLevels(checked ? levels.filter(k => k !== kind) : [...levels, kind])} />;
       })}
       {model.error && <button type="button" onClick={model.retry} className="px-1 text-xs text-blue-700 underline">Tentar novamente</button>}
     </MapLayerMenu>

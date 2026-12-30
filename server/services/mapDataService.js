@@ -1,3 +1,4 @@
+import { employeeProfile, formatAddress, normalizeText } from '../domain/employeeProfile.js';
 import {
   fetchAgencyCoordinates,
   fetchPartnerCoordinates,
@@ -87,11 +88,6 @@ function validCoordinate(row) {
   return [lon, lat];
 }
 
-function normalizeText(v) {
-  const s = String(v ?? '').trim();
-  return s.length > 0 ? s : null;
-}
-
 /** CD_MUNIC chega como float(53); evita "4.102321e+006" / "4102321.0". */
 function normalizeMunicipalityCode(value) {
   if (value == null || value === '') return null;
@@ -142,20 +138,6 @@ function normalizeDate(v) {
   return Number.isNaN(date.getTime()) ? String(v).trim() : date.toISOString();
 }
 
-function formatAgencyAddress(row) {
-  const endereco = normalizeText(row.ENDERECO);
-  const bairro = normalizeText(row.BAIRRO);
-  const municipio = normalizeText(row.MUNICIPIO);
-  const uf = normalizeText(row.UF);
-  const cep = normalizeText(row.CEP);
-
-  const line1 = [endereco, bairro].filter(Boolean).join(' - ');
-  const cityUf = [municipio, uf].filter(Boolean).join('/');
-  const line2 = [cityUf, cep ? `CEP ${cep}` : null].filter(Boolean).join(' - ');
-
-  return [line1, line2].filter(Boolean).join(', ');
-}
-
 export async function getAgencyMapPoints({ bbox = null, limit = null, hierarchy = null, user = null } = {}) {
   const rows = await fetchAgencyCoordinates({ bbox, limit, hierarchy, user });
   return agencyMapPoints(rows);
@@ -174,7 +156,7 @@ function agencyMapPoints(rows) {
         kind: 'agencia',
         lngLat,
         codAg,
-        enderecoFormatado: formatAgencyAddress(row),
+        enderecoFormatado: formatAddress(row),
       };
     })
     .filter(Boolean);
@@ -276,6 +258,7 @@ function storeMapPoints(scopedRows, { mapOnly = false, popupReady = false }) {
         municipio: normalizeText(row.MUNICIPIO),
         uf: normalizeText(row.UF)?.toUpperCase() ?? null,
         dataEncerramentoBacen: normalizeDate(row.DT_ENCERRAMENTO_BACEN),
+        hasPortfolioActivity: normalizeBinaryFlag(row.hasPortfolioActivity) === true,
         dataBloqueio: normalizeDate(row.DT_BLOQUEIO),
         tipoPosto: normalizeText(row.TIPO_POSTO),
         segmento: normalizeText(row.DESC_SEGTO),
@@ -490,6 +473,7 @@ export async function getProductionHeatmapStores({
         lng: lngLat ? lngLat[0] : null,
         lat: lngLat ? lngLat[1] : null,
         dataEncerramentoBacen: normalizeDate(row.dataEncerramentoBacen),
+        hasPortfolioActivity: normalizeBinaryFlag(row.hasPortfolioActivity) === true,
         dataBloqueio: normalizeDate(row.dataBloqueio),
         tipoPosto: normalizeText(row.tipoPosto),
         segmento: normalizeText(row.segmento),
@@ -690,6 +674,7 @@ export async function getCommercialSeatDetail(commercialLevel, chaveEntidade, us
     agencyCount: Math.max(0, numberOrNull(row.qtdAgencias) ?? 0),
     storeCount: Math.max(0, numberOrNull(row.qtdLojas) ?? 0),
     ...(commercialLevel === 'supervisor' && {
+      ...employeeProfile(row),
       activeStoreCount: row.qtdLojasAtivas == null ? null : numberOrNull(row.qtdLojasAtivas),
       activeStorePeriod: row.activeStorePeriod,
     }),

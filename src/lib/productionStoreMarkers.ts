@@ -19,6 +19,7 @@ export function productionStoresToMapPoints(stores: ProductionHeatmapStoreRow[])
       id: `sql-loja-${key}`, nome: store.nome || 'Loja', kind: 'loja', lngLat: [lng, lat],
       chaveLoja: key, codAg: store.codAg, nomeAg: store.nomeAg, municipio: store.municipalityName,
       uf: store.uf, tipoPosto: store.tipoPosto, segmento: store.segmento,
+      hasPortfolioActivity: store.hasPortfolioActivity,
       dataEncerramentoBacen: store.dataEncerramentoBacen ?? null, dataBloqueio: store.dataBloqueio ?? null,
     });
   }

@@ -19,7 +19,7 @@ const owners = [
   { funcional: '0000104', nome: 'Diego Souza Ferreira', chaveSupervisao: 104, descricaoSupervisao: 'São Paulo · Zona Leste', chaveCoordenacao: 2, nomeCoordenador: 'Fernanda Lima' },
 ];
 const agencies = [{ id: 'a', codAg: '1234', nome: 'Paulista', kind: 'agencia', lngLat: [-46.65, -23.55] }, { id: 'b', codAg: '5678', nome: 'Pinheiros', kind: 'agencia', lngLat: [-46.69, -23.56] }];
-const stores = ['Mercado Boa Vista', 'Drogaria Santa Clara', 'Empório Vila Nova'].map((nome, index) => ({ id: String(index + 1), chaveLoja: String(index + 1), codAg: ['1234', '5678', '9999'][index], nome, kind: 'loja', municipio: 'São Paulo', uf: 'SP', lngLat: [-46.655 - index * .01, -23.555], cieloM0: false, cieloHistorico: true, creditoM0: false, negocioM0: false, ativoPadeM0: false, propostaValor: false }));
+const stores = ['Mercado Boa Vista', 'Drogaria Santa Clara', 'Empório Vila Nova'].map((nome, index) => ({ id: String(index + 1), chaveLoja: String(index + 1), codAg: ['1234', '5678', '9999'][index], nome, kind: 'loja', municipio: 'São Paulo', uf: 'SP', lngLat: [-46.655 - index * .01, -23.555], tipoPosto: 'Varejo', hasPortfolioActivity: true, cieloM0: false, cieloHistorico: true, creditoM0: false, negocioM0: false, ativoPadeM0: false, propostaValor: false }));
 const writes = [];
 const scopedQueries = [];
 for (const owner of owners) owner.descricaoCoordenacao = owner.chaveCoordenacao === 1 ? 'Coordenação São Paulo Centro' : 'Coordenação São Paulo Oeste';
@@ -79,9 +79,10 @@ try {
     }
     createRoot(document.getElementById('root')).render(<React.StrictMode><QueryClientProvider client={new QueryClient()}><AuthProvider><TooltipProvider><BrowserRouter><TutorialProvider><Harness /></TutorialProvider></BrowserRouter></TooltipProvider></AuthProvider></QueryClientProvider></React.StrictMode>);
   `);
-  vite = await createServer({ server: { host: '127.0.0.1', port: 0, open: false }, define: { 'import.meta.env.VITE_API_BASE_URL': JSON.stringify('') } });
+  vite = await createServer({ server: { host: '127.0.0.1', port: 0, open: false, hmr: false }, define: { 'import.meta.env.VITE_API_BASE_URL': JSON.stringify('') } });
   await vite.listen();
-  browser = await chromium.launch({ headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  browser = await chromium.launch({ headless: true, executablePath: process.argv[3]?.endsWith('.exe') ? process.argv[3] : undefined,
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
   page.setDefaultTimeout(15000);
   const errors = []; page.on('pageerror', error => errors.push(error.message));
@@ -94,7 +95,7 @@ try {
     if (url.pathname.endsWith('/responsaveis')) return failLoading ? route.fulfill({ status: 503, json: { message: 'Serviço temporariamente indisponível' } }) : json({ items: owners });
     if (url.pathname.endsWith('/agencias') || url.pathname.endsWith('/lojas')) {
       if (new URL(page.url()).searchParams.get('mode') === 'individual') {
-        return json({ points: url.pathname.endsWith('/agencias') ? agencies : stores.map(store => ({ ...store, tipoPosto: 'Varejo' })) });
+        return json({ points: url.pathname.endsWith('/agencias') ? agencies : stores.map(store => ({ ...store, hasPortfolioActivity: store.id !== '3' })) });
       }
       const supervision = url.searchParams.get('chaveSupervisao');
       const codAg = url.searchParams.get('codAg');
@@ -268,7 +269,7 @@ try {
   assert.equal(writes.length, 0);
   await mapPanel.getByRole('button', { name: 'Aplicar e voltar à tabela' }).click();
   await row(0).getByText('2 lojas no roteiro', { exact: true }).waitFor();
-  assert.equal(await page.evaluate(() => Boolean(window.__teamRouteMap.getSource('team-route-preview'))), false);
+  await page.waitForFunction(() => !window.__teamRouteMap.getSource('team-route-preview'));
   assert.equal(await page.evaluate(() => window.__teamRouteMap.getLayoutProperty('planner-route-lojas-cir', 'visibility')), 'none');
   assert.equal(await page.locator('[data-tutorial="map-stores-toggle"]').getAttribute('aria-pressed'), 'false');
   assert.equal(await page.evaluate(() => window.__teamRouteMap.getLayoutProperty('structure-fixture', 'visibility')), 'visible');
@@ -393,7 +394,10 @@ try {
       && m.getLayoutProperty('planner-route-lojas-cir','visibility') === 'visible'
       && m.getSource('planner-route-lojas').serialize().data.features.length > 0;
   });
-  assert.equal(await page.getByText('Mostrar no mapa', { exact: true }).count(), 0);
+  const visibleStoreIds = await page.evaluate(() =>
+    window.__teamRouteMap.getSource('planner-route-lojas').serialize().data.features.map(f => f.properties.id).sort());
+  assert.deepEqual(visibleStoreIds, ['1', '2'], 'o roteiro individual exibe apenas os marcadores das lojas ativas');
+  assert.equal(await page.getByText('Mostrar no mapa', { exact: true }).filter({ visible: true }).count(), 0);
   // O usuário ainda pode reativar as camadas depois de gerar o resultado.
   await agencyToggle.click();
   await storeToggle.click();

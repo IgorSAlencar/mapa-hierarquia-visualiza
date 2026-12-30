@@ -52,7 +52,12 @@ export function territoryOverlayPoints(
       codAg: detail?.codAg ?? String(feature.properties?.codAg ?? (kind === 'agencia' ? key : '')),
       gerenteComercial: detail?.gerenteComercial ?? feature.properties?.gerenteComercial,
       descSupervisao: detail?.descSupervisao ?? feature.properties?.descSupervisao,
-      ...(kind === 'loja' ? { chaveLoja: key, tipoPosto: detail?.tipoPosto ?? 'Varejo' } : { codAg: key }),
+      ...(kind === 'loja' ? {
+        chaveLoja: key, tipoPosto: detail?.tipoPosto ?? feature.properties?.tipoPosto ?? 'Varejo',
+        hasPortfolioActivity: detail?.hasPortfolioActivity ?? feature.properties?.hasPortfolioActivity === true,
+        dataEncerramentoBacen: detail?.dataEncerramentoBacen ?? feature.properties?.dataEncerramentoBacen,
+        dataBloqueio: detail?.dataBloqueio ?? feature.properties?.dataBloqueio,
+      } : { codAg: key }),
     });
   }
   return [...points.values()];

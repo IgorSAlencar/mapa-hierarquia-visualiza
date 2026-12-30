@@ -56,7 +56,9 @@ ORDER BY s.COD_MULT, s.CHAVE_LOJA;
 
 ## Rede de parceiros no mapa
 
-Passe o mouse sobre o botão de rede abaixo da busca para escolher os níveis. As letras M, F e C aparecem ao aproximar o mapa. Clique no marcador para abrir o card. Quando houver sobreposição, use as setas no rodapé para percorrer os registros.
+O mapa inicia a consulta de parceiros em segundo plano após a autenticação. Os dados ficam em cache por usuário, perfil, hierarquia e agência, com validade de cinco minutos. Abrir o menu durante a carga reaproveita a requisição em andamento. Os marcadores só aparecem ao ativar os níveis desejados.
+
+Passe o mouse sobre o botão de rede abaixo da busca para escolher os níveis. As letras M, F e C aparecem em todos os níveis de zoom. Clique no marcador para abrir o card. Quando houver sobreposição, use as setas no rodapé para percorrer os registros.
 
 Por padrão, cada nível tem uma cor única. Ative **Colorir por multiplicador** para identificar cada sede e seus funcionários pela mesma cor. A cor permanece ao filtrar o mapa ou ocultar a camada de sedes. Registros sem multiplicador cadastrado mantêm a cor do nível.
 

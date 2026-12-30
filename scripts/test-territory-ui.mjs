@@ -13,7 +13,8 @@ import { buildTerritoryData } from '../server/domain/territory.js';
 const { chromium } = await import(process.argv[2] ? pathToFileURL(path.resolve(process.argv[2])).href : 'playwright');
 const directory = path.resolve('.territory-ui.local');
 const layoutWidths = ['summary-only', 'unit-portfolios-only', 'states-only', 'productive-reduction-only', 'manager-limits-only', 'calculation-progress-only', 'executive-portfolios-only', 'seat-move-limit-only', 'map-focus-only', 'seat-summary-only'].includes(process.argv[4]) ? [1440] : [1440, 800, 390, 320];
-const executiveFixture = ['executive-portfolios-only', 'simulation-region-colors-only', 'current-hierarchy-colors-only'].includes(process.argv[4]) ? executiveFlowFixture() : null;
+const executiveFixture = ['executive-portfolios-only', 'simulation-region-colors-only', 'current-hierarchy-colors-only'].includes(process.argv[4])
+  ? executiveFlowFixture({ individualAreas: process.argv[4].endsWith('colors-only') }) : null;
 async function showSimulationConfiguration(dialog) {
   const show = dialog.getByRole('button', { name: 'Mostrar configurações da simulação', exact: true });
   if (await show.isVisible()) await show.click();
@@ -24,6 +25,7 @@ const html = path.join(directory, 'index.html');
 const app = path.join(directory, 'app.tsx');
 const fc = (features = []) => ({ type: 'FeatureCollection', features });
 const point = (manager, id, lng, lat, codAg = id) => ({ type: 'Feature', properties: { chave_supervisao: manager, id, nome: `Ponto ${id}`, codAg,
+  hasPortfolioActivity: true, tipoPosto: 'Varejo',
   gerenteComercial: ['Leomiro Prachedes de Macedo', 'Jamerson de Sousa Figueira', 'Gerente sem coordenadas'][manager - 1],
   descSupervisao: ['BARREIRAS-CENTRO', 'BALSAS - MA', 'SEM COORDENADAS'][manager - 1] }, geometry: { type: 'Point', coordinates: [lng, lat] } });
 const geography = {
@@ -46,6 +48,19 @@ const geography = {
   agencyPoints: fc([point(1, '101', -48.8, -23.8), point(2, '102', -47.8, -23.8)]),
 };
 const paletteSeats = [];
+if (process.argv[4] === 'points-sync-only') {
+  for (const [id, status] of [['14', { hasPortfolioActivity: false }], ['15', { dataEncerramentoBacen: '2020-01-01' }]]) {
+    const marker = point(1, id, -48.65, -23.61, '101');
+    Object.assign(marker.properties, status);
+    geography.storePoints.features.push(marker);
+  }
+}
+if (process.argv[4] === 'legend-multiselect-only') {
+  geography.items.forEach((item, i) => Object.assign(item, {
+    chaveGerenciaArea: geography.options.gerencias[i].chave,
+    chaveCoordenacao: geography.options.coordenacoes[i].chave,
+  }));
+}
 if (process.argv[4] === 'hierarchy-colors-only') {
   geography.items.forEach((item, i) => Object.assign(item, {
     chaveGerenciaArea: 10, chaveCoordenacao: i < 2 ? 101 : 201,
@@ -55,10 +70,10 @@ if (process.argv[4] === 'territory-palette-only') {
   const structure = [], stores = [], points = [], mesh = new Map();
   for (let index = 0; index < 24; index++) {
     const key = 100 + index * 13, code = String(3500000 + index), lng = -49 + index % 6 * .7, lat = -24 + Math.floor(index / 6) * .6;
-    structure.push({ chaveSupervisao: key, nomeSupervisao: `GERÊNCIA ${index + 1}`, nomeGerenteComercial: `Gerente ${index + 1}`,
+    structure.push({ chaveSupervisao: key, nomeSupervisao: index === 14 ? 'São José do Rio Preto' : `GERÊNCIA ${index + 1}`, nomeGerenteComercial: `Gerente ${index + 1}`,
       codAg: index + 1, chaveGerenciaArea: 1, chaveCoordenacao: 1, seatLng: lng + .32, seatLat: lat + .27 });
     stores.push({ chaveSupervisao: key, chaveLoja: index + 1, cdMunic: code });
-    points.push({ chaveSupervisao: key, chaveLoja: index + 1, codAg: index + 1, lng: lng + .2, lat: lat + .15 });
+    points.push({ chaveSupervisao: key, chaveLoja: index + 1, codAg: index + 1, lng: lng + .2, lat: lat + .15, hasPortfolioActivity: true });
     mesh.set(code, { type: 'Feature', properties: { codarea: code }, geometry: { type: 'Polygon',
       coordinates: [[[lng, lat], [lng + .65, lat], [lng + .65, lat + .55], [lng, lat + .55], [lng, lat]]] } });
     paletteSeats.push({ id: `sql-sede-${key}`, kind: 'supervisor', commercialLevel: 'supervisor', chaveEntidade: key,
@@ -81,6 +96,12 @@ const simulation = {
   municipalities: fc(geography.areas.features.map((feature, i) => ({ ...feature, properties: { municipalityCode: String(i + 1) } }))),
 };
 function filterGeography(url) {
+  // Reproduce the national overview's number widths without requiring SQL Server.
+  if (process.argv[4] === 'overview-only') return {
+    ...geography,
+    summary: { ...geography.summary, managerCount: 132, municipalityCount: 1776, storeCount: 9976, agencyCount: 2000 },
+    coverageSummary: { active: 1776, history: 948, boundary: 2845, island: 1 },
+  };
   const ga = (url.searchParams.get('chaveGerenciaArea') || '').split(',').filter(Boolean).map(Number);
   const coord = (url.searchParams.get('chaveCoordenacao') || '').split(',').filter(Boolean).map(Number);
   const items = geography.items.filter(item => (!ga.length || ga.includes(item.chaveSupervisao * 10))
@@ -188,8 +209,21 @@ try {
   }, process.argv[4] === 'configuration-collapse-only');
   page.setDefaultTimeout(process.argv[4]?.startsWith('live-') ? 60000 : 20000);
   const errors = []; const detailRequests = []; let failSimulation = false; let largeAgency = false; let noisyCoordinates = false;
+  let national, nationalPreview, loadLayers;
+  if (process.argv[4] === 'coverage-local') {
+    const { pool, poolConnect } = await import('../server/db/sqlServer.js');
+    const { getTerritoryData } = await import('../server/services/territoryService.js');
+    loadLayers = (preview2027, layerKeys) => getTerritoryData({ user: { isAdmin: true }, preview2027, layerKeys });
+    await poolConnect;
+    try {
+      national = await getTerritoryData({ user: { isAdmin: true } });
+      nationalPreview = await getTerritoryData({ user: { isAdmin: true }, preview2027: true });
+    } finally { await pool.close(); }
+  }
   let simulationGate = Promise.resolve();
   let territoryRevision = 0, failTerritories = false, simulationRequests = 0;
+  const territoryRequests = [];
+  let testUser = '123';
   const seatDirectionsCalls = []; let seatDirectionsGate = Promise.resolve(), failSeatDirections = true;
   page.on('pageerror', (error) => { errors.push(error.message); console.error(error.stack); });
   await page.route(/^https:\/\//, async route => {
@@ -212,18 +246,28 @@ try {
     }
     return process.argv[4]?.startsWith('live-') && url.hostname.endsWith('mapbox.com') ? route.continue() : route.abort();
   });
+  let supervisorContact = { mobilePhone: '(92) 0000-0001', employeeAddress: 'Rua Exemplo, 101 - Jardim Modelo, Manaus/AM - CEP 69000-001' };
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { role: 'gerente_area', funcional: '123', nome: 'Teste', email: null, isAdmin: false, scope: null } } });
+    if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { role: 'gerente_area', funcional: testUser, nome: 'Teste', email: null, isAdmin: false, scope: null } } });
+    if (url.pathname.endsWith('/territorios-atuacao')) territoryRequests.push(url.search);
     if (url.pathname === '/api/map/estrutura/supervisor/1/detalhes') return route.fulfill({ json: {
       detail: { personName: 'Gerente 1', warName: 'G1', entidadeNome: 'BARREIRAS-CENTRO', email: 'gerente1@example.test', agencyCount: 1, storeCount: 3,
         activeStoreCount: 2, activeStorePeriod: 202611,
+        admissionDate: '2015-04-23', departmentStartDate: '2022-08-01',
+        ...supervisorContact,
         superiorDescription: 'Coordenação Teste', superiorPersonName: 'Coordenador Teste' },
     } });
     if (url.pathname === '/api/map/sedes') return route.fulfill({ json: { points: paletteSeats.length ? paletteSeats : [1, 2, 4].map(key => ({
       id: `sql-sede-${key}`, kind: 'supervisor', commercialLevel: 'supervisor', chaveEntidade: key,
       nome: `Sede ${key}`, personName: `Gerente ${key}`, chaveCoordenacao: 1, chaveGerenciaArea: 10, lngLat: [-49.4 + key, -23.4],
     })).concat([{ id: 'sql-sede-coord', kind: 'supervisor', commercialLevel: 'coordenador', chaveEntidade: 1, nome: 'Coordenação', lngLat: [-48, -23] }]) } });
+    if (national && url.searchParams.has('camadas')) return route.fulfill({
+      json: await loadLayers(url.searchParams.get('previa') === '2027', url.searchParams.get('camadas').split(',').map(Number)),
+    });
+    if (national && url.pathname.endsWith('/territorios-atuacao')) return route.fulfill({
+      json: url.searchParams.get('previa') === '2027' ? nationalPreview : national,
+    });
     if (executiveFixture && url.pathname.endsWith('/territorios-atuacao/simulacao')) { simulationRequests++; return route.fulfill({ json: executiveFixture.input }); }
     if (executiveFixture && url.pathname.includes('territorios-atuacao')) return route.fulfill({ json: executiveFixtureScope(executiveFixture, url) });
     if (url.pathname.endsWith('/territorios-atuacao/simulacao')) { simulationRequests++; await simulationGate; return route.fulfill({ status: failSimulation ? 503 : 200,
@@ -238,8 +282,8 @@ try {
       const data = filterGeography(url);
       return route.fulfill({ json: { ...data, preview2027: true,
         options: {
-          gerencias: data.options.gerencias.map((g, i) => ({ ...g, descricao: 'Sênior ' + (i + 1) })),
-          coordenacoes: data.options.coordenacoes.map((c, i) => ({ ...c, descricao: 'Líder ' + (i + 1) })),
+          gerencias: data.options.gerencias.map((g, i) => ({ ...g, descricao: `Sênior ${i + 1} · Ana Silva` })),
+          coordenacoes: data.options.coordenacoes.map((c, i) => ({ ...c, descricao: `Líder ${i + 1} · João Santos` })),
         },
         previewSeats: data.items.map(item => ({ id: 'preview-' + item.chaveSupervisao, kind: 'supervisor',
           commercialLevel: 'supervisor', chaveEntidade: item.chaveSupervisao, personName: item.gerenteComercial,
@@ -251,11 +295,377 @@ try {
     if (url.pathname === '/api/map/lojas' || url.pathname === '/api/map/agencias') detailRequests.push(url);
     return route.fulfill({ json: { points: [], items: [], data: [] } });
   });
+  if (process.argv[4] === 'loading-only') {
+    await page.addInitScript(() => Object.defineProperty(window, 'indexedDB', { value: undefined }));
+  }
   await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/.territory-ui.local/index.html`, { timeout: 60_000 });
   const panel = page.getByRole('complementary', { name: 'Território de Atuação', exact: true });
   const toggle = panel.getByRole('switch', { name: 'Exibir todos os pontos', exact: true });
   // A cold Vite dependency optimization can outlast the interaction timeout.
   await toggle.waitFor({ timeout: 60_000 });
+  const selectCurrentHierarchy = async () => {
+    const views = panel.getByRole('group', { name: 'Visão da hierarquia' });
+    await views.getByRole('button', { name: 'Prévia 2027', pressed: true }).waitFor();
+    await views.getByRole('button', { name: 'Visão atual' }).click();
+    await panel.getByRole('button', { name: 'Simular redistribuição', exact: true }).waitFor();
+  };
+  assert.equal(territoryRequests[0], '?previa=2027');
+  if (process.argv[4] !== 'cache-only') await selectCurrentHierarchy();
+  if (process.argv[4] === 'overview-only') {
+    const overview = panel.getByRole('region', { name: 'Visão geral' });
+    await overview.evaluate(node => Promise.all(node.parentElement.getAnimations().map(animation => animation.finished)));
+    const labelSize = await panel.getByText('Colorir por', { exact: true }).evaluate(el => getComputedStyle(el).fontSize);
+    assert.ok(await overview.locator('dt').evaluateAll((nodes, size) =>
+      nodes.every(node => getComputedStyle(node).fontSize === size && node.scrollWidth <= node.clientWidth), labelSize));
+    await panel.screenshot({ path: 'tmp/territory-overview-panel.png' });
+    await overview.screenshot({ path: 'tmp/territory-overview.png' });
+    assert.deepEqual(errors, []);
+    console.log('PASS: overview labels fit and match the color control at', labelSize);
+    return;
+  }
+  if (process.argv[4] === 'loading-only') {
+    await page.evaluate(() => {
+      // Exercise a cold load when switching back to the default preview.
+      window.testQueryClient.removeQueries({ queryKey: ['territories-2027'] });
+      window.ringFrames = [];
+      const observe = () => {
+        const ring = document.querySelector('aside [role="status"] circle[stroke-dashoffset]');
+        if (ring) window.ringFrames.push({
+          time: performance.now(),
+          offset: Number(ring.getAttribute('stroke-dashoffset')),
+          visible: !!document.querySelector('aside [aria-label="Visão geral"]'),
+        });
+        requestAnimationFrame(observe);
+      };
+      observe();
+    });
+    for (const preview of [false, true]) {
+      await page.evaluate(() => { window.ringFrames = []; });
+      let resume;
+      const gate = new Promise(resolve => { resume = resolve; });
+      await page.route('**/api/map/territorios-atuacao?**', async route => {
+        await gate;
+        await route.fallback();
+      }, { times: 1 });
+      if (preview) await panel.getByRole('button', { name: 'Prévia 2027' }).click();
+      else {
+        await panel.getByRole('button', { name: 'Gerente de Gestão' }).click();
+        await page.getByRole('menuitemcheckbox', { name: 'NORDESTE 2' }).click();
+        await page.keyboard.press('Escape');
+      }
+      const status = panel.getByRole('status').filter({ hasText: 'Carregando territórios' });
+      try {
+        await status.waitFor();
+        await status.getByText(preview ? /Prévia 2027.*Todas as regiões/ : /Visão atual.*1 região selecionada/).waitFor();
+        const centers = await status.evaluate(node => {
+          const content = node.firstElementChild.getBoundingClientRect();
+          const panel = node.closest('aside');
+          const top = node.previousElementSibling.getBoundingClientRect().bottom;
+          const bottom = panel.querySelector('footer').getBoundingClientRect().top;
+          const bounds = panel.getBoundingClientRect();
+          return [content.left + content.width / 2 - (bounds.left + bounds.width / 2), content.top + content.height / 2 - (top + bottom) / 2];
+        });
+        assert.ok(centers.every(delta => Math.abs(delta) < 2));
+        await status.evaluate(node => Promise.all(node.firstElementChild.getAnimations().map(animation => animation.finished)));
+        await page.waitForFunction(() => window.ringFrames.some(f => f.offset < 85));
+        assert.ok(await page.evaluate(() => window.ringFrames.every(f => f.offset > 0 && !f.visible)));
+        await panel.screenshot({ path: 'tmp/territory-loading' + (preview ? '-2027' : '') + '.png' });
+      } finally { resume(); }
+      await status.waitFor({ state: 'hidden' });
+      await toggle.waitFor();
+      const frames = await page.evaluate(() => window.ringFrames);
+      assert.equal(frames.at(-1).offset, 0, 'the circle completes before showing the territory');
+      assert.ok(frames.every((f, i) => !f.visible && (!i || frames[i - 1].offset >= f.offset)));
+    }
+    await page.evaluate(() => { window.ringFrames = []; });
+    await panel.getByRole('button', { name: 'Gerente Sênior' }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'Sênior 2' }).click();
+    await page.keyboard.press('Escape');
+    await panel.getByText('1 resultados', { exact: true }).waitFor();
+    const quick = await page.evaluate(() => window.ringFrames);
+    assert.ok(quick.some(f => f.offset > 0 && f.offset < 100) && quick.at(-1).offset === 0, 'fast responses also complete the arc');
+    const full = quick.find(frame => frame.offset === 0);
+    assert.ok(full.time - quick[0].time >= 950, 'the arc fills gradually on fast responses');
+    assert.ok(quick.at(-1).time - full.time >= 350, 'the full circle stays visible before the transition');
+    console.log('Fast response: fill', Math.round(full.time - quick[0].time), 'ms, hold and fade', Math.round(quick.at(-1).time - full.time), 'ms');
+    assert.deepEqual(errors, []);
+    console.log('PASS: centered territory loader with scoped captions in both views.');
+    return;
+  }
+  if (process.argv[4] === 'cache-only') {
+    const button = name => panel.getByRole('button', { name, exact: true });
+    const waitView = async (preview, count = 3) => {
+      await button(preview ? 'Gerente Sênior' : 'Gerente de Gestão').waitFor();
+      await panel.getByText(count + ' resultados', { exact: true }).waitFor();
+      await page.waitForFunction(() => window.testQueryClient.isFetching({ predicate: q =>
+        ['territories', 'territories-2027'].includes(q.queryKey[0]) }) === 0);
+    };
+    const switchTo = async preview => {
+      await button(preview ? 'Prévia 2027' : 'Visão atual').click();
+      await waitView(preview);
+    };
+    await waitView(true);
+    await switchTo(false);
+    await page.evaluate(() => {
+      window.testFocusManager.setFocused(false); window.testFocusManager.setFocused(true);
+      window.testOnlineManager.setOnline(false); window.testOnlineManager.setOnline(true);
+    });
+    await switchTo(true);
+    assert.deepEqual(territoryRequests, ['?previa=2027', '']);
+    await page.reload();
+    await waitView(true);
+    await switchTo(false);
+    assert.equal(territoryRequests.length, 2, 'both views survive a page reload');
+    await button('Gerente de Gestão').click();
+    await page.getByRole('menuitemcheckbox', { name: 'NORDESTE 2', exact: true }).click();
+    await waitView(false, 1);
+    await page.getByRole('menuitemcheckbox', { name: 'Todos', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await waitView(false);
+    assert.deepEqual(territoryRequests, ['?previa=2027', '', '?chaveGerenciaArea=20']);
+    await page.evaluate(() => window.testQueryClient.refetchQueries({ queryKey: ['territories'], type: 'active' }));
+    assert.equal(territoryRequests.length, 4, 'explicit refresh bypasses stored snapshots');
+    testUser = '456';
+    await page.reload();
+    await waitView(true);
+    assert.equal(territoryRequests.length, 5, 'another user has an independent cache');
+    await page.evaluate(() => window.dispatchEvent(new Event('mapa-auth-expired')));
+    await toggle.waitFor({ state: 'hidden' });
+    testUser = '123';
+    await page.reload();
+    await waitView(true);
+    assert.equal(territoryRequests.length, 6, 'session expiry clears browser storage');
+    await page.addInitScript(() => {
+      const now = Date.now;
+      Date.now = () => now() + 61 * 60_000;
+    });
+    await page.reload();
+    await waitView(true);
+    assert.equal(territoryRequests.length, 7, 'the browser snapshot expires after one hour');
+    await page.addInitScript(() => Object.defineProperty(window, 'indexedDB', { value: undefined }));
+    await page.reload();
+    await waitView(true);
+    await switchTo(false);
+    await switchTo(true);
+    assert.equal(territoryRequests.length, 9, 'in-memory caching also works when IndexedDB is unavailable');
+    assert.deepEqual(errors, []);
+    console.log('PASS: one request per territory view, reload, focus, filters, refresh, session isolation, expiry and memory fallback.');
+    return;
+  }
+  if (national) {
+    if (await toggle.getAttribute('aria-checked') === 'true') await toggle.click();
+    await page.waitForFunction(() => window.testMap?.getSource('territory-areas')?.serialize().data.features.length > 0);
+    await page.evaluate(() => new Promise(resolve => window.testMap.once('idle', () => resolve())));
+    const rendered = await page.evaluate(() => {
+      const map = window.testMap;
+      const codes = map.getSource('territory-areas').serialize().data.features.flatMap(f => f.properties.municipios);
+      return { total: codes.length, distinct: new Set(codes).size,
+        labels: new Set(map.queryRenderedFeatures({ layers: ['territory-label'] }).map(f => f.properties.nome_supervisao)).size };
+    });
+    assert.equal(rendered.total, 5570);
+    assert.equal(rendered.distinct, 5570);
+    const overview = panel.getByRole('region', { name: 'Visão geral' });
+    await overview.getByText('5.570', { exact: true }).waitFor();
+    await overview.evaluate(node => Promise.all(node.parentElement.getAnimations().map(animation => animation.finished)));
+    await panel.screenshot({ path: 'tmp/territory-overview-panel.png' });
+    await overview.screenshot({ path: 'tmp/territory-overview.png' });
+    await overview.getByText('Como são calculados os totais?').click();
+    await overview.getByText(/Os totais seguem os filtros/).waitFor();
+    await overview.getByText('Como são calculados os totais?').click();
+    await page.screenshot({ path: 'tmp/territory-brasil.png' });
+    await page.evaluate(() => new Promise(resolve => {
+      const m = window.testMap;
+      m.jumpTo({ center: [-50.4, -22.2], zoom: 6.3 });
+      m.once('idle', () => resolve());
+    }));
+    await page.screenshot({ path: 'tmp/territory-interior.png' });
+    assert.ok(await page.evaluate(() => window.testMap.queryRenderedFeatures({ layers: ['territory-label'] }).length > 0));
+    const control = panel.getByRole('group', { name: 'Colorir por' });
+    for (const preview of [false, true]) {
+      if (preview) {
+        await panel.getByRole('button', { name: 'Prévia 2027', exact: true }).click();
+        const seats = page.getByRole('button', { name: 'Mostrar sedes comerciais de 2027', exact: true });
+        await page.waitForFunction(() => window.testMap.getSource('region-overlay-supervisores')?.serialize().data.features.length > 0);
+        if (await seats.getAttribute('aria-pressed') === 'true') await seats.click();
+        await page.waitForFunction(() => window.testMap.getSource('region-overlay-supervisores')?.serialize().data.features.length === 0);
+      }
+      const snapshot = preview ? nationalPreview : national;
+      for (const [label, field, file] of [
+        [preview ? 'Líder' : 'Comercial III', 'chaveCoordenacao', preview ? 'lider' : 'comercial-iii'],
+        [preview ? 'Sênior' : 'Gestão', 'chaveGerenciaArea', preview ? 'senior' : 'gestao'],
+      ]) {
+        const owners = new Map(snapshot.items.map(item => [item.chaveSupervisao, item[field]]));
+        const count = new Set(snapshot.areas.features.map(f => owners.get(f.id))).size;
+        await control.getByRole('button', { name: label, exact: true }).click();
+        await page.waitForFunction(expected => {
+          const map = window.testMap;
+          const groups = map.getSource('territory-groups')?.serialize().data.features;
+          return groups?.length === expected && map.isSourceLoaded('territory-groups') && !map.isMoving()
+            && map.getLayoutProperty('territory-line', 'visibility') === 'none'
+            && map.getLayoutProperty('territory-group-line', 'visibility') === 'visible'
+            && map.getSource('territory-labels').serialize().data.features.length === expected;
+        }, count);
+        const polygons = await page.evaluate(() => window.testMap.getSource('territory-groups').serialize().data.features.map(f => f.properties));
+        const codes = polygons.flatMap(p => p.municipios);
+        assert.equal(codes.length, 5570);
+        assert.equal(new Set(codes).size, 5570);
+        for (const p of polygons) assert.equal(new Set(p.managerKeys.map(key => owners.get(key))).size, 1);
+        await page.evaluate(() => new Promise(resolve => {
+          const m = window.testMap;
+          m.fitBounds([[-74,-34],[-34,6]], { duration: 0, padding: { left: 445, top: 66, bottom: 45, right: 42 } });
+          m.once('idle', () => resolve());
+        }));
+        await page.screenshot({ path: 'tmp/territory-' + file + '.png' });
+        const trigger = page.locator('[data-map-view-controls]').getByRole('button', { name: /^Legenda/ });
+        const legend = page.getByRole('dialog', { name: 'Legenda de cores' });
+        const entries = legend.getByRole('listitem').getByRole('button');
+        await trigger.click();
+        await entries.first().click();
+        await entries.nth(1).click({ modifiers: ['Shift'] });
+        await page.keyboard.press('Escape');
+        await panel.getByRole('button', { name: 'Camadas da mancha', exact: true }).click();
+        await page.waitForFunction(() => {
+          const m = window.testMap;
+          const selected = m.getSource('territory-groups').serialize().data.features;
+          const layers = m.getSource('territory-coverage')?.serialize().data.features;
+          return selected.length === 2 && layers?.length > 0 && m.getLayoutProperty('territory-group-fill', 'visibility') === 'none'
+            && selected.reduce((n,f) => n + f.properties.municipios.length, 0) === layers.reduce((n,f) => n + f.properties.count, 0);
+        });
+        await trigger.click();
+        await legend.getByRole('button', { name: 'Mostrar todas' }).click();
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => window.testMap.getLayoutProperty('territory-group-fill', 'visibility') === 'visible');
+        console.log(label, count, 'grupos', codes.length, 'municípios');
+      }
+      await control.getByRole('button', { name: preview ? 'Comercial' : 'Comercial I', exact: true }).click();
+      await page.waitForFunction(() => window.testMap.getLayoutProperty('territory-group-fill', 'visibility') === 'none');
+      const candidates = [...snapshot.areas.features].sort((a, b) => b.properties.labelArea - a.properties.labelArea);
+      let area, layers;
+      for (const candidate of candidates) {
+        const result = await loadLayers(preview, [candidate.id]);
+        if (result.features.length === 3) { area = candidate; layers = result; break; }
+      }
+      assert.ok(area);
+      assert.equal(layers.features.reduce((n, f) => n + f.properties.count, 0), area.properties.municipios.length);
+      await panel.getByRole('button', { name: 'Selecionar ' + area.properties.nome_supervisao + ' no mapa', exact: true }).click();
+      await panel.getByRole('region', { name: 'Detalhes da seleção' }).waitFor();
+      assert.equal(await panel.locator('article').count(), 0);
+      assert.equal(await panel.getByRole('region', { name: 'Visão geral' }).count(), 0);
+      await panel.getByRole('button', { name: 'Camadas da mancha', exact: true }).click();
+      const card = page.getByRole('region', { name: 'Camadas da mancha' });
+      const checkLayers = methods => page.waitForFunction(expected => {
+        const map = window.testMap;
+        return map.getSource('territory-coverage')?.serialize().data.features.map(f => f.properties.method).join(',') === expected
+          && map.isSourceLoaded('territory-coverage') && !map.isMoving()
+          && map.getLayoutProperty('territory-shared-fill', 'visibility') === 'none'
+          && map.getPaintProperty('territory-fill', 'fill-opacity') === 0;
+      }, methods);
+      await checkLayers('active,history,neighbor');
+      assert.equal(await card.getByText('Como funciona?').count(), 1);
+      await page.screenshot({ path: 'tmp/territory-camadas' + (preview ? '-2027' : '') + '.png' });
+      await card.getByText('Como funciona?').click();
+      await card.getByText(/É uma estimativa/).waitFor();
+      await card.getByText('Como funciona?').click();
+      await card.getByRole('button', { name: 'Só ativas' }).click();
+      await checkLayers('active');
+      await page.screenshot({ path: 'tmp/territory-ativas' + (preview ? '-2027' : '') + '.png' });
+      await card.getByRole('checkbox', { name: 'Histórico da carteira' }).check();
+      await checkLayers('active,history');
+      await card.getByRole('button', { name: 'Todas' }).click();
+      await checkLayers('active,history,neighbor');
+      await card.getByRole('button', { name: 'Fechar camadas da mancha' }).click();
+      await page.waitForFunction(() => window.testMap.getLayoutProperty('territory-coverage-fill', 'visibility') === 'none'
+        && window.testMap.getLayoutProperty('territory-label', 'visibility') === 'visible');
+      if (preview && process.argv.includes('--mobile')) {
+        await page.setViewportSize({ width: 390, height: 850 });
+        await panel.getByRole('button', { name: 'Camadas da mancha', exact: true }).click();
+        await checkLayers('active,history,neighbor');
+        assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+        assert.equal(await page.getByRole('button', { name: 'Reabrir Território de Atuação' }).isVisible(), false);
+        await page.screenshot({ path: 'tmp/territory-camadas-mobile.png' });
+        await card.getByRole('button', { name: 'Fechar camadas da mancha' }).click();
+        await page.getByRole('button', { name: 'Reabrir Território de Atuação' }).click();
+      }
+      await panel.getByRole('button', { name: 'Desselecionar ' + area.properties.nome_supervisao + ' no mapa', exact: true }).click();
+      await panel.getByRole('region', { name: 'Visão geral' }).waitFor();
+      assert.equal(await panel.locator('article').count(), snapshot.items.length);
+      console.log(area.properties.nome_supervisao, layers.features.map(f => f.properties));
+    }
+    assert.deepEqual(errors, []);
+    console.log('Cobertura nacional', rendered);
+    return;
+  }
+  if (process.argv[4] === 'legend-multiselect-only') {
+    const control = panel.getByRole('group', { name: 'Colorir por' });
+    const legend = page.getByRole('dialog', { name: 'Legenda de cores' });
+    const trigger = page.locator('[data-map-view-controls]').getByRole('button', { name: /^Legenda/ });
+    const rows = legend.getByRole('listitem').getByRole('button');
+    const shift = { modifiers: ['Shift'] };
+    const stores = page.getByRole('button', { name: 'Mostrar lojas no mapa', exact: true });
+    const waitStores = count => page.waitForFunction(n => {
+      const map = window.testMap;
+      return map.getSource('region-overlay-lojas')?.serialize().data.features.length === n
+        && map.getSource('region-overlay-agencias')?.serialize().data.features.length === 0;
+    }, count);
+    const waitAreas = (keys, grouped) => page.waitForFunction(([keys, grouped]) => {
+      const m = window.testMap;
+      const areas = m?.getSource('territory-areas')?.serialize().data.features;
+      const groups = m?.getSource('territory-groups')?.serialize().data.features;
+      return areas?.map(f => f.properties.chave_supervisao).sort().join() === keys.join()
+        && groups?.length === (grouped ? keys.length : 0);
+    }, [keys, grouped]);
+    for (const preview of [false, true]) {
+      if (preview) await panel.getByRole('button', { name: 'Prévia 2027', exact: true }).click();
+      const levels = preview ? ['Comercial', 'Líder', 'Sênior'] : ['Comercial I', 'Comercial III', 'Gestão'];
+      for (const [index, label] of levels.entries()) {
+        const grouped = index > 0;
+        await control.getByRole('button', { name: label, exact: true }).click();
+        await waitAreas([1,2,3], grouped);
+        await trigger.click();
+        await rows.first().click();
+        await waitAreas([1], grouped);
+        await rows.nth(2).click(shift);
+        await waitAreas([1,3], grouped);
+        assert.equal(await trigger.innerText(), 'Legenda · 2 regiões');
+        assert.deepEqual(await rows.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-pressed'))), ['true','false','true']);
+        const detail = panel.getByRole('region', { name: 'Detalhes da seleção' });
+        await detail.getByText('2 regiões selecionadas').waitFor();
+        assert.equal(await panel.locator('article').count(), 0);
+        assert.equal(await panel.getByRole('region', { name: 'Visão geral' }).count(), 0);
+        await rows.first().click(shift);
+        await waitAreas([3], grouped);
+        await rows.nth(1).click(shift);
+        await waitAreas([2,3], grouped);
+        await rows.first().click();
+        await waitAreas([1], grouped);
+        await rows.nth(1).click(shift);
+        await waitAreas([1,2], grouped);
+        await page.keyboard.press('Escape');
+        await legend.waitFor({ state: 'hidden' });
+        assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+        await stores.click();
+        await waitStores(3);
+        assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+        if (await stores.getAttribute('aria-expanded') === 'true') await page.keyboard.press('Escape');
+        await trigger.click();
+        await rows.first().click(shift);
+        await waitAreas([2], grouped);
+        await waitStores(2);
+        await legend.getByRole('button', { name: 'Mostrar todas' }).click();
+        await waitAreas([1,2,3], grouped);
+        assert.equal(await panel.getByRole('checkbox', { checked: true }).count(), 3);
+        await waitStores(3);
+        await page.keyboard.press('Escape');
+        await legend.waitFor({ state: 'hidden' });
+        await stores.click();
+        await waitStores(0);
+        assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+        console.log('PASS: Shift + clique', label);
+      }
+    }
+    assert.deepEqual(errors, []);
+    return;
+  }
   if (process.argv[4] === 'hierarchy-colors-only') {
     const colorControl = panel.getByRole('group', { name: 'Colorir por' });
     const chooseColor = name => colorControl.getByRole('button', { name, exact: true }).click();
@@ -264,6 +674,11 @@ try {
       const areas = map?.getSource('territory-areas')?.serialize().data.features;
       const seats = map?.getSource('region-overlay-supervisores')?.serialize().data.features;
       if (areas?.length !== 3 || seats?.length !== seatCount || map.isMoving()) return false;
+      const grouped = map.getSource('territory-groups')?.serialize().data.features;
+      if (grouped?.length !== (count === 3 ? 0 : count)) return false;
+      if (count < 3 && (map.getLayoutProperty('territory-group-fill', 'visibility') !== 'visible'
+        || map.getLayoutProperty('territory-line', 'visibility') !== 'none'
+        || grouped.some(f => f.geometry.coordinates.length !== 1))) return false;
       const colors = new Map(areas.map(f => [f.properties.chave_supervisao, f.properties.compare_color]));
       return new Set(colors.values()).size === count && (count === 3 || colors.get(1) === colors.get(2))
         && seats.every(f => f.properties.seat_color === colors.get(f.properties.chave_entidade));
@@ -271,7 +686,8 @@ try {
     const getColors = () => page.evaluate(() => window.testMap.getSource('territory-areas').serialize().data.features.map(f => f.properties.compare_color));
     const legend = page.getByRole('dialog', { name: 'Legenda de cores' });
     const legendButton = page.locator('[data-map-view-controls]').getByRole('button', { name: /^Legenda/ });
-    await toggle.click();
+    await page.getByRole('button', { name: 'Mostrar Equipe Comercial', exact: true }).click();
+    await page.keyboard.press('Escape');
     for (const preview of [false, true]) {
       if (preview) await panel.getByRole('button', { name: 'Prévia 2027', exact: true }).click();
       const seats = preview ? 3 : 2;
@@ -286,12 +702,22 @@ try {
       await legendButton.click();
       await legend.waitFor();
       assert.equal(await legend.getByRole('listitem').count(), 2);
+      if (preview) {
+        assert.deepEqual(await legend.getByText(/^Líder /).allTextContents(), ['Líder 1', 'Líder 2']);
+      }
       assert.equal((await panel.getByRole('region', { name: 'Cores dos territórios' }).boundingBox()).height, height);
       await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Grupos no mapa');
       const region = legend.getByRole('listitem').first().getByRole('button');
       await region.click();
       await page.waitForFunction(() => window.testMap.getSource('territory-areas').serialize().data.features.length === 2);
+      assert.equal(await page.evaluate(() => window.testMap.getSource('territory-groups').serialize().data.features.length), 1);
       assert.equal(await region.getAttribute('aria-pressed'), 'true');
+      if (preview) assert.equal(await legendButton.innerText(), 'Legenda · Líder 1');
+      const other = legend.getByRole('listitem').nth(1).getByRole('button');
+      await other.click({ modifiers: ['Shift'] });
+      await waitColors(2, seats);
+      await other.click({ modifiers: ['Shift'] });
+      await page.waitForFunction(() => window.testMap.getSource('territory-areas').serialize().data.features.length === 2);
       await region.click();
       await waitColors(2, seats);
       await region.click();
@@ -304,12 +730,14 @@ try {
       await legendButton.click();
       await legend.waitFor();
       assert.equal(await legend.getByRole('listitem').count(), 1);
+      if (preview) assert.equal(await legend.getByText('Sênior 1', { exact: true }).count(), 1);
       await legendButton.click();
       await legend.waitFor({ state: 'hidden' });
       await panel.getByRole('button', { name: 'Selecionar BARREIRAS-CENTRO no mapa' }).click();
       await waitColors(1, 1);
       await panel.getByRole('button', { name: 'Ocultar área de atuação' }).click();
       await page.waitForFunction(() => window.testMap.getFilter('territory-fill')?.[2] === 1 && window.testMap.getFilter('territory-line')?.[2] === 1 && window.testMap.getFilter('territory-focus-line')?.[2] === -1);
+      assert.deepEqual(await page.evaluate(() => window.testMap.getSource('territory-groups').serialize().data.features[0].properties.managerKeys), [2, 3]);
       await waitColors(1, 1);
       await panel.getByRole('button', { name: 'Mostrar área de atuação' }).click();
       await page.waitForFunction(() => !window.testMap.getFilter('territory-fill') && !window.testMap.getFilter('territory-line') && window.testMap.getFilter('territory-focus-line')?.[2] === 1);
@@ -324,6 +752,12 @@ try {
   }
   if (process.argv[4] === 'preview-2027-only') {
     const button = name => panel.getByRole('button', { name, exact: true });
+    const checkView = async preview => {
+      const views = panel.getByRole('group', { name: 'Visão da hierarquia' });
+      assert.equal(await views.getByRole('button', { pressed: true }).innerText(), preview ? 'Prévia 2027' : 'Visão atual');
+      assert.equal(await views.getByRole('button', { pressed: false }).innerText(), preview ? 'Visão atual' : 'Prévia 2027');
+      assert.ok(await views.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+    };
     const select = async (control, name) => {
       await button(control).click();
       await page.getByRole('menuitemcheckbox', { name, exact: true }).click();
@@ -333,17 +767,30 @@ try {
       const features = window.testMap?.getSource('territory-areas')?.serialize().data.features;
       return features?.map(f => f.properties.chave_supervisao).sort().join() === expected;
     }, keys.join());
+    await checkView(false);
+    const searchInput = panel.getByRole('textbox', { name: 'Buscar gerente' });
+    await searchInput.fill('BARREIRAS');
+    await button('Selecionar BARREIRAS-CENTRO no mapa').click();
+    await panel.getByText('Voltar à lista', { exact: true }).click();
+    assert.equal(await searchInput.inputValue(), 'BARREIRAS');
+    assert.equal(await panel.locator('article').count(), 1);
+    await searchInput.fill('');
     await select('Gerente de Gestão', 'NORDESTE 2');
     await waitForAreas([2]);
-    await button('Prévia 2027').click();
+    await button('Visão atual').click();
+    await checkView(false);
+    await button('Prévia 2027').press('Enter');
     await waitForAreas([1,2,3]);
+    await checkView(true);
     assert.equal(await button('Simular redistribuição').count(), 0);
     await select('Gerente Sênior', 'Sênior 1');
     await waitForAreas([1]);
+    assert.equal(await button('Gerente Sênior').getAttribute('title'), 'Sênior 1');
     await button('Gerente Líder').click();
     assert.equal(await page.getByRole('menuitemcheckbox', { name: 'Líder 2' }).count(), 0);
-    await page.getByRole('menuitemcheckbox', { name: 'Líder 1' }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'Líder 1', exact: true }).click();
     await page.keyboard.press('Escape');
+    assert.equal(await button('Gerente Líder').getAttribute('title'), 'Líder 1');
     await button('Selecionar BARREIRAS-CENTRO no mapa').click();
     await page.waitForFunction(() => {
       const seats = window.testMap.getSource('region-overlay-supervisores')?.serialize().data.features;
@@ -351,12 +798,19 @@ try {
     });
     await page.screenshot({ path: 'tmp/territory-2027-desktop.png' });
     await page.setViewportSize({ width: 390, height: 850 });
+    await checkView(true);
     await page.screenshot({ path: 'tmp/territory-2027-mobile.png' });
+    await button('Prévia 2027').click();
+    await checkView(true);
     await button('Visão atual').click();
     await waitForAreas([2]);
+    await checkView(false);
     assert.equal(await button('Gerente de Gestão').innerText(), 'NORDESTE 2');
+    await page.setViewportSize({ width: 320, height: 720 });
+    await checkView(false);
     await button('Prévia 2027').click();
     await waitForAreas([1]);
+    await checkView(true);
     assert.equal(await button('Gerente Líder').innerText(), 'Líder 1');
     assert.deepEqual(errors, []);
     console.log('PASS: territory 2027 filters, boundaries, commercial seats and restoration.');
@@ -442,7 +896,8 @@ try {
       await page.waitForFunction(count => {
         const m = window.testMap, areas = m.getSource('territory-areas')?.serialize().data.features;
         const seats = m.getSource('territory-simulation')?.serialize().data.features.filter(feature => feature.geometry.type === 'Point');
-        return areas?.length && seats?.length && new Set(areas.map(feature => feature.properties.compare_color)).size === count
+        const groups = m.getSource('territory-groups')?.serialize().data.features;
+        return groups?.length === count && areas?.length && seats?.length && new Set(areas.map(feature => feature.properties.compare_color)).size === count
           && seats.every(seat => areas.some(area => area.properties.chave_supervisao === seat.properties.chave_supervisao && area.properties.compare_color === seat.properties.color)
             && m.hasImage(seat.properties.seatIcon));
       }, count);
@@ -478,6 +933,8 @@ try {
       await page.evaluate(camera => window.testMap.jumpTo(camera), selected.camera);
     }
     await controls.getByRole('button', { name: 'Comparar', exact: true }).click();
+    await page.waitForFunction(() => window.testMap.getSource('territory-groups').serialize().data.features.length === 2
+      && window.testMap.getSource('territory-proposed-groups').serialize().data.features.length === 4);
     for (const view of ['current', 'proposed']) assert.equal(await page.evaluate(view => !!window.testMap.getLayer(`territory-simulation-${view}-halo`), view), false);
     assert.doesNotMatch(await controls.innerText(), /Contornos nas agências indicam mudança de responsável/);
     assert.deepEqual(await businessPaint(), originalPaint);
@@ -570,7 +1027,9 @@ try {
         opacity: m.getPaintProperty('territory-fill', 'fill-opacity') };
     });
     const original = await readColors();
-    assert.equal(original.matching, true); assert.equal(original.opacity, .30);
+    assert.equal(original.matching, true); assert.equal(original.opacity, .38);
+    assert.equal(await page.evaluate(() => window.testMap.getSource('territory-labels').serialize().data.features.length), 24);
+    assert.equal(await page.evaluate(() => window.testMap.getLayoutProperty('territory-label', 'text-allow-overlap')), false);
     assert.equal(new Set(Object.values(original.colors)).size, 20, 'use the entire expanded palette before repeating a color');
     await panel.getByRole('checkbox', { name: 'Exibir GERÊNCIA 1 no mapa', exact: true }).locator('..').click();
     await page.waitForFunction(() => window.testMap.getSource('territory-areas').serialize().data.features.length === 23);
@@ -586,8 +1045,39 @@ try {
         && window.testMap.queryRenderedFeatures({ layers: ['region-overlay-supervisores-cir'] }).length === 24);
       await page.screenshot({ path: `tmp/territory-palette-${width}.png`, animations: 'disabled' });
     }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.getByRole('button', { name: 'Reabrir Território de Atuação' }).click();
+    await toggle.click();
+    await page.waitForFunction(() => !window.testMap.isMoving()
+      && !window.testMap.getSource('region-overlay-supervisores').serialize().data.features.length);
+    const region = 'São José do Rio Preto';
+    const center = await page.evaluate(name => {
+      const map = window.testMap;
+      return map.getSource('territory-labels').serialize().data.features.find(f => f.properties.nome_supervisao === name).geometry.coordinates;
+    }, region);
+    const zoomTo = zoom => page.evaluate(({ center, zoom }) => new Promise(resolve => {
+      const m = window.testMap;
+      m.jumpTo({ center, zoom });
+      m.once('idle', () => resolve());
+    }), { center, zoom });
+    await zoomTo(4);
+    const crowded = await page.evaluate(() => {
+      const m = window.testMap;
+      const shown = new Set(m.queryRenderedFeatures({ layers: ['territory-label'] }).map(f => f.properties.nome_supervisao));
+      const hidden = m.getSource('territory-labels').serialize().data.features.find(f => !shown.has(f.properties.nome_supervisao));
+      const p = m.project(hidden.geometry.coordinates), bounds = m.getCanvas().getBoundingClientRect();
+      return { count: shown.size, name: hidden.properties.nome_supervisao, point: [bounds.left + p.x, bounds.top + p.y] };
+    });
+    assert.ok(crowded.count > 0, 'small regions can display names without zooming in');
+    await page.mouse.move(...crowded.point);
+    const hint = page.locator('.territory-name-hint');
+    assert.equal(await hint.innerText(), crowded.name);
+    await zoomTo(8);
+    await hint.waitFor({ state: 'hidden' });
+    await page.waitForFunction(name => window.testMap.queryRenderedFeatures({ layers: ['territory-label'] })
+      .some(f => f.properties.nome_supervisao === name), region);
     assert.deepEqual(errors, []);
-    console.log('PASS: 24 formerly identical territory colors, stronger fill, matching commercial seats, stable selection and desktop/mobile rendering.');
+    console.log('PASS: 24 territory colors, matching seats, stable selection, full region names on hover and zoom.');
     return;
   }
   if (process.argv[4] === 'seat-move-limit-only') {
@@ -644,12 +1134,57 @@ try {
   };
   await waitCounts(0, 0);
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  if (process.argv[4] === 'points-sync-only') {
+    const stores = page.getByRole('button', { name: 'Mostrar lojas no mapa', exact: true });
+    const check = async (storeCount, agencyCount) => {
+      await page.waitForFunction(([s, a]) => {
+        const count = id => window.testMap.getSource('region-overlay-' + id)?.serialize().data.features.length;
+        return count('lojas') === s && count('agencias') === a;
+      }, [storeCount, agencyCount]);
+      assert.equal(await toggle.isChecked(), !!(storeCount || agencyCount));
+      assert.equal(await stores.getAttribute('aria-pressed'), String(!!storeCount));
+      assert.equal(await agencyToggle.getAttribute('aria-pressed'), String(!!agencyCount));
+    };
+    for (const preview of [false, true]) {
+      if (preview) {
+        await panel.getByRole('button', { name: 'Prévia 2027', exact: true }).click();
+        await panel.getByRole('button', { name: 'Gerente Sênior', exact: true }).waitFor();
+        await toggle.waitFor();
+      }
+      await toggle.click(); await check(3, 2);
+      await agencyToggle.click(); await check(3, 0);
+      await toggle.click(); await check(0, 0);
+      await agencyToggle.click(); await check(0, 2);
+      await toggle.click(); await check(0, 0);
+      await stores.click(); await check(3, 0);
+      await page.keyboard.press('Escape');
+      await agencyToggle.click(); await check(3, 2);
+      await panel.getByRole('button', { name: 'Selecionar BARREIRAS-CENTRO no mapa' }).click();
+      await check(2, 1);
+      await stores.hover();
+      const menu = page.getByRole('group', { name: 'Tipos de lojas' });
+      await menu.getByRole('button', { name: 'Configurar exibição de lojas' }).click();
+      await menu.getByRole('radio', { name: 'Todas as lojas (geral)' }).check();
+      await check(4, 1);
+      await menu.getByRole('radio', { name: 'Somente lojas ativas' }).check();
+      await check(2, 1);
+      await page.keyboard.press('Escape');
+      await toggle.click(); await check(0, 0);
+      await toggle.click(); await check(2, 1);
+      await panel.getByText('Voltar à lista', { exact: true }).click();
+      await check(3, 2);
+      await toggle.click(); await check(0, 0);
+    }
+    assert.deepEqual(errors, []);
+    console.log('PASS: switch and individual store/agency markers in both views, in and out of focus.');
+    return;
+  }
   if (process.argv[4] === 'agency-routes-only') {
     failSeatDirections = false;
     await agencyToggle.click();
     await page.mouse.move(900, 400);
     await waitCounts(0, 2);
-    assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true');
     const clickMarker = async (coordinates, layer, shift = false) => {
       await page.evaluate(center => window.testMap.jumpTo({ center, zoom: 11 }), coordinates);
       await page.waitForFunction(({ coordinates, layer }) => {
@@ -730,13 +1265,16 @@ try {
     console.log('PASS: territory team toggle shows/hides seats independently of stores/agencies, respects levels, checked territories and focus, and renders the markers.');
     return;
   }
-  await toggle.click(); await waitCounts(3, 0);
+  await toggle.click(); await waitCounts(3, 2);
   if (process.argv[4] === 'commercial-seats-only') {
     failSeatDirections = false;
     const waitSeats = keys => page.waitForFunction(keys => {
       const features = window.testMap?.getSource('region-overlay-supervisores')?.serialize().data.features;
       return features && JSON.stringify(features.map(feature => feature.properties.chave_entidade).sort()) === JSON.stringify(keys);
     }, keys);
+    await waitSeats([]);
+    await page.getByRole('button', { name: 'Mostrar Equipe Comercial', exact: true }).click();
+    await page.keyboard.press('Escape');
     await waitSeats([1, 2]);
     await page.waitForFunction(() => window.testMap?.getSource('territory-areas')?.serialize().data.features.length === 3);
     const checkColors = () => page.evaluate(() => {
@@ -763,9 +1301,9 @@ try {
     };
     const card = page.getByRole('region', { name: /^Detalhes de BARREIRAS-CENTRO/ });
     const disclosure = card.getByText('Hierarquia e contato', { exact: true });
-    await toggle.click(); await waitSeats([]);
-    await toggle.click(); await waitSeats([1, 2]); assert.equal(await checkColors(), true);
-    await toggle.click();
+    await toggle.click(); await waitSeats([1, 2]);
+    assert.equal(await checkColors(), true);
+    await page.getByRole('button', { name: 'Mostrar Equipe Comercial', exact: true }).click();
     await waitSeats([]);
     await page.getByRole('button', { name: 'Mostrar Equipe Comercial', exact: true }).click();
     await waitSeats([1, 2]);
@@ -779,14 +1317,15 @@ try {
     await activeStores.getByText('Lojas ativas', { exact: true }).waitFor();
     await card.getByText('Gerente 1', { exact: true }).waitFor();
     await card.getByText('G1', { exact: true }).waitFor();
-    const contacts = ['gerente1@example.test', 'Coordenação Teste', 'Coordenador Teste'];
+    const contacts = ['gerente1@example.test', '(92) 0000-0001', 'Rua Exemplo, 101 - Jardim Modelo, Manaus/AM - CEP 69000-001',
+      'Admissão', '23/04/2015', 'Início no departamento', '01/08/2022',
+      'Coordenação Teste', 'Coordenador Teste'];
     for (const label of contacts) assert.equal(await card.getByText(label, { exact: true }).isVisible(), false);
     await card.screenshot({ path: 'tmp/manager-compact.png' });
     await card.getByRole('button', { name: 'Ocultar área de atuação' }).click();
     await page.waitForFunction(() => ['territory-fill', 'territory-line'].every(id => window.testMap.getFilter(id)?.[2] === 1));
     await waitSeats([1, 2]);
-    await card.getByRole('button', { name: 'Mostrar área de atuação' }).waitFor();
-    await panel.getByRole('button', { name: 'Mostrar área de atuação' }).click();
+    await card.getByRole('button', { name: 'Mostrar área de atuação' }).click();
     await page.waitForFunction(() => ['territory-fill', 'territory-line'].every(id => !window.testMap.getFilter(id)));
     await disclosure.click();
     for (const label of contacts) await card.getByText(label, { exact: true }).waitFor();
@@ -825,9 +1364,16 @@ try {
     await panel.getByRole('button', { name: 'Desselecionar BARREIRAS-CENTRO no mapa', exact: true }).waitFor();
     await waitSeats([1]);
     await page.waitForFunction(() => !window.testMap.isMoving());
+    supervisorContact = { mobilePhone: null, employeeAddress: null };
     await clickMap(true);
     await disclosure.waitFor();
     assert.equal(await card.getByText('gerente1@example.test').isVisible(), false);
+    await disclosure.click();
+    await card.getByText('gerente1@example.test', { exact: true }).waitFor();
+    for (const field of ['Celular', 'Endereço']) {
+      await card.getByTitle(field, { exact: true }).getByText('-', { exact: true }).waitFor();
+    }
+    await disclosure.click();
     await shiftClick(geography.storePoints.features[0].geometry.coordinates);
     await card.getByText(/De carro ·/).waitFor();
     assert.deepEqual(seatDirectionsCalls[2], [seatCoordinates[0], geography.storePoints.features[0].geometry.coordinates]);
@@ -850,18 +1396,17 @@ try {
     await page.screenshot({ path: 'tmp/territory-commercial-seats.png', animations: 'disabled' });
     await panel.getByRole('button', { name: 'Limpar', exact: true }).click(); await waitSeats([]);
     assert.deepEqual(errors, []);
-    console.log('PASS: existing supervisor markers show commercial seats in territory colors, follow selection/focus and clear with the bulk toggle.');
+    console.log('PASS: commercial seats follow selection/focus independently of store and agency markers.');
     return;
   }
-  assert.equal(await agencyToggle.getAttribute('aria-pressed'), 'false');
-  await agencyToggle.click(); await waitCounts(3, 2);
+  assert.equal(await agencyToggle.getAttribute('aria-pressed'), 'true');
   assert.equal(await toggle.getAttribute('aria-checked'), 'true');
   assert.equal(detailRequests.filter(url => url.searchParams.has('chaveSupervisao')).length, 0, 'bulk mode needs no per-manager detail requests');
   await panel.getByRole('button', { name: 'Selecionar BARREIRAS-CENTRO no mapa', exact: true }).click();
   await waitCounts(2, 1);
-  await toggle.click(); await waitCounts(2, 1);
+  await toggle.click(); await waitCounts(0, 0);
   await panel.getByRole('button', { name: 'Desselecionar BARREIRAS-CENTRO no mapa', exact: true }).click();
-  await waitCounts(0, 2);
+  await waitCounts(0, 0);
   await toggle.focus(); await page.keyboard.press('Space'); await waitCounts(3, 2);
   await panel.getByRole('checkbox', { name: 'Exibir BALSAS - MA no mapa', exact: true }).locator('..').click(); await waitCounts(2, 1);
   await panel.getByRole('button', { name: 'Limpar', exact: true }).click(); await waitCounts(0, 0);
@@ -2227,6 +2772,7 @@ try {
     await previewControls.getByRole('button', { name: 'Encerrar prévia', exact: true }).click();
   }
   largeAgency = true; await page.setViewportSize({ width: 1440, height: 1000 }); await page.reload();
+  await selectCurrentHierarchy();
   await panel.getByRole('button', { name: 'Simular redistribuição', exact: true }).click();
   await dialog.getByRole('button', { name: 'Simular', exact: true }).click();
   await dialog.getByRole('button', { name: 'Gerentes', exact: true }).click();
@@ -2241,6 +2787,7 @@ try {
   await focusDialog.getByRole('button', { name: 'Detalhar loja 13-26', exact: true }).click();
   await focusDialog.getByRole('heading', { name: 'Loja ampliada 26', exact: true }).waitFor();
   largeAgency = false; failSimulation = true; await page.reload();
+  await selectCurrentHierarchy();
   await panel.getByRole('button', { name: 'Simular redistribuição', exact: true }).click();
   await dialog.getByRole('alert').filter({ hasText: 'Base da simulação indisponível' }).waitFor();
   failSimulation = false;
@@ -2264,6 +2811,7 @@ try {
   assert.equal(await previewControls.getByRole('button', { name: 'Comparar', exact: true }).getAttribute('aria-pressed'), 'true');
   await previewControls.getByRole('button', { name: 'Encerrar prévia', exact: true }).click();
   noisyCoordinates = true; await page.reload();
+  await selectCurrentHierarchy();
   await panel.getByRole('button', { name: 'Simular redistribuição', exact: true }).click();
   assert.equal(await dialog.getByRole('switch', { name: 'Desconsiderar coordenadas suspeitas', exact: false }).getAttribute('aria-checked'), 'true');
   await dialog.getByRole('button', { name: 'Revisar lojas com coordenadas suspeitas', exact: true }).click();

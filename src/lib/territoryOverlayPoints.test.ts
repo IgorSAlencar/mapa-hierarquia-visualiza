@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { territoryOverlayPoints, territoryOverlaySeats } from './territoryOverlayPoints.ts';
+import { isActivePortfolioStore } from './storeMapVisibility.ts';
 import type { TerritoryItem } from './territoryApi';
 import { regionPointsToFeatureCollection } from '../data/regionMapPointsMock.ts';
 import { readStorePopupInfoFromProperties } from '../components/StoreInfoPopup.ts';
@@ -71,6 +72,22 @@ test('territory markers keep only the focused snapshot points, without duplicate
   assert.equal(popup.nomeAg, 'Agência Centro');
   assert.equal(popup.gerenteComercial, 'Maria');
   assert.equal(popup.segmento, 'VAREJO');
+});
+
+test('territory markers respect activity, type and closure even without extra details', () => {
+  const features = [
+    { hasPortfolioActivity: true, tipoPosto: 'Grandes Redes' },
+    { hasPortfolioActivity: false },
+    { hasPortfolioActivity: true, dataEncerramentoBacen: '2026-11-30' },
+    {},
+  ].map((props, index) => {
+    const feature = point(100, String(index + 1));
+    return { ...feature, properties: { ...feature.properties, ...props } };
+  });
+  const stores = territoryOverlayPoints({ type: 'FeatureCollection', features }, 100, 'loja');
+  assert.equal(stores.length, 4);
+  assert.equal(stores[0].tipoPosto, 'Grandes Redes');
+  assert.deepEqual(stores.filter(store => isActivePortfolioStore(store, '2026-12-01')).map(store => store.chaveLoja), ['1']);
 });
 
 test('agency markers use the standard kind, agency code and address for selection and details', () => {

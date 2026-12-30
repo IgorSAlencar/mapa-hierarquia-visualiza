@@ -43,6 +43,7 @@ router.get('/territorios-atuacao', async (req, res) => {
   if (req.query.previa != null && req.query.previa !== '2027') return res.status(400).json({ message: 'Prévia inválida.' });
   const filters = {};
   try {
+    if (req.query.camadas != null) filters.layerKeys = territoryFilterKeys(req.query.camadas);
     for (const name of ['chaveGerenciaArea', 'chaveCoordenacao']) {
       filters[name] = territoryFilterKeys(req.query[name]);
     }

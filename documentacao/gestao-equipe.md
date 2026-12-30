@@ -16,6 +16,17 @@ e cinzas da guideline do projeto, com cores secundárias para as situações.
   duplicada. Para administradores, a hierarquia superior usa linhas compactas de
   **Gestão** e **GC III** com o nome da região correspondente; o nome do responsável
   e os detalhes aparecem ao passar o mouse ou focar cada linha. Não há aba separada Minha equipe.
+- **Jornada do funcionário** abre pela lista ou pelo organograma nos três níveis
+  de gestão. Exibe os dados do funcionário, a agência sede, a situação e o
+  histórico de acompanhamento. As ações de alteração de sede e de gestão dos
+  registros seguem as permissões do vínculo. Em telas pequenas, role o conteúdo
+  para ver o histórico abaixo dos dados do funcionário.
+  A consulta individual busca o e-mail pelo vínculo e lê as datas de admissão
+  e início no departamento, o celular e o endereço em `MESU..FUNCIONARIOS`
+  pelo `COD_FUNC`. Esses dados ficam em `profile` na resposta individual e não
+  integram a listagem ou a exportação. Para preparar os dados fictícios de teste
+  local, use `create_table/23_funcionarios_local.sql` e depois
+  `create_table/24_contatos_funcionarios_local.sql`.
 - **Organograma:** abre uma tela dedicada, ocupando toda a janela, com a
   estrutura de Ger. Gestão → Ger. Comercial III → Ger. Comercial, o botão
   **Voltar** e os controles de exibição. A entrada mostra uma linha de cartões

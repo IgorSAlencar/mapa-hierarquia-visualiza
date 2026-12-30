@@ -12,6 +12,7 @@ export const simulationMetricLabels: Record<SimulationMetric, string> = {
   breakEven: 'Ativos no ponto de equilíbrio',
 };
 export interface SimulationStore {
+  dataEncerramentoBacen?: string | null;
   id: string; name: string; agencyId: string; municipalityCode: string; position: Position | null;
   credit: number; business: number; accounting: number; months: number;
   breakEven?: number | null;

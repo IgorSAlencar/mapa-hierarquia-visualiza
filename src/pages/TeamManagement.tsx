@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { SelectField } from "@/components/ui/select-field";
 import TeamCalendar from "@/components/TeamCalendar";
@@ -12,6 +12,7 @@ import {
   ArrowUpRight,
   CalendarDays,
   CalendarRange,
+  ContactRound,
   Download,
   Check,
   ChevronRight,
@@ -20,7 +21,10 @@ import {
   History,
   LayoutDashboard,
   Loader2,
+  Mail,
+  MapPin,
   Network,
+  Phone,
   PanelLeftClose,
   PanelLeftOpen,
   PencilLine,
@@ -90,6 +94,49 @@ function StatusBadge({ status }: { status: TeamStatus }) {
     </span>
   );
 }
+function JourneyProfile({ detail, compact = false }: { detail: TeamDetail; compact?: boolean }) {
+  const { member, profile } = detail;
+  return (
+    <section className="tm-journey-profile" aria-label="Dados do funcionário">
+      <div className="tm-person-card">
+        <span className="tm-avatar" aria-hidden>{initials(member.name)}</span>
+        <div>
+          <strong>{member.name}</strong>
+          <span>{LEVEL_LABEL[member.level]} · Funcional {member.employeeId}</span>
+          <span>{member.label}</span>
+        </div>
+      </div>
+      {member.endedAt && (
+        <div className="tm-info">
+          <History size={16} />
+          Vínculo encerrado em {formatTeamDate(member.endedAt)}.
+        </div>
+      )}
+      {!compact && <>
+        <dl className="tm-journey-dates">
+          <div><dt>Admissão</dt><dd>{formatTeamDate(profile?.admissionDate)}</dd></div>
+          <div><dt>Início no departamento</dt><dd>{formatTeamDate(profile?.departmentStartDate)}</dd></div>
+        </dl>
+        <dl className="tm-journey-contact">
+          <div>
+            <dt><Mail aria-hidden size={16} />E-mail</dt>
+            <dd>{profile?.email || "-"}</dd>
+          </div>
+          <div>
+            <dt><Phone aria-hidden size={16} />Celular</dt>
+            <dd>{profile?.mobilePhone || "-"}</dd>
+          </div>
+          <div>
+            <dt><MapPin aria-hidden size={16} />Endereço</dt>
+            <dd>{profile?.employeeAddress || "-"}</dd>
+          </div>
+        </dl>
+        {!member.endedAt && <TeamSeatEditor member={member} />}
+      </>}
+    </section>
+  );
+}
+
 function MemberDetail({
   memberId,
   onClose,
@@ -100,10 +147,14 @@ function MemberDetail({
   onSaved: (detail: TeamDetail) => void;
 }) {
   const client = useQueryClient();
+  const { user } = useAuth();
+  const memberKey = ["team-member", user.funcional, user.role, memberId];
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const query = useQuery({
-    queryKey: ["team-member", memberId],
+    queryKey: memberKey,
     queryFn: ({ signal }) => fetchTeamMember(memberId, signal),
     staleTime: 0,
+    gcTime: 0,
   });
   const detail = query.data;
   const member = detail?.member;
@@ -182,7 +233,7 @@ function MemberDetail({
         returnDate: "",
         indefinite: form.status !== "ativo" && indefinite,
       });
-      client.setQueryData(["team-member", memberId], next);
+      client.setQueryData(memberKey, next);
       onSaved(next);
       setEditing(false);
       toast.success(
@@ -209,7 +260,7 @@ function MemberDetail({
     setFormError("");
     try {
       const next = await deleteSituation(member, deleting);
-      client.setQueryData(["team-member", memberId], next);
+      client.setQueryData(memberKey, next);
       onSaved(next);
       setDeleting(null);
       toast.success("Registro excluído.");
@@ -251,7 +302,11 @@ function MemberDetail({
       }}
     >
       <DialogContent
-        className="tm-detail"
+        className={`tm-detail tm-journey${editing || deleting ? " tm-journey--form" : ""}`}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          titleRef.current?.focus();
+        }}
         onEscapeKeyDown={(e) => {
           if (saving) e.preventDefault();
         }}
@@ -259,17 +314,17 @@ function MemberDetail({
           if (saving) e.preventDefault();
         }}
       >
-        <DialogHeader>
-          <span className="tm-eyebrow">ACOMPANHAMENTO INDIVIDUAL</span>
-          <DialogTitle>
+        <DialogHeader className="tm-journey-header">
+          <ContactRound size={21} aria-hidden />
+          <DialogTitle ref={titleRef} tabIndex={-1}>
             {deleting
               ? "Excluir registro de situação"
               : editing
                 ? "Atualizar situação"
                 : "Jornada do funcionário"}
           </DialogTitle>
-          <DialogDescription>
-            Consulte a situação e acompanhe os períodos do funcionário.
+          <DialogDescription className="sr-only">
+            Consulte os dados, a situação atual e o histórico do funcionário.
           </DialogDescription>
         </DialogHeader>
         {query.isPending ? (
@@ -286,24 +341,7 @@ function MemberDetail({
           </div>
         ) : (
           <>
-            <div className="tm-person-card">
-              <span className="tm-avatar">{initials(member.name)}</span>
-              <div>
-                <strong>{member.name}</strong>
-                <span>
-                  {LEVEL_LABEL[member.level]} · Funcional {member.employeeId}
-                </span>
-                <span>{member.label}</span>
-              </div>
-              <StatusBadge status={member.situation.status} />
-            </div>
-            {!member.endedAt && !editing && !deleting && <TeamSeatEditor member={member} />}
-            {member.endedAt && (
-              <div className="tm-info">
-                <History size={16} />
-                Vínculo encerrado em {formatTeamDate(member.endedAt)}.
-              </div>
-            )}
+            {(editing || deleting) && <JourneyProfile detail={detail} compact />}
             {deleting ? (
               <form className="tm-form" onSubmit={remove}>
                 <div className="tm-info">
@@ -547,115 +585,117 @@ function MemberDetail({
               </form>
             ) : (
               <>
-                <div className="tm-detail-summary">
-                  <div>
-                    <span>Situação atual</span>
-                    <strong>{STATUS_LABEL[member.situation.status]}</strong>
-                  </div>
-                  <div>
-                    <span>Período</span>
-                    <strong>
-                      {member.situation.start
-                        ? `${formatTeamDate(member.situation.start)}${member.situation.end ? ` → ${formatTeamDate(member.situation.end)}` : member.situation.status === "ativo" ? " · em atividade" : " · período indeterminado"}`
-                        : "Sem ausência vigente"}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Retorno previsto</span>
-                    <strong>
-                      {member.situation.status !== "ativo" &&
-                      !member.situation.returnDate
-                        ? "A definir"
-                        : formatTeamDate(member.situation.returnDate)}
-                    </strong>
-                  </div>
-                </div>
-                <div className="tm-section-heading">
-                  <h3>Histórico de acompanhamento</h3>
-                  <span>
-                    {detail.events.length} registro
-                    {detail.events.length !== 1 ? "s" : ""}
-                  </span>
-                </div>
-                {detail.events.length === 0 ? (
-                  <div className="tm-empty tm-empty--small">
-                    <History size={24} />
-                    <strong>A jornada começa aqui</strong>
-                    <p>
-                      Ainda não há atualizações de situação para este
-                      funcionário.
-                    </p>
-                  </div>
-                ) : (
-                  <ol className="tm-timeline">
-                    {detail.events.map((entry) => {
-                      const phase = entry.cancelledAt
-                        ? "Cancelado"
-                        : entry.start > detail.date
-                          ? "Programado"
-                          : entry.end && entry.end < detail.date
-                            ? "Período encerrado"
-                            : "Registrado";
-                      const Icon = STATUS_ICONS[entry.status];
-                      return (
-                        <li key={entry.id}>
-                          <span
-                            className={`tm-timeline-icon tm-status--${entry.status}`}
-                          >
-                            <Icon size={16} />
-                          </span>
-                          <div>
-                            <div className="tm-timeline-title">
-                              <strong>{STATUS_LABEL[entry.status]}</strong>
-                              <span>{phase}</span>
-                            </div>
-                            <p>
-                              {formatTeamDate(entry.start)}
-                              {entry.end
-                                ? ` a ${formatTeamDate(entry.end)}`
-                                : entry.status === "ativo"
-                                  ? " · em atividade"
-                                  : " · período indeterminado"}
-                              {entry.returnDate
-                                ? ` · retorno ${formatTeamDate(entry.returnDate)}`
-                                : ""}
-                            </p>
-                            {entry.notes && (
-                              <blockquote>{entry.notes}</blockquote>
-                            )}
-                            <small>
-                              {entry.authorName} · registrado em{" "}
-                              {formatTeamDate(entry.recordedAt)} às{" "}
-                              {new Date(entry.recordedAt).toLocaleTimeString(
-                                "pt-BR",
-                                { hour: "2-digit", minute: "2-digit" },
-                              )}
-                            </small>
-                            {entry.cancelledAt && (
-                              <p className="tm-cancellation">
-                                Cancelado por {entry.cancelledBy} em{" "}
-                                {formatTeamDate(entry.cancelledAt)} ·{" "}
-                                {entry.cancellationReason}
-                              </p>
-                            )}
-                            {member.canManage && (
-                              <button
-                                className="tm-delete-event"
-                                onClick={() => {
-                                  setDeleting(entry.id);
-                                  setFormError("");
-                                }}
+                <div className="tm-journey-body">
+                  <JourneyProfile detail={detail} />
+                  <section className="tm-journey-records" aria-label="Acompanhamento">
+                    <div className="tm-detail-summary">
+                      <div className="tm-journey-status">
+                        <h3>Situação atual</h3>
+                        <StatusBadge status={member.situation.status} />
+                      </div>
+                      <div>
+                        <span>Período</span>
+                        <strong>
+                          {member.situation.start
+                            ? `${formatTeamDate(member.situation.start)}${member.situation.end ? ` → ${formatTeamDate(member.situation.end)}` : member.situation.status === "ativo" ? " · em atividade" : " · período indeterminado"}`
+                            : "Sem ausência vigente"}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Retorno previsto</span>
+                        <strong>
+                          {member.situation.status !== "ativo" &&
+                          !member.situation.returnDate
+                            ? "A definir"
+                            : formatTeamDate(member.situation.returnDate)}
+                        </strong>
+                      </div>
+                    </div>
+                    <div className="tm-section-heading">
+                      <h3>Histórico de acompanhamento</h3>
+                      <span>
+                        {detail.events.length} registro
+                        {detail.events.length !== 1 ? "s" : ""}
+                      </span>
+                    </div>
+                    {detail.events.length === 0 ? (
+                      <div className="tm-empty tm-empty--small">
+                        <History size={24} />
+                        <strong>A jornada começa aqui</strong>
+                        <p>
+                          Ainda não há atualizações de situação para este
+                          funcionário.
+                        </p>
+                      </div>
+                    ) : (
+                      <ol className="tm-timeline">
+                        {detail.events.map((entry) => {
+                          const phase = entry.cancelledAt
+                            ? "Cancelado"
+                            : entry.start > detail.date
+                              ? "Programado"
+                              : entry.end && entry.end < detail.date
+                                ? "Período encerrado"
+                                : "Registrado";
+                          const Icon = STATUS_ICONS[entry.status];
+                          return (
+                            <li key={entry.id}>
+                              <span
+                                className={`tm-timeline-icon tm-status--${entry.status}`}
                               >
-                                <Trash2 size={13} aria-hidden="true" />
-                                Excluir registro
-                              </button>
-                            )}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                )}
+                                <Icon size={16} />
+                              </span>
+                              <div>
+                                <div className="tm-timeline-title">
+                                  <strong>{STATUS_LABEL[entry.status]}</strong>
+                                  <span className={phase === "Programado" ? "is-planned" : undefined}>{phase}</span>
+                                  {member.canManage && (
+                                    <button type="button" className="tm-delete-event" aria-label="Excluir registro" title="Excluir registro"
+                                      onClick={() => {
+                                        setDeleting(entry.id);
+                                        setFormError("");
+                                      }}>
+                                      <Trash2 size={15} aria-hidden />
+                                    </button>
+                                  )}
+                                </div>
+                                <p>
+                                  {formatTeamDate(entry.start)}
+                                  {entry.end
+                                    ? ` a ${formatTeamDate(entry.end)}`
+                                    : entry.status === "ativo"
+                                      ? " · em atividade"
+                                      : " · período indeterminado"}
+                                  {entry.returnDate
+                                    ? ` · retorno ${formatTeamDate(entry.returnDate)}`
+                                    : ""}
+                                </p>
+                                {entry.notes && (
+                                  <blockquote>{entry.notes}</blockquote>
+                                )}
+                                <small>
+                                  {entry.authorName} · registrado em{" "}
+                                  {formatTeamDate(entry.recordedAt)} às{" "}
+                                  {new Date(entry.recordedAt).toLocaleTimeString(
+                                    "pt-BR",
+                                    { hour: "2-digit", minute: "2-digit" },
+                                  )}
+                                </small>
+                                {entry.cancelledAt && (
+                                  <p className="tm-cancellation">
+                                    Cancelado por {entry.cancelledBy} em{" "}
+                                    {formatTeamDate(entry.cancelledAt)} ·{" "}
+                                    {entry.cancellationReason}
+                                  </p>
+                                )}
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    )}
+                  </section>
+                </div>
                 <div className="tm-dialog-actions">
                   <button className="tm-btn" onClick={onClose}>
                     Fechar
@@ -824,7 +864,7 @@ export default function TeamManagement() {
     if (next === "organogram") {
       if (view !== "organogram") setOrganogramReturnView(view);
       setOrganogramPath([]);
-      setPreviewPath(null);
+      setPreviewPath([]);
       setView(next);
       return;
     }
@@ -935,7 +975,7 @@ export default function TeamManagement() {
           className="tm-org-back"
           onClick={() => {
             if (path.length) setPath(path.slice(0, -1));
-            else if (previewPath) setPreviewPath(null);
+            else if (previewPath && organogramPath.length) setPreviewPath(null);
             else setView(organogramReturnView);
           }}
         >

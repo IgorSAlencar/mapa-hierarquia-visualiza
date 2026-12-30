@@ -26,7 +26,8 @@ export async function runCurrentHierarchyColors({ page, panel, fixture, errors, 
     await page.waitForFunction(count => {
       const m = window.testMap, areas = m.getSource('territory-areas')?.serialize().data.features;
       const seats = m.getSource('territory-simulation')?.serialize().data.features.filter(feature => feature.geometry.type === 'Point');
-      return areas?.length === 12 && seats?.length === 12 && new Set(areas.map(feature => feature.properties.compare_color)).size === count
+      const groups = m.getSource('territory-groups')?.serialize().data.features;
+      return groups?.length === count && areas?.length === 12 && seats?.length === 12 && new Set(areas.map(feature => feature.properties.compare_color)).size === count
         && seats.every(seat => areas.some(area => area.properties.chave_supervisao === seat.properties.chave_supervisao && area.properties.compare_color === seat.properties.color) && m.hasImage(seat.properties.seatIcon));
     }, count);
     assert.equal(await controls.getByRole('button', { name: 'Atual', exact: true }).getAttribute('aria-pressed'), 'true');
@@ -76,12 +77,14 @@ export async function runCurrentHierarchyColors({ page, panel, fixture, errors, 
   await controls.getByRole('button', { name: 'Ocultar áreas de atuação', exact: true }).click();
   await choose('Ger. Comercial III');
   await checkPalette(6, 'coordination');
+  assert.equal(await page.evaluate(() => window.testMap.getLayoutProperty('territory-group-fill', 'visibility')), 'none');
   assert.equal(await page.evaluate(() => window.testMap.getLayoutProperty('territory-fill', 'visibility')), 'none', 'coloring respects hidden areas');
   await controls.getByRole('button', { name: 'Mostrar áreas de atuação', exact: true }).click();
   await choose('Padrão da simulação');
   await page.waitForFunction(expected => JSON.stringify(Object.fromEntries(window.testMap.getSource('territory-areas').serialize().data.features.map(feature => [feature.properties.chave_supervisao, feature.properties.compare_color]))) === JSON.stringify(expected), originalColors);
   assert.equal(await controls.locator('details[aria-label="Legenda das carteiras atuais"]').count(), 0);
   await controls.getByRole('button', { name: 'Comparar', exact: true }).click();
+  await page.waitForFunction(() => window.testMap.getLayoutProperty('territory-simulation-proposed-outline', 'visibility') === 'visible');
   assert.equal(await page.evaluate(() => window.testMap.getPaintProperty('territory-line', 'line-color')), '#c66912');
   assert.equal(simulationRequests(), 1, 'coloring never refetches or recalculates the simulation');
   assert.deepEqual(errors, []);

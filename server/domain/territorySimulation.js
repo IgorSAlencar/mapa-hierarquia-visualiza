@@ -1,4 +1,5 @@
 import { storeBreakEvenReached } from '../../shared/storeBreakEven.js';
+import { normalizeMunicipalityCode } from './territory.js';
 
 export function previousSimulationPeriod(period) {
   return period % 100 === 1 ? (Math.floor(period / 100) - 1) * 100 + 12 : period - 1;
@@ -37,7 +38,7 @@ export function averageSimulationProduction(batches, period, previousPeriod) {
 const position = (lng, lat) => lng != null && lat != null && Number.isFinite(Number(lng)) && Number.isFinite(Number(lat))
   && Math.abs(Number(lng)) <= 180 && Math.abs(Number(lat)) <= 90 ? [Number(lng), Number(lat)] : null;
 
-export function prepareTerritorySimulation(snapshot, production, ownership, period, mesh) {
+export function prepareTerritorySimulation(snapshot, production, ownership, period, mesh, coverage) {
   const owners = new Map(ownership.map(row => [String(row.id), Number(row.owners)]));
   const managers = new Map(); const agencies = new Map();
   const agencyPoints = new Map(snapshot.agencyPoints.map(row => [String(row.codAg), row]));
@@ -63,14 +64,15 @@ export function prepareTerritorySimulation(snapshot, production, ownership, peri
     }
     if (!agencies.get(id).owners.includes(key)) agencies.get(id).owners.push(key);
   }
-  const seen = new Set(); const codes = new Set();
+  const seen = new Set(); const codes = new Set(coverage?.keys());
   for (const row of snapshot.stores) {
     const id = String(row.chaveLoja); const agencyId = String(row.codAg);
     if (seen.has(`${agencyId}:${id}`) || !agencies.has(agencyId) || !snapshot.available) continue;
     seen.add(`${agencyId}:${id}`);
     const point = storePoints.get(id); const metric = metrics.get(id);
-    const municipalityCode = String(row.cdMunic ?? ''); codes.add(municipalityCode);
+    const municipalityCode = normalizeMunicipalityCode(row.cdMunic) ?? String(row.cdMunic ?? ''); codes.add(municipalityCode);
     agencies.get(agencyId).stores.push({ id, name: row.nome || id, agencyId, municipalityCode,
+      dataEncerramentoBacen: point?.dataEncerramentoBacen ?? null,
       position: position(point?.lng, point?.lat), credit: Number(metric?.credit) || 0,
       business: Number(metric?.business) || 0, accounting: Number(metric?.accounting) || 0,
       breakEven: Number.isFinite(metric?.breakEven) ? Number(metric.breakEven) : null,
@@ -80,5 +82,6 @@ export function prepareTerritorySimulation(snapshot, production, ownership, peri
     productionAvailable: production.some(row => row.hasLatest) && production.some(row => row.hasPrevious),
     managers: [...managers.values()].map(({ seats, ...manager }) => ({ ...manager, seat: seats.size === 1 ? [...seats.values()][0] : null })),
     agencies: [...agencies.values()], municipalities: { type: 'FeatureCollection', features: [...codes].filter(code => mesh.has(code))
-      .map(code => ({ ...mesh.get(code), properties: { municipalityCode: code } })) } };
+      .map(code => ({ ...mesh.get(code), properties: { municipalityCode: code,
+        ...(coverage ? { coverage: coverage.get(code) ?? null } : {}) } })) } };
 }

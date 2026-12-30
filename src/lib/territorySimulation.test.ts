@@ -497,8 +497,24 @@ test('map preview reassigns store and agency ownership, updates card totals and 
   for (const row of result.after) assert.equal(preview.items.find(item => item.chaveSupervisao === row.key)!.storeCount, row.stores);
   assert.ok(preview.storePoints.features.every(feature => Number(feature.properties?.chave_supervisao) === (result.assignments[String(feature.properties?.codAg)] ?? 3)));
   assert.equal(preview.items.find(item => item.chaveSupervisao === 3)!.storeCount, 4);
-  assert.equal(preview.areas.features.length, 3);
+  assert.equal(preview.areas.features.length, 1);
+  const winner = [...preview.items].sort((a, b) => b.storeCount - a.storeCount || a.chaveSupervisao - b.chaveSupervisao)[0];
+  assert.equal(preview.areas.features[0].properties?.chave_supervisao, winner.chaveSupervisao);
   assert.deepEqual(preview.sharedMunicipalities.features[0].properties?.managerKeys.sort(), [1, 2, 3]);
+  const moved = input.agencies.find(a => result.assignments[a.id] != null && a.owner !== result.assignments[a.id])!;
+  assert.ok(moved);
+  const source = '3550316';
+  const votes = [{ key: moved.owner, agency: moved.id, count: 5 }];
+  for (const [i, code] of [source, '3550324'].entries()) {
+    const x = -48 + i;
+    input.municipalities.features.push({ type: 'Feature',
+      properties: { municipalityCode: code, coverage: i ? { source, method: 'boundary' } : { source, method: 'history', votes } },
+      geometry: { type: 'Polygon', coordinates: [[[x,-24],[x+1,-24],[x+1,-23],[x,-23],[x,-24]]] } });
+  }
+  const extended = territorySimulationPreview(base, input, result);
+  const inherited = extended.areas.features.find(f => f.id === result.assignments[moved.id])!;
+  assert.ok([source, '3550324'].every(code => inherited.properties?.municipios.includes(code)));
+  assert.deepEqual(extended.items, preview.items, 'history and inferred coverage never change active portfolios');
   const links = territorySimulationLinks(input, result, base);
   assert.equal(links.features.filter(feature => feature.geometry.type === 'Point').length, 2);
 });
@@ -544,6 +560,12 @@ test('comparison highlights transfers even when seats coincide and draws only th
   const overview = simulationComparisonGeometry(rows, undefined, 'changes', false, new Map());
   assert.ok(overview.data.features.every(feature => feature.geometry.type === 'Point'));
   assert.equal(overview.labels.length, 0, 'overview does not overlay every manager label');
+  const originalCount = moved.agency.stores.length;
+  const agency = { ...moved.agency, stores: moved.agency.stores.map(store => ({ ...store, dataEncerramentoBacen: '2000-01-01' })) };
+  const closed = simulationComparisonGeometry(rows, { ...moved, agency }, 'changes', true, new Map());
+  assert.ok(originalCount > 0);
+  assert.equal(agency.stores.length, originalCount);
+  assert.ok(!closed.data.features.some(feature => feature.properties?.kind === 'store'));
 });
 
 test('comparison preserves current and proposed seats, changes caused by relocation and missing agency positions', () => {

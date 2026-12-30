@@ -3,6 +3,8 @@
  * Independentes dos filtros da escada comercial.
  */
 
+import { isStoreClosed, storeMapDate } from '../lib/storeMapVisibility.ts';
+
 export type RegionMapPointKind = 'agencia' | 'supervisor' | 'loja';
 export type CommercialTeamLevel = 'supervisor' | 'coordenador' | 'gerente_area';
 export type ChecklistStatus = 'NÃO APTO' | 'OK' | 'VENCIDO';
@@ -122,6 +124,7 @@ function codAgKeyFromValue(value: string | null | undefined): string {
 export function regionPointsToFeatureCollection(
   points: RegionMapPoint[]
 ): GeoJSON.FeatureCollection {
+  const today = storeMapDate();
   return {
     type: 'FeatureCollection',
     features: points.map((p) => ({
@@ -157,7 +160,7 @@ export function regionPointsToFeatureCollection(
         route_role: p.routeRole ?? '',
         chave_loja: p.chaveLoja ?? '',
         dt_encerramento_bacen: p.dataEncerramentoBacen ?? '',
-        store_closed: p.dataEncerramentoBacen ? '1' : '0',
+        store_closed: isStoreClosed(p.dataEncerramentoBacen, today) ? '1' : '0',
         store_blocked: p.dataBloqueio ? '1' : '0',
         status_tablet: p.statusTablet ?? '',
         dt_bloqueio: p.dataBloqueio ?? '',

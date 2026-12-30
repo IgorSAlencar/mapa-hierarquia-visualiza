@@ -9,6 +9,7 @@ import {
 import { AUTH_EXPIRED_EVENT } from '@/lib/apiClient';
 import { clearMapDataCache } from '@/lib/mapDataApi';
 import { clearSupervisionAreasCache } from '@/lib/supervisionAreas';
+import { clearTerritoryCache } from '@/lib/territoryCache';
 
 interface AuthContextValue {
   user: AuthUser | null;
@@ -22,6 +23,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 function clearUserCaches() {
   clearMapDataCache();
   clearSupervisionAreasCache();
+  clearTerritoryCache();
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -37,7 +39,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     void currentUserRequest()
       .then((current) => {
-        if (active) setUser(current);
+        if (!active) return;
+        if (!current) clearTerritoryCache();
+        setUser(current);
       })
       .catch((error) => {
         console.warn('Não foi possível restaurar a sessão.', error);

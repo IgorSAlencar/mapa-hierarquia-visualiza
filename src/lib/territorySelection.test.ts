@@ -2,7 +2,35 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { territoryFocusAfterMapChange, territoryKeyAtClick, territoryMarkerScope, toggleTerritoryFocus } from './territorySelection.ts';
 import type { TerritoryData, TerritoryMapState } from './territoryApi';
-import { territoryHierarchyColors, territoryLegendGroups } from './territoryHierarchyColors.ts';
+import { dissolveTerritoryGroups, sharedAcrossGroups, territoryHierarchyColors, territoryLegendGroups } from './territoryHierarchyColors.ts';
+import { territoryLabels } from './territoryMapStyle.ts';
+
+test('hierarchy dissolves only visible members, independent of names and palette reuse', () => {
+  const areas: GeoJSON.FeatureCollection = { type: 'FeatureCollection',
+    features: [0, 1, 2, 5].map((x, i) => ({ type: 'Feature', properties: { chave_supervisao: i + 1, municipios: [String(i)] },
+      geometry: { type: 'MultiPolygon', coordinates: [[[[x,0],[x+1,0],[x+1,1],[x,1],[x,0]]]] } })) };
+  const original = structuredClone(areas);
+  const groups = [[1,2,4], [3]].map(managerKeys => ({ name: 'Sênior 01 · Responsável', color: '#123456', managerKeys }));
+  const merged = dissolveTerritoryGroups(areas, groups, [1,2,3,4]);
+  const [first, second] = merged.areas.features;
+  assert.equal(merged.areas.features.length, 2);
+  assert.deepEqual(first.properties?.municipios, ['0','1','3']);
+  assert.deepEqual(second.properties?.municipios, ['2']);
+  const polygons = (first.geometry as GeoJSON.MultiPolygon).coordinates;
+  assert.equal(polygons.length, 2, 'adjacent members merge, island remains');
+  assert.ok(polygons.every(p => p.length === 1), 'no internal borders or manufactured holes');
+  assert.equal(territoryLabels(merged.areas).features.length, 2);
+  assert.equal(first.properties?.nome_supervisao, 'Sênior 01');
+  assert.deepEqual(first.properties?.labelPoint, [1, .5]);
+  assert.equal(sharedAcrossGroups([1,2], merged.members), false);
+  assert.equal(sharedAcrossGroups([1,3], merged.members), true);
+  const partial = dissolveTerritoryGroups(areas, groups, [1,2,3], 1);
+  assert.deepEqual(partial.areas.features[0].properties?.managerKeys, [2]);
+  assert.deepEqual(partial.areas.features[0].properties?.labelPoint, [1.5, .5]);
+  assert.equal(sharedAcrossGroups([1,3], partial.members), false);
+  assert.equal(dissolveTerritoryGroups(areas, groups, []).areas.features.length, 0);
+  assert.deepEqual(areas, original);
+});
 
 test('hierarchy colors use keys, stay stable across filters and never replace the manager palette', () => {
   const data = {

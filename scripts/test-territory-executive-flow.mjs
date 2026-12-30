@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export function executiveFlowFixture() {
+export function executiveFlowFixture({ individualAreas = false } = {}) {
   const clusters = [{ uf: 'BA', code: '2927408', point: [-39, -12] }, { uf: 'PI', code: '2211001', point: [-42, -5] },
     { uf: 'GO', code: '5208707', point: [-48, -16] }, { uf: 'PR', code: '4106902', point: [-50, -25] }];
   const fc = features => ({ type: 'FeatureCollection', features });
@@ -21,6 +21,7 @@ export function executiveFlowFixture() {
         business: manager.key * 10, accounting: manager.key * 100, breakEven: store % 2, months: 2 })) };
   }));
   const point = (manager, id, position, agencyId) => ({ type: 'Feature', properties: { chave_supervisao: manager.key, id, nome: `Ponto ${id}`, codAg: agencyId,
+    hasPortfolioActivity: true, tipoPosto: 'Varejo',
     gerenteComercial: manager.person, descSupervisao: manager.name }, geometry: { type: 'Point', coordinates: position } });
   const data = { period: input.period, available: true, generatedAt: 'executive-fixture', missingGeometryCodes: [],
     options: { gerencias: [2, 3].map(key => ({ chave: key, descricao: `GERENCIA DE AREA 0${key}` })),
@@ -33,6 +34,23 @@ export function executiveFlowFixture() {
     areas: fc(input.managers.map(manager => ({ type: 'Feature', id: manager.key, properties: { chave_supervisao: manager.key, compare_color: '#2563eb' }, geometry: polygon(manager.seat) }))),
     sharedMunicipalities: fc([]), storePoints: fc(input.agencies.flatMap(agency => agency.stores.map(store => point(input.managers[agency.owner - 1], store.id, store.position, agency.id)))),
     agencyPoints: fc(input.agencies.map(agency => point(input.managers[agency.owner - 1], agency.id, agency.position, agency.id))) };
+  if (individualAreas) {
+    // Each manager needs a winning municipality to compare all seat and polygon colors.
+    input.municipalities = fc(input.managers.map(manager => {
+      const cluster = clusters[Math.floor((manager.key - 1) / 3)];
+      const municipalityCode = String(Number(cluster.code) + (manager.key - 1) % 3);
+      for (const agency of input.agencies.filter(a => a.owner === manager.key && a.uf === cluster.uf)) {
+        for (const store of agency.stores) store.municipalityCode = municipalityCode;
+      }
+      data.items[manager.key - 1].municipalityCodes[0] = municipalityCode;
+      const [x, y] = manager.seat;
+      const left = +(x - .015).toFixed(3), right = +(x + .015).toFixed(3);
+      const geometry = { type: 'Polygon', coordinates: [[[left,y-.02],[right,y-.02],[right,y+.02],[left,y+.02],[left,y-.02]]] };
+      data.areas.features[manager.key - 1].geometry = geometry;
+      return { type: 'Feature', properties: { municipalityCode }, geometry };
+    }));
+    data.summary.municipalityCount = input.municipalities.features.length;
+  }
   input.territory = data;
   return { input, data };
 }

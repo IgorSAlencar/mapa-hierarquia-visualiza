@@ -47,7 +47,7 @@
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   overflow-x: auto;
   white-space: nowrap;
   scrollbar-width: thin;
@@ -77,8 +77,6 @@
 .tm-org-control { padding: 10px 16px; }
 .tm-org-control:hover, .tm-org-zoom-controls button:hover:not(:disabled) { background: #fff1f4; }
 .tm-org-control[aria-pressed="true"] { background: #fff1f4; border-color: #cf8495; }
-.tm-org-control.tm-org-preview { color: #fff; background: #b71938; border-color: #b71938; }
-.tm-org-control.tm-org-preview:hover { background: #97132e; }
 .tm-org-control.tm-org-terra-toggle { padding: 0; width: 44px; justify-content: center; }
 .tm-org-manager-count {
   position: absolute;
@@ -378,6 +376,9 @@
 .tm-org-status--afastado { color: #b65360; }
 .tm-org-status--licenca { color: #9b702c; }
 .tm-org-person__period { font-size: 11px; line-height: 1.4; color: #84767b; }
+.tm-org-person__expand { min-height: 28px; padding: 0; border: 0; background: transparent; color: #9e1935; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.tm-org-person__expand:hover { text-decoration: underline; }
+.tm-org-person__expand:focus-visible { outline: 2px solid #b52a42; outline-offset: 2px; border-radius: 4px; }
 .tm-org-placeholder { color: #8d7a80; }
 .tm-org-placeholder > div { position: relative; isolation: isolate; display: flex; flex-direction: column; justify-content: center; gap: 6px; height: 92px; padding: 12px 0; }
 .tm-org-placeholder strong { font-size: 13px; text-transform: uppercase; }

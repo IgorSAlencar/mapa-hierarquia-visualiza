@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTerritoryData, canCompareTerritories, normalizeMunicipalityCode, partnerAreas, previousTerritoryPeriod, territoryFilterKeys } from './territory.js';
+import { buildTerritoryData, canCompareTerritories, normalizeMunicipalityCode, partnerAreas, previousTerritoryPeriod, territoryCoverageLayers, territoryFilterKeys } from './territory.js';
 import { assignTerritoryColors, TERRITORY_PALETTE, territoryColorDistance } from '../../shared/territoryColors.js';
 
 const square = (x) => ({ type: 'Feature', properties: { codarea: '' }, geometry: {
@@ -63,8 +63,10 @@ test('distinct summaries, agencies without active stores, zero-store managers an
   assert.equal(data.items[0].chaveCoordenacao, 10);
   assert.equal(data.items[0].storeCount, 2);
   assert.equal(data.items[2].storeCount, 0);
-  assert.equal(data.areas.features.length, 2);
-  assert.equal(data.areas.features[0].geometry.coordinates.length, 1, 'adjacent municipalities dissolve');
+  assert.equal(data.areas.features.length, 1, 'a shared city has only one fill');
+  assert.equal(data.sharedMunicipalities.features[0].properties.leaderKey, 100);
+  assert.equal(data.areas.features[0].geometry.coordinates.length, 2, 'adjacent municipalities dissolve and the island remains');
+  assert.deepEqual(data.areas.features[0].geometry.coordinates[0][0], [[0,0],[2,0],[2,1],[0,1],[0,0]]);
   assert.deepEqual(data.sharedMunicipalities.features[0].properties.managerKeys, [100, 200]);
 });
 
@@ -191,9 +193,10 @@ test('territory colors distinguish managers and stay consistent between map, lis
   // These keys all received the same color in the former five-red palette.
   const keys = [100, 200, 300, 400, 500];
   const structure = keys.map((key, index) => row(key, index + 1));
-  const stores = keys.map((key) => store(key, key, '4101002'));
-  const build = (rows) => buildTerritoryData({ period: 202608, available: true, mesh,
-    structure: rows, optionsStructure: structure, stores });
+  const cities = new Map(keys.map((key, index) => [String(4100000 + key), square(index)]));
+  const stores = keys.map((key) => store(key, key, String(4100000 + key)));
+  const build = (rows) => buildTerritoryData({ period: 202608, available: true,
+    structure: rows, optionsStructure: structure, stores, mesh: cities });
   const data = build(structure);
   assert.equal(new Set(data.items.map((item) => item.color)).size, keys.length);
   for (const item of data.items) {
@@ -239,4 +242,74 @@ test('malformed geometries fail visibly instead of using a historical territory'
     mesh: new Map([['4101002', { geometry: { type: 'Point', coordinates: [0, 0] } }]]),
     structure: [row(100, 1)], stores: [store(100, 1, '4101002')],
   }), /Geometria municipal inválida/);
+});
+
+test('active majority precedes history, historical ties use the lower key and filters never reassign land', () => {
+  const structure = [row(10, 1), row(2, 2)];
+  const vote = (cdMunic, chaveSupervisao, activeCount, historyCount) =>
+    ({ cdMunic, chaveSupervisao, codAg: chaveSupervisao === 10 ? 1 : 2, activeCount, historyCount });
+  const coverageVotes = [vote('4101002', 2, 1, 50), vote('4101002', 10, 2, 0),
+    vote('4101200', 10, 0, 4), vote('4101200', 2, 0, 4)];
+  const stores = [store(10, 1, '4101002'), store(10, 2, '4101002'), store(2, 3, '4101002')];
+  const coverageMethods = new Map();
+  const input = { period: 202611, available: true, stores, structure, mesh, coverageVotes, coverageMethods };
+  const data = buildTerritoryData(input);
+  assert.deepEqual(data.coverageSummary, { active: 1, history: 1, boundary: 0, island: 1 });
+  assert.equal(data.summary.municipalityCount, 1);
+  assert.equal(data.summary.storeCount, 3);
+  assert.deepEqual(data.areas.features.map(f => f.properties.municipios), [['4101200', '4101507'], ['4101002']]);
+  assert.deepEqual(data.sharedMunicipalities.features.map(f => f.properties.leaderKey), [10]);
+  const layers = keys => territoryCoverageLayers(coverageMethods, keys, mesh).features.map(f => f.properties);
+  assert.deepEqual(layers([10, 2, 2]), [
+    { method: 'active', count: 1, islands: 0 }, { method: 'history', count: 1, islands: 0 }, { method: 'neighbor', count: 1, islands: 1 },
+  ]);
+  assert.deepEqual(layers([2]).map(p => p.method), ['history', 'neighbor']);
+  const scoped = new Map();
+  const filtered = buildTerritoryData({ ...input, coverageMethods: scoped, structure: [structure[1]], coverageVotes: [...coverageVotes].reverse() });
+  assert.deepEqual(territoryCoverageLayers(scoped, [10], mesh).features, []);
+  assert.deepEqual(filtered.areas.features[0].properties.municipios, ['4101200', '4101507']);
+  assert.deepEqual(filtered.sharedMunicipalities.features, []);
+  assert.deepEqual(buildTerritoryData({ ...input, available: false }).areas.features, []);
+});
+
+test('unassigned cities follow the longest land boundary in waves, independent of mesh order', () => {
+  const tall = square(1);
+  tall.geometry.coordinates[0] = [[1,0],[2,0],[2,2],[1,2],[1,1],[1,0]];
+  const right = square(2);
+  right.geometry.coordinates[0] = [[2,0],[3,0],[3,2],[2,2],[2,0]];
+  const top = square(1);
+  top.geometry.coordinates[0].forEach(p => { p[1] += 2; });
+  const cities = [['4101002', square(0)], ['4101200', tall], ['4101507', right], ['4101804', top]];
+  for (const entries of [cities, [...cities].reverse()]) {
+    const result = buildTerritoryData({ period: 202611, available: true, mesh: new Map(entries),
+      structure: [row(1, 1), row(2, 2)], stores: [store(1, 1, '4101002'), store(2, 2, '4101507')] });
+    assert.equal(result.coverageSummary.boundary, 2);
+    assert.deepEqual(result.areas.features[1].properties.municipios, ['4101200', '4101507', '4101804']);
+    assert.equal(result.areas.features[1].geometry.coordinates.length, 1);
+  }
+});
+
+test('detached rings are recovered, while a label stays inside the largest part and out of the hole', () => {
+  const geometry = { type: 'Polygon', coordinates: [
+    [[0,0],[4,0],[4,4],[0,4],[0,0]], [[1,1],[3,1],[3,3],[1,3],[1,1]], square(8).geometry.coordinates[0],
+  ] };
+  const data = buildTerritoryData({ period: 202611, available: true, mesh: new Map([['4101002', { geometry }]]),
+    structure: [row(1, 1)], stores: [store(1, 1, '4101002')] });
+  const [feature] = data.areas.features;
+  assert.deepEqual(feature.geometry.coordinates.map(p => p.length), [2, 1]);
+  const [x, y] = feature.properties.labelPoint;
+  assert.ok(x > 0 && x < 4 && y > 0 && y < 4 && (x < 1 || y < 1 || x > 3 || y > 3));
+});
+
+test('partner coverage fills only completely enclosed unclaimed municipalities', () => {
+  const cities = new Map();
+  const links = [];
+  for (let i = 0; i < 9; i++) {
+    const cdMunic = String(4100000 + i), feature = square(i % 3);
+    feature.geometry.coordinates[0].forEach(p => { p[1] += Math.floor(i / 3); });
+    cities.set(cdMunic, feature);
+    if (i !== 4) links.push({ cdMunic, codMult: 1 });
+  }
+  assert.equal(partnerAreas(links, cities)[1].geometry.coordinates[0].length, 1);
+  assert.equal(partnerAreas([...links, { cdMunic: '4100004', codMult: 2 }], cities)[1].geometry.coordinates[0].length, 2);
 });

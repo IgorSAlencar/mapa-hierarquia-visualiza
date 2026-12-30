@@ -59,6 +59,7 @@ try {
         `${databaseName}.dbo.CONS_DISTRIBUICAO_ENTIDADES`,
       )
       .replaceAll("MESU..TB_DIA_UTIL", `${databaseName}.dbo.TB_DIA_UTIL`)
+      .replaceAll("MESU..FUNCIONARIOS", `${databaseName}.dbo.FUNCIONARIOS`)
       .replaceAll("TESTE.dbo.", `${databaseName}.dbo.`)
       .replaceAll("TESTE..", `${databaseName}.dbo.`);
   const adapt = (request) => {
@@ -93,6 +94,12 @@ try {
     namedExports: { pool, sql, poolConnect: Promise.resolve() },
   });
   await isolatedPool.request().batch(`
+    CREATE TABLE dbo.FUNCIONARIOS(COD_FUNC int PRIMARY KEY, DDD_CEL varchar(4), CELULAR varchar(10),
+      ENDERECO nvarchar(255), BAIRRO nvarchar(100), CIDADE nvarchar(100), UF varchar(2), CEP varchar(9),
+      Dt_Admissao date, Dt_Inicio_Func_Depto date);
+    INSERT dbo.FUNCIONARIOS
+      SELECT id, '(11)', '00000001', NULL, NULL, N'São Paulo', 'SP', NULL, '20150423', '20220801'
+      FROM (VALUES (10001),(20001),(30001)) ids(id);
     CREATE TABLE dbo.CONS_DISTRIBUICAO_ENTIDADES(CHAVE_GERENCIA_AREA int,DESC_GERENCIA_AREA nvarchar(100),CHAVE_COORDENACAO int,DESC_COORDENACAO nvarchar(100),CHAVE_SUPERVISAO int,DESC_SUPERVISAO nvarchar(100));
     CREATE TABLE dbo.TB_COORD_GA(CHAVE_GERENCIA_AREA int PRIMARY KEY,COD_FUNC int,NOME_FUNC nvarchar(150),EMAIL_FUNC nvarchar(150));
     CREATE TABLE dbo.TB_COORD_COORDENADOR(CHAVE_COORDENACAO int PRIMARY KEY,COD_FUNC int,NOME_FUNC nvarchar(150),EMAIL_FUNC nvarchar(150));
@@ -107,7 +114,7 @@ try {
       (11,N'Gestão São Paulo',21,N'Coordenação Capital',32,N'Região Pinheiros'),
       (11,N'Gestão São Paulo',22,N'Coordenação Interior',33,N'Região Campinas'),
       (12,N'Gestão Rio de Janeiro',23,N'Coordenação Rio',34,N'Região Zona Sul');
-    INSERT dbo.TB_COORD_GA VALUES(11,10001,N'Gabriela Santos',NULL),(12,10002,N'Rafael Oliveira',NULL);
+    INSERT dbo.TB_COORD_GA VALUES(11,10001,N'Gabriela Santos','ga@example.test'),(12,10002,N'Rafael Oliveira',NULL);
     INSERT dbo.TB_COORD_COORDENADOR VALUES(21,20001,N'Ricardo Almeida',NULL),(22,${fixtureIds[1]},N'${fixtureNames[1]}',NULL),(23,20002,N'Mariana Costa',NULL);
     INSERT dbo.TB_COORD_SUP VALUES(30,30001,N'Pedro Souza',NULL),(31,${fixtureIds[0]},N'${fixtureNames[0]}',NULL),(32,${fixtureIds[2]},N'${fixtureNames[2]}',NULL),(33,30002,N'Luiza Carvalho',NULL),(34,30003,N'André Ribeiro',NULL);
     INSERT dbo.CONS_DISTRIBUICAO_ENTIDADES
@@ -247,6 +254,13 @@ try {
   await call("admin", "/minhas-sedes", null, null, 403);
   for (const [role, code, table] of [["sup",30001,"SUP"],["coord",20001,"COORDENADOR"],["ga",10001,"GA"]]) {
     const own = all.items.find(m => m.employeeId === code);
+    assert.equal(own.profile, undefined);
+    const journey = await call(role, "/" + own.id);
+    assert.deepEqual(journey.profile, {
+      mobilePhone: "(11) 0000-0001", employeeAddress: "São Paulo/SP",
+      admissionDate: "2015-04-23", departmentStartDate: "2022-08-01",
+      email: role === "ga" ? "ga@example.test" : null,
+    });
     const path = "/" + own.id + "/sede";
     const info = await call(role, path + "?agencias=1");
     const initial = await call(role, "/minhas-sedes");
@@ -1094,7 +1108,7 @@ try {
     ]);
     await page.goto(`${frontend}/equipe`);
     await page
-      .getByRole("heading", { name: "Gerentes da equipe", exact: false })
+      .getByRole("heading", { name: "Minha situação", exact: true })
       .waitFor();
     assert.equal(await page.locator(".tm-table tbody tr").count(), 1);
     for (const width of [1440, 390]) {
@@ -1119,6 +1133,7 @@ try {
     await dialog.getByRole("textbox", { name: /Observação/ }).fill("Férias próprias pela interface");
     await dialog.getByRole("button", { name: "Salvar situação", exact: true }).click();
     await page.getByRole("heading", { name: "Jornada do funcionário", exact: true }).waitFor();
+    await dialog.getByText("(11) 0000-0001", { exact: true }).waitFor();
     const ownSaved = (await call("sup")).items.find((m) => m.employeeId === Number(users.sup.funcional));
     assert.equal(ownSaved.situation.status, "ferias");
     assert.equal((await call("sup", `/${ownSaved.id}`)).events.some((e) => e.notes === "Férias próprias pela interface"), true);

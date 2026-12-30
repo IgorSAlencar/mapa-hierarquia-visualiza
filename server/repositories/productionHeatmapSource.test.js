@@ -24,12 +24,29 @@ mock.module('../db/sqlServer.js', { namedExports: { pool: { request() {
     },
   };
 } } } });
-const { fetchProductionHeatmapPeriods, fetchProductionHeatmapStores, fetchProductionHeatmapRows, fetchProductionHeatmapStoresExport, fetchStoreProductionHistory } = await import('./mapDataRepository.js');
+const { fetchProductionHeatmapPeriods, fetchProductionHeatmapStores, fetchProductionHeatmapRows, fetchProductionHeatmapStoresExport, fetchStoreProductionHistory, fetchStoreCoordinates } = await import('./mapDataRepository.js');
 const user = { role: 'coordenador', funcional: '123', isAdmin: false };
 test.beforeEach(t => {
   calls = []; cacheFails = false; optionalColumns = []; metadataFails = false;
   now += 120_000;
   t.mock.method(Date, 'now', () => now);
+});
+
+test('atividade de carteira usa M0 a M-3 em todos os pontos, inclusive ao consultar produção histórica', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-02-01T02:59:00Z') });
+  for (const options of [{ mapOnly: true }, { popupReady: true }, {}]) {
+    await fetchStoreCoordinates({ user, ...options });
+  }
+  for (const period of [202608, 202610]) {
+    await fetchProductionHeatmapStores({ user, period, metricId: 'vlrCred', scope: 'brazil' });
+  }
+  const queries = calls.filter(call => call.text.includes('AS hasPortfolioActivity'));
+  assert.equal(queries.length, 5);
+  for (const { text } of queries) {
+    assert.match(text, /EXISTS \(\s*SELECT 1 FROM DATAWAREHOUSE\.\.TB_INDICADORES_BE AS activity/);
+    assert.match(text, /activity\.CHAVE_LOJA = \w+\.CHAVE_LOJA/);
+    assert.match(text, /activity\.PERIODO IN \(202701, 202612, 202611, 202610\)\s+AND activity\.QTD_ATIVOS > 0/);
+  }
 });
 
 test('store history works on older schemas and shares one metadata query across concurrent clicks', async () => {

@@ -1,5 +1,6 @@
 import type { SimulationData, SimulationResult, Position } from './territorySimulation.ts';
 import { agencyComparison } from './territorySimulationManagement.ts';
+import { isStoreClosed, storeMapDate } from './storeMapVisibility.ts';
 
 export type ComparisonMapMode = 'changes' | 'current' | 'proposed';
 export const comparisonColors = { current: '#c66912', proposed: '#1769cc', both: '#7553a6', agency: '#172f4d', store: '#14816b' };
@@ -49,7 +50,10 @@ export function simulationComparisonGeometry(rows: SimulationComparisonRow[], se
       if (agency.position) features.push({ type: 'Feature', properties: { kind: 'link', tone: seat.kind, color },
         geometry: { type: 'LineString', coordinates: [seat.position, agency.position] } });
     }
+    // A carteira da simulação já exige atividade no mês anterior.
+    const today = storeMapDate();
     if (showStores) for (const store of agency.stores) {
+      if (isStoreClosed(store.dataEncerramentoBacen, today)) continue;
       point(store.position, { kind: 'store', color: comparisonColors.store, id: store.id });
       if (store.position) bounds.push(store.position);
     }

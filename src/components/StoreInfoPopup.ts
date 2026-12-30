@@ -1,4 +1,5 @@
 import type { ChecklistStatus } from '@/lib/mapDataApi';
+import { isStoreClosed } from '../lib/storeMapVisibility.ts';
 
 export interface StorePopupInfo {
   kind: 'loja';
@@ -141,7 +142,7 @@ function detailItem(icon: string, label: string, value: string, modifier = '', d
 }
 
 export function buildStorePopupHtml(info: StorePopupInfo, showManagement = true): string {
-  const isClosed = Boolean(info.dataEncerramentoBacen);
+  const isClosed = isStoreClosed(info.dataEncerramentoBacen);
   const tablet = info.statusTablet.toUpperCase() || 'NÃO INFORMADO';
   const tabletValue =
     tablet === 'NÃO INFORMADO'

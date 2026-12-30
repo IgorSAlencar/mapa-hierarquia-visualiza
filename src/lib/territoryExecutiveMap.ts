@@ -38,8 +38,9 @@ export function executiveCurrentMapGroups(input: SimulationData, level: Executiv
 export function executiveCurrentMapColors(data: TerritoryData, input: SimulationData, result: SimulationResult, level?: ExecutiveLevel): TerritoryData {
   const selectedLevel = level ?? result.executiveProposal?.options.level;
   if (!selectedLevel) return data;
-  const colors = new Map(executiveCurrentMapGroups(input, selectedLevel).flatMap(group => group.managerKeys.map(key => [key, group.color] as const)));
-  return { ...data, items: data.items.map(item => ({ ...item, color: colors.get(item.chaveSupervisao) ?? item.color })),
+  const areaGroups = executiveCurrentMapGroups(input, selectedLevel);
+  const colors = new Map(areaGroups.flatMap(group => group.managerKeys.map(key => [key, group.color] as const)));
+  return { ...data, areaGroups, items: data.items.map(item => ({ ...item, color: colors.get(item.chaveSupervisao) ?? item.color })),
     areas: { ...data.areas, features: data.areas.features.map(feature => ({ ...feature,
       properties: { ...feature.properties, compare_color: colors.get(Number(feature.properties?.chave_supervisao)) ?? feature.properties?.compare_color } })) } };
 }
@@ -51,6 +52,6 @@ export function executiveMapColors(data: TerritoryData, result: SimulationResult
     const color = colors.get(Number(feature.properties?.chave_supervisao));
     return color ? { ...feature, properties: { ...feature.properties, compare_color: color } } : feature;
   }) });
-  return { ...data, items: data.items.map(item => ({ ...item, color: colors.get(item.chaveSupervisao) ?? item.color })),
+  return { ...data, areaGroups: result.executiveProposal.groups, items: data.items.map(item => ({ ...item, color: colors.get(item.chaveSupervisao) ?? item.color })),
     areas: features(data.areas), storePoints: features(data.storePoints), agencyPoints: features(data.agencyPoints) };
 }

@@ -27,7 +27,7 @@ const fixtures = [
   { chaveLoja: 'red', lng: -37.22, lat: -10.8, hasProduction: false, hasProductionLast4Months: false, municipalityCode: '2804805' },
   { chaveLoja: 'no-coordinates', lng: null, lat: null, hasProduction: true, hasProductionLast4Months: true, municipalityCode: '2800308' },
 ].map(store => ({ ...store, nome: `Loja ${store.chaveLoja}`, uf: 'SE', codAg: '1', nomeAg: 'Agência', municipalityName: store.municipalityCode === '2800308' ? 'Aracaju' : 'Nossa Senhora do Socorro',
-  value: store.hasProduction ? 10 : 0, qtdContas: 0, hasContas: false, tipoPosto: 'Varejo' }));
+  value: store.hasProduction ? 10 : 0, qtdContas: 0, hasContas: false, tipoPosto: 'Varejo', hasPortfolioActivity: true }));
 let server; let browser; let page; let failNext = false;
 const requests = [], errors = [];
 try {

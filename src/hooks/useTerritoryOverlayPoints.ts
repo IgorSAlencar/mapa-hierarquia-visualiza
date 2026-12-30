@@ -10,14 +10,14 @@ import type { TerritoryFocus, TerritoryMapState } from '@/lib/territoryApi';
 
 export function useTerritoryOverlayPoints(state: TerritoryMapState | null, focus: TerritoryFocus | null,
   seatVisibility: boolean | null = null, seatLevels?: readonly CommercialSeatLevel[],
-  agencySelected = false) {
+  storeVisibility?: boolean) {
   const { user } = useAuth();
-  // AG can be opened independently of the bulk store/seat switch. A focused
-  // manager still takes precedence over the checked territories.
+  // The store and agency buttons use the same selection, independent of the
+  // bulk switch. A focused manager still takes precedence over the legend.
   const { managerKey, visibleManagerKeys: agencyKeys } = useMemo(() => territoryMarkerScope(
     state ? { ...state, showAllPoints: true } : null, focus), [state, focus]);
-  const visibleManagerKeys = useMemo(() => managerKey != null || state?.showAllPoints || agencySelected
-    ? agencyKeys : [], [managerKey, state?.showAllPoints, agencySelected, agencyKeys]);
+  const showStores = storeVisibility ?? (managerKey != null || state?.showAllPoints);
+  const visibleManagerKeys = useMemo(() => showStores ? agencyKeys : [], [showStores, agencyKeys]);
   const pointsVisible = visibleManagerKeys.length > 0;
   const preview2027 = state?.data?.preview2027 === true;
   const useSnapshot = preview2027 || state?.presentation === 'simulation';
@@ -45,7 +45,7 @@ export function useTerritoryOverlayPoints(state: TerritoryMapState | null, focus
       const hierarchy = { chaveSupervisao: managerKey! };
       const [agencies, stores] = await Promise.all([
         fetchAgencyPoints({ hierarchy }),
-        fetchStorePoints({ hierarchy, popupReady: true, segment: 'varejo' }),
+        fetchStorePoints({ hierarchy, popupReady: true }),
       ]);
       return { agencies, stores };
     },
@@ -60,5 +60,5 @@ export function useTerritoryOverlayPoints(state: TerritoryMapState | null, focus
   const agencies = useMemo(() => territoryOverlayPoints(filterExecutivePoints(comparison?.mode === 'compare' ? simulationComparisonPoints(comparison, agencyKeys, 'agency') : state?.data?.agencyPoints, state?.pointFilter?.agencies),
     agencyKeys, 'agencia', useSnapshot ? undefined : query.data?.agencies),
     [comparison, state?.data?.agencyPoints, useSnapshot, agencyKeys, query.data?.agencies, state?.pointFilter?.agencies]);
-  return { managerKey, pointsVisible, stores, agencies, seats, seatsLoading: seatQuery.isFetching, error: query.error ?? seatQuery.error };
+  return { managerKey, hasSelection: agencyKeys.length > 0, pointsVisible, stores, agencies, seats, seatsLoading: seatQuery.isFetching, error: query.error ?? seatQuery.error };
 }

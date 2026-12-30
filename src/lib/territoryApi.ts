@@ -26,7 +26,14 @@ export interface TerritoryItem {
     checkMunicipality?: boolean;
   };
 }
+export interface TerritoryAreaGroup {
+  name: string;
+  color: string;
+  managerKeys: number[];
+}
 export interface TerritoryData {
+  areaGroups?: TerritoryAreaGroup[];
+  coverageSummary?: { active: number; history: number; boundary: number; island: number };
   preview2027?: boolean;
   previewSeats?: SqlMapPoint[];
   period: number;
@@ -37,6 +44,7 @@ export interface TerritoryData {
   options: { gerencias: CommercialStructureItem[]; coordenacoes: CommercialStructureItem[] };
   items: TerritoryItem[];
   areas: GeoJSON.FeatureCollection;
+  municipalityLabels?: Record<string, string>;
   sharedMunicipalities: GeoJSON.FeatureCollection;
   storePoints: GeoJSON.FeatureCollection;
   agencyPoints: GeoJSON.FeatureCollection;
@@ -55,19 +63,30 @@ export interface TerritorySimulationComparison {
   indicatorLinks?: GeoJSON.FeatureCollection;
 }
 export interface TerritoryPointFilter { stores: string[]; agencies: string[] }
+export const coverageColors = { active: '#007D70', history: '#D97706', neighbor: '#7450C1' };
+export type CoverageMethod = keyof typeof coverageColors;
+export type TerritoryMarkers = { agencies: boolean; stores?: boolean };
+export type CoverageLayers = GeoJSON.FeatureCollection<GeoJSON.MultiPolygon, {
+  method: CoverageMethod; count: number; islands: number;
+}>;
 export interface TerritoryMapState {
   data: TerritoryData | null;
+  coverageLayers?: CoverageLayers;
   selectedKeys: number[];
   hiddenAreaKey?: number;
   onHiddenAreaChange?: (key: number | undefined) => void;
   legend?: {
     groups: { key: number; name: string; color: string; managerKeys: number[] }[];
-    activeKey: number | null;
-    onChange: (key: number | null) => void;
+    activeKeys: number[];
+    onChange: (keys: number[]) => void;
   };
   colorByManager?: ReadonlyMap<number, string>;
   pointFilter?: TerritoryPointFilter;
   markerVisibility?: { agencies: boolean; stores: boolean };
+  pointControls?: {
+    markers: TerritoryMarkers;
+    setMarkers: (update: (current: TerritoryMarkers) => TerritoryMarkers) => void;
+  };
   cameraKey?: string;
   showAllPoints?: boolean;
   presentation?: 'performance' | 'simulation';
@@ -95,8 +114,12 @@ export function territoryCalendarKey(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).format(now);
 }
 
-export async function fetchTerritories({ ga, coord, preview2027, refresh, signal }: { ga: string | readonly string[]; coord: string | readonly string[]; preview2027?: boolean; refresh?: boolean; signal?: AbortSignal }): Promise<TerritoryData> {
+type TerritoryRequest = { ga: string | readonly string[]; coord: string | readonly string[]; preview2027?: boolean; refresh?: boolean; signal?: AbortSignal };
+export function fetchTerritories(options: TerritoryRequest & { layerKeys: number[] }): Promise<CoverageLayers>;
+export function fetchTerritories(options: TerritoryRequest): Promise<TerritoryData>;
+export async function fetchTerritories({ ga, coord, preview2027, refresh, signal, layerKeys }: TerritoryRequest & { layerKeys?: number[] }) {
   const query = new URLSearchParams();
+  if (layerKeys) query.set('camadas', layerKeys.join(','));
   if (preview2027) query.set('previa', '2027');
   const gaFilter = typeof ga === 'string' ? ga : ga.join(',');
   const coordFilter = typeof coord === 'string' ? coord : coord.join(',');

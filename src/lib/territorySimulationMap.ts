@@ -1,4 +1,4 @@
-import { union } from 'polyclip-ts';
+import { territoryFeature, territoryLeader } from '../../shared/territoryGeometry.js';
 import { simulationStateDistribution } from './territorySimulationStates.ts';
 import type { TerritoryData } from './territoryApi';
 import type { SimulationData, SimulationResult } from './territorySimulation.ts';
@@ -25,19 +25,20 @@ export function territorySimulationPreview(base: TerritoryData, input: Simulatio
         descSupervisao: manager?.nome, compare_color: manager?.color, simulation: true } };
     }),
   });
-  const municipalities = new Map<string, Set<number>>();
+  const municipalities = new Map<string, Map<number, Set<string>>>();
   const portfolios = new Map<number, SimulationData['agencies'][number]['stores']>();
   for (const agency of input.agencies) {
     const keys = agency.locked && agency.owners?.length ? agency.owners : [owner(agency.id)];
     for (const key of keys) {
       if (!portfolios.has(key)) portfolios.set(key, []);
-      for (const store of agency.stores) portfolios.get(key)!.push(store);
+      for (const store of agency.stores) {
+        portfolios.get(key)!.push(store);
+        if (!municipalities.has(store.municipalityCode)) municipalities.set(store.municipalityCode, new Map());
+        const counts = municipalities.get(store.municipalityCode)!;
+        if (!counts.has(key)) counts.set(key, new Set());
+        counts.get(key)!.add(store.id);
+      }
     }
-  }
-  for (const agency of input.agencies) for (const store of agency.stores) {
-    if (!municipalities.has(store.municipalityCode)) municipalities.set(store.municipalityCode, new Set());
-    municipalities.get(store.municipalityCode)!.add(owner(agency.id)!);
-    if (agency.locked) (agency.owners ?? [agency.owner]).forEach(key => municipalities.get(store.municipalityCode)!.add(key));
   }
   const geometryByCode = new Map(input.municipalities.features.map(feature => [String(feature.properties?.municipalityCode), feature]));
   const storePoints = points(base.storePoints, 'store');
@@ -52,18 +53,41 @@ export function territorySimulationPreview(base: TerritoryData, input: Simulatio
       agencyCount: item.agencyCount + (after && before ? after.agencies - before.agencies : 0), municipalityCodes: codes, municipalityCount: codes.length,
       storeRadius: territoryRadius(seat, portfolios.get(key) ?? [], geometryByCode, excluded) };
   });
+  // The server fixes the authorized perimeter. Neighbours follow the municipality
+  // that supplied their colour, including when its historical agency moves.
+  const byManager = new Map<number, string[]>();
+  const leaders = new Map<string, number>();
+  for (const [code, feature] of geometryByCode) {
+    const coverage = feature.properties?.coverage;
+    if (coverage === null) continue;
+    const source = coverage?.source ?? code;
+    const votes = geometryByCode.get(source)?.properties?.coverage?.votes as
+      { key: number; agency: string; count: number }[] | undefined;
+    const leader = territoryLeader(votes
+      ? votes.map(vote => ({ key: result.assignments[vote.agency] ?? vote.key, count: vote.count }))
+      : [...municipalities.get(source) ?? []].map(([key, stores]) => ({ key, count: stores.size })));
+    if (leader == null || removed.has(leader)) continue;
+    leaders.set(code, leader);
+    if (!byManager.has(leader)) byManager.set(leader, []);
+    byManager.get(leader)!.push(code);
+  }
+  const original = new Map(base.areas.features.map(feature => [Number(feature.properties?.chave_supervisao), feature]));
   const areas: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: items.flatMap(item => {
-    const geometries = item.municipalityCodes.flatMap(code => {
-      const geometry = geometryByCode.get(code)?.geometry;
-      return geometry?.type === 'Polygon' ? [[geometry.coordinates]] : geometry?.type === 'MultiPolygon' ? [geometry.coordinates] : [];
-    });
-    if (!geometries.length) return [];
-    return [{ type: 'Feature' as const, id: item.chaveSupervisao, properties: { chave_supervisao: item.chaveSupervisao, compare_color: item.color },
-      geometry: { type: 'MultiPolygon' as const, coordinates: union(...geometries as Parameters<typeof union>) } }];
+    const codes = byManager.get(item.chaveSupervisao);
+    if (!codes) return [];
+    codes.sort();
+    const previous = original.get(item.chaveSupervisao);
+    const oldCodes = previous?.properties?.municipios;
+    if (oldCodes?.length === codes.length && codes.every((code, i) => code === oldCodes[i])) return [previous];
+    const feature = territoryFeature(item, codes, geometryByCode);
+    return feature ? [feature as GeoJSON.Feature] : [];
   }) };
-  const sharedMunicipalities: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [...municipalities].flatMap(([code, keys]) => {
+  const sharedMunicipalities: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [...municipalities].flatMap(([code, counts]) => {
     const feature = geometryByCode.get(code);
-    return keys.size > 1 && feature ? [{ ...feature, properties: { municipalityCode: code, managerKeys: [...keys] } }] : [];
+    return counts.size > 1 && feature && leaders.has(code) ? [{ ...feature, properties: {
+      municipalityCode: code, leaderKey: leaders.get(code), managerKeys: [...counts.keys()].sort((a, b) => a - b),
+      activeStores: Object.fromEntries([...counts].map(([key, ids]) => [key, ids.size])),
+    } }] : [];
   }) };
   return { ...base, summary: { ...base.summary, managerCount: items.length }, generatedAt: `${base.generatedAt}:simulation`, items, areas, storePoints, agencyPoints: points(base.agencyPoints, 'agency'), sharedMunicipalities };
 }

@@ -95,6 +95,13 @@ export interface TeamExportData extends TeamPage {
 export interface TeamDetail {
   date: string;
   member: TeamMember;
+  profile?: {
+    email: string | null;
+    mobilePhone: string | null;
+    employeeAddress: string | null;
+    admissionDate: string | null;
+    departmentStartDate: string | null;
+  };
   events: TeamEvent[];
 }
 export interface SituationInput {

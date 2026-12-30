@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { CalendarDays, Eye, EyeOff, FileDown, Maximize, Minus, Move, PaintBucket, Plus, Users } from "lucide-react";
+import { Eye, EyeOff, FileDown, Maximize, Minus, Move, PaintBucket, Plus, Users } from "lucide-react";
+import { HierarchyViewSelector } from "./HierarchyViewSelector";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/context/AuthContext";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { buildCommercialHierarchy, type DirectoryMember, buildPreviewHierarchy, buildTeamHierarchy, type PreviewMember, type TeamHierarchyArea, type TeamHierarchyFocus } from "@/lib/teamManagementHierarchy";
+import { buildCommercialHierarchy, type DirectoryMember, buildPreviewHierarchy, buildTeamHierarchy, previewAssignments, type PreviewMember, type TeamHierarchyArea, type TeamHierarchyFocus } from "@/lib/teamManagementHierarchy";
 import { fetchCommercialPeers, fetchTeamNetwork, fetchTeamPreview2027, formatTeamDate, initials, LEVEL_LABEL, STATUS_LABEL, type TeamMember, type TeamNetworkCounts, type TeamNetwork, type TeamNetworkKind } from "@/lib/teamManagementApi";
 import { PREVIEW_LEVEL_LABEL } from "@/lib/teamNetworkModel";
 import "./TeamOrganogram.css";
@@ -13,6 +15,7 @@ import { captureOrganogramScene, type OrganogramBackground } from "@/lib/teamOrg
 
 type NetworkReference = Omit<TeamNetwork, "items">;
 type ChartMember = TeamMember | PreviewMember | DirectoryMember;
+const previewRoot = { name: "Rafael Terra Junqueira", employeeId: null };
 
 // Count the full authorized branch, including descendants hidden by collapse.
 function managerTotals(areas: TeamHierarchyArea<ChartMember>[]) {
@@ -115,7 +118,7 @@ function NetworkCounts({ counts, data, loading, member, onOpen }: {
   </span>;
 }
 
-function PersonCard({ totals, expanded, onExpand, member, context, showSituations, showPortfolio, onSelect, counts, network, networkLoading, onNetwork }: {
+function PersonCard({ totals, expanded, onExpand, member, context, showSituations, showPortfolio, onOpenJourney, counts, network, networkLoading, onNetwork }: {
   totals?: ManagerCounts;
   expanded?: boolean;
   onExpand?: () => void;
@@ -123,14 +126,15 @@ function PersonCard({ totals, expanded, onExpand, member, context, showSituation
   context: boolean;
   showSituations: boolean;
   showPortfolio: boolean;
-  onSelect: Props["onSelect"];
+  onOpenJourney: () => void;
   counts?: TeamNetworkCounts;
   network?: NetworkReference;
   networkLoading: boolean;
   onNetwork: (kind: TeamNetworkKind, trigger: HTMLButtonElement) => void;
 }) {
   const readOnly = "readOnly" in member;
-  const action = readOnly ? `${member.name} · ${member.label} · Somente leitura` : onExpand ? `${expanded ? "Recolher" : "Mostrar"} ${member.level === 5 ? "líderes" : "gerentes comerciais"} de ${member.name}` : undefined;
+  const action = readOnly ? `${member.name} · ${member.label} · Somente leitura` : undefined;
+  const branchLabel = `${expanded ? "Recolher" : "Mostrar"} ${member.level === 5 ? "líderes" : "gerentes comerciais"} de ${member.name}`;
   const current = "situation" in member ? member : null;
   const commercialNumber = "counts" in member && member.level === 3 ? member.label.match(/\b\d{1,4}$/)?.[0] : undefined;
   const next = current && [...current.scheduled].sort((a, b) => a.start.localeCompare(b.start))[0];
@@ -164,10 +168,9 @@ function PersonCard({ totals, expanded, onExpand, member, context, showSituation
       type="button"
       className="tm-org-person__open"
       disabled={readOnly}
-      aria-expanded={expanded}
-      onClick={event => onExpand ? onExpand() : current ? onSelect(current.id) : onNetwork("AG", event.currentTarget)}
-      title={action ?? (current ? `Funcional ${current.employeeId}${context ? " · Contexto da hierarquia" : ""}` : "Ver agências da prévia de 2027")}
-      aria-label={action ?? (current ? `Abrir jornada de ${current.name}, ${LEVEL_LABEL[current.level]}${showSituations ? `, ${STATUS_LABEL[current.situation.status]}` : ""}${context ? ", contexto da hierarquia" : ""}${showPortfolio ? `, agências: ${networkCountText(counts?.agencies, networkLoading)}, PAs: ${networkCountText(counts?.pas, networkLoading)}, lojas ativas no mês anterior: ${networkCountText(counts?.stores, networkLoading)}` : ""}` : `Ver agências de ${member.name}, ${PREVIEW_LEVEL_LABEL[member.level]}`)}
+      onClick={onOpenJourney}
+      title={action ?? (current ? `Funcional ${current.employeeId}${context ? " · Contexto da hierarquia" : ""}` : `Abrir jornada de ${member.name}`)}
+      aria-label={action ?? (current ? `Abrir jornada de ${current.name}, ${LEVEL_LABEL[current.level]}${showSituations ? `, ${STATUS_LABEL[current.situation.status]}` : ""}${context ? ", contexto da hierarquia" : ""}${showPortfolio ? `, agências: ${networkCountText(counts?.agencies, networkLoading)}, PAs: ${networkCountText(counts?.pas, networkLoading)}, lojas ativas no mês anterior: ${networkCountText(counts?.stores, networkLoading)}` : ""}` : `Abrir jornada de ${member.name}, ${PREVIEW_LEVEL_LABEL[member.level]}`)}
     >
       <span className="tm-org-person__content" ref={contentRef}>
         <span className="tm-org-avatar" aria-hidden="true"><span>{commercialNumber ?? initials(member.name)}</span></span>
@@ -179,8 +182,7 @@ function PersonCard({ totals, expanded, onExpand, member, context, showSituation
         <span className="tm-org-role">{"counts" in member ? PREVIEW_LEVEL_LABEL[member.level] : member.level === 3 ? member.label : LEVEL_LABEL[member.level]}</span>
         </span>
       </span>
-      <span className="tm-org-person__footer">
-      {onExpand && <span className="tm-org-person__period">{expanded ? "− Recolher" : member.level === 5 ? "+ Líderes" : "+ Comerciais"}</span>}
+      {!onExpand && <span className="tm-org-person__footer">
       {"counts" in member && member.level === 3 && member.name !== member.label &&
         <span className="tm-org-person__period">{member.label}</span>}
       {current && showSituations && <span className="tm-org-person__meta">
@@ -200,8 +202,14 @@ function PersonCard({ totals, expanded, onExpand, member, context, showSituation
           </span>
         )}
       </span>}
-      </span>
+      </span>}
     </button>
+    {onExpand && <div className="tm-org-person__footer">
+      <button type="button" className="tm-org-person__period tm-org-person__expand"
+        aria-expanded={expanded} aria-label={branchLabel} onClick={onExpand}>
+        {expanded ? "− Recolher" : member.level === 5 ? "+ Líderes" : "+ Comerciais"}
+      </button>
+    </div>}
     {totals && <ManagerBadge totals={totals} preview={!current} />}
     {showPortfolio && <NetworkCounts counts={counts} data={network} loading={networkLoading} member={member} onOpen={onNetwork} />}
     </div>
@@ -270,7 +278,7 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
   }).join(" ");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [showTerra, setShowTerra] = useState(true);
-  const terraAction = `${showTerra ? "Ocultar" : "Mostrar"} Rafael Terra Junqueira`;
+  const terraAction = `${showTerra ? "Ocultar" : "Mostrar"} ${previewRoot.name}`;
   const managerCounts = useMemo(() => managerTotals(hierarchy), [hierarchy]);
   const branches = visibleHierarchy.flatMap(area => [String(area.key), ...area.coordinations.map(c => `${area.key}-${c.key}`)]);
   const allOpen = branches.every(id => expanded.has(id));
@@ -280,6 +288,7 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
     catch { return "pattern"; }
   });
   const [exportOpen, setExportOpen] = useState(false);
+  const [journeyChoice, setJourneyChoice] = useState<{ name: string; assignments: TeamMember[] } | null>(null);
   const [networkSelection, setNetworkSelection] = useState<{ member: TeamMember | PreviewMember; kind: TeamNetworkKind } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [autoFit, setAutoFit] = useState(Boolean(focus));
@@ -405,8 +414,19 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
       return next;
     });
   };
+  const openPreviewJourney = (person: PreviewMember | typeof previewRoot) => {
+    const owner = "owner" in person ? person.owner : person;
+    const commercialKey = "owner" in person && person.level === 3 ? person.owner.key : null;
+    const assignments = previewAssignments(members, owner, commercialKey);
+    if (assignments.length === 1) onSelect(assignments[0].id);
+    else setJourneyChoice({ name: person.name, assignments });
+  };
   const person = (member: ChartMember) => (
-    <PersonCard key={member.id} member={member} context={!preview && !peerView && !matchIds.has(member.id)} showSituations={showSituations} showPortfolio={showPortfolio && !("readOnly" in member)} onSelect={onSelect}
+    <PersonCard key={member.id} member={member} context={!preview && !peerView && !matchIds.has(member.id)} showSituations={showSituations} showPortfolio={showPortfolio && !("readOnly" in member)}
+      onOpenJourney={() => {
+        if ("counts" in member) openPreviewJourney(member);
+        else if ("situation" in member) onSelect(member.id);
+      }}
       totals={managerCounts.get(member.id)}
       expanded={preview && member.level !== 3 ? expanded.has(member.id) : undefined}
       onExpand={preview && member.level !== 3 ? () => toggleBranch(member.id) : undefined}
@@ -459,9 +479,7 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
   return (
     <div className="tm-org" data-background={background} data-view={focus ? "region" : "overview"}>
       <div className="tm-org-controls" role="toolbar" aria-label="Controles do organograma">
-        <button type="button" className="tm-org-control tm-org-preview" aria-pressed={preview} onClick={onTogglePreview}>
-          <CalendarDays size={16} aria-hidden="true" />{preview ? "Voltar à estrutura atual" : "Prévia 2027"}
-        </button>
+        <HierarchyViewSelector compact preview={preview} onChange={onTogglePreview} />
         {preview && <button type="button" className="tm-org-control tm-org-terra-toggle"
           title={terraAction} aria-label={terraAction} onClick={() => setShowTerra(value => !value)}>
           {showTerra ? <EyeOff size={19} /> : <Eye size={19} />}
@@ -529,10 +547,13 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
             <section className="tm-org-area" aria-label="Prévia 2027">
               <div className="tm-org-root">
                 <div className="tm-org-person">
-                  <div className="tm-org-person__content">
-                    <span className="tm-org-avatar" aria-hidden="true"><span>RJ</span></span>
-                    <span className="tm-org-person__name"><span>Rafael Terra</span><strong>Junqueira</strong></span>
-                  </div>
+                  <button type="button" className="tm-org-person__open" aria-label={`Abrir jornada de ${previewRoot.name}`}
+                    onClick={() => openPreviewJourney(previewRoot)}>
+                    <span className="tm-org-person__content">
+                      <span className="tm-org-avatar" aria-hidden="true"><span>RJ</span></span>
+                      <span className="tm-org-person__name"><span>Rafael Terra</span><strong>Junqueira</strong></span>
+                    </span>
+                  </button>
                   <ManagerBadge totals={managerCounts.get("terra")!} preview />
                 </div>
               </div>
@@ -552,6 +573,24 @@ export default function TeamOrganogram({ members, matches, onSelect, focus, onFo
             : "Nenhuma agência disponível nesta prévia para o seu acesso."}
         </div>}
       <TeamOrganogramExportDialog open={exportOpen} onOpenChange={setExportOpen} getScene={getScene} suggestedFilename={exportFilename} />
+      {journeyChoice && <Dialog open onOpenChange={open => { if (!open) setJourneyChoice(null); }}>
+        <DialogContent className="tm-detail">
+          <DialogHeader>
+            <span className="tm-eyebrow">PRÉVIA 2027</span>
+            <DialogTitle>Jornada do funcionário</DialogTitle>
+            <DialogDescription>{journeyChoice.assignments.length
+              ? `Escolha o vínculo de ${journeyChoice.name} para consultar a jornada.`
+              : `Jornada indisponível para ${journeyChoice.name}. Nenhum vínculo ativo foi encontrado na equipe que você pode consultar.`}</DialogDescription>
+          </DialogHeader>
+          {journeyChoice.assignments.map(link => <button type="button" className="tm-btn" key={link.id}
+            onClick={() => { setJourneyChoice(null); onSelect(link.id); }}>
+            {link.name} · Funcional {link.employeeId} · {link.label}
+          </button>)}
+          <div className="tm-dialog-actions">
+            <button type="button" className="tm-btn" onClick={() => setJourneyChoice(null)}>Fechar</button>
+          </div>
+        </DialogContent>
+      </Dialog>}
       {networkSelection && <TeamNetworkDialog key={`${networkSelection.member.id}:${networkSelection.kind}`}
         member={networkSelection.member} kind={networkSelection.kind} onClose={() => setNetworkSelection(null)}
         onRestoreFocus={() => networkTriggerRef.current?.focus({ preventScroll: true })} />}

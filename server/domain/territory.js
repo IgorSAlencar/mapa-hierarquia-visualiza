@@ -1,4 +1,6 @@
-import { union } from 'polyclip-ts';
+import { municipalityArea, territoryFeature } from '../../shared/territoryGeometry.js';
+import { enclosedMunicipalities, territoryCoverage } from './territoryCoverage.js';
+export { municipalityArea };
 import { assignTerritoryColors } from '../../shared/territoryColors.js';
 import { territoryRadius } from '../../shared/territoryRadius.js';
 
@@ -58,33 +60,28 @@ function pointFeatures(rows, managers, kind) {
     seen.add(identity);
     return [{ type: 'Feature', properties: { chave_supervisao: key, id, nome: String(row.nome || id), kind,
       codAg: kind === 'store' ? String(row.codAg ?? '') : id,
+      ...(kind === 'store' ? {
+        hasPortfolioActivity: Boolean(row.hasPortfolioActivity),
+        tipoPosto: row.tipoPosto,
+        dataEncerramentoBacen: row.dataEncerramentoBacen ?? null,
+        dataBloqueio: row.dataBloqueio ?? null,
+      } : {}),
       gerenteComercial: managers.get(key).gerenteComercial, descSupervisao: managers.get(key).nome },
       geometry: { type: 'Point', coordinates: position } }];
   }));
 }
-function geometryCoordinates(geometry) {
-  if (geometry?.type === 'Polygon') return [geometry.coordinates];
-  if (geometry?.type === 'MultiPolygon') return geometry.coordinates;
-  throw new Error('Geometria municipal inválida.');
-}
-
-export function municipalityArea(codes, mesh) {
-  const polygons = [...new Set(codes)].filter(code => mesh.has(code)).sort()
-    .map(code => geometryCoordinates(mesh.get(code).geometry));
-  if (!polygons.length) return null;
-  const coordinates = polygons.length === 1 ? polygons[0] : union(...polygons);
-  if (!coordinates.length) throw new Error('Não foi possível unir os municípios da área de atuação.');
-  return { type: 'MultiPolygon', coordinates };
-}
-
 export function partnerAreas(rows, mesh) {
+  const linked = new Map();
   const groups = new Map();
   for (const { codMult, cdMunic } of rows) {
     const code = normalizeMunicipalityCode(cdMunic);
     if (!code || codMult == null) continue;
     if (!groups.has(codMult)) groups.set(codMult, []);
     groups.get(codMult).push(code);
+    if (!linked.has(code)) linked.set(code, new Set());
+    linked.get(code).add(codMult);
   }
+  for (const [code, key] of enclosedMunicipalities(linked, mesh)) groups.get(key).push(code);
   const areas = {};
   for (const [codMult, codes] of groups) {
     const geometry = municipalityArea(codes, mesh);
@@ -93,7 +90,7 @@ export function partnerAreas(rows, mesh) {
   return areas;
 }
 
-export function buildTerritoryData({ period, available, structure, stores, storePoints = [], agencyPoints = [], optionsStructure = structure, mesh, preview2027 = false }) {
+export function buildTerritoryData({ period, available, structure, stores, storePoints = [], agencyPoints = [], optionsStructure = structure, mesh, preview2027 = false, coverageVotes, coverageMethods }, simulationMesh = null) {
   const colorNodes = new Map();
   for (const row of [...optionsStructure, ...structure]) {
     const key = Number(row.chaveSupervisao);
@@ -138,6 +135,8 @@ export function buildTerritoryData({ period, available, structure, stores, store
   const unmappedStores = new Set();
   const missingGeometryCodes = new Set();
   const municipalityManagers = new Map();
+  // A redistribution can make a previously exclusive municipality shared.
+  const municipalityLabels = {};
   for (const row of stores) {
     const manager = managers.get(Number(row.chaveSupervisao));
     if (!manager || !available) continue;
@@ -149,8 +148,15 @@ export function buildTerritoryData({ period, available, structure, stores, store
     if (code) {
       manager.municipalities.add(code);
       allMunicipalities.add(code);
-      if (!municipalityManagers.has(code)) municipalityManagers.set(code, new Set());
-      municipalityManagers.get(code).add(manager.chaveSupervisao);
+      if (!municipalityLabels[code]) {
+        const name = String(row.municipio ?? '').trim();
+        const uf = String(row.uf ?? '').trim().toUpperCase();
+        if (name && uf) municipalityLabels[code] = `${name}/${uf}`;
+      }
+      if (!municipalityManagers.has(code)) municipalityManagers.set(code, new Map());
+      const owners = municipalityManagers.get(code);
+      if (!owners.has(manager.chaveSupervisao)) owners.set(manager.chaveSupervisao, new Set());
+      owners.get(manager.chaveSupervisao).add(store);
     }
     if (!code || !mesh.has(code)) {
       manager.unmappedStores.add(store);
@@ -159,7 +165,8 @@ export function buildTerritoryData({ period, available, structure, stores, store
     }
   }
 
-  const mappedStores = available ? pointFeatures(storePoints, managers, 'store') : featureCollection([]);
+  // A ausência de indicadores na competência dos cartões não invalida os marcadores.
+  const mappedStores = pointFeatures(storePoints, managers, 'store');
   const storesByManager = new Map();
   // Inspect raw eligible positions before marker deduplication hides conflicts.
   for (const point of storePoints ?? []) {
@@ -170,19 +177,28 @@ export function buildTerritoryData({ period, available, structure, stores, store
     if (!storesByManager.has(key)) storesByManager.set(key, []);
     storesByManager.get(key).push({ id, position: coordinate(point.lng, point.lat), municipalityCode: manager.stores.get(id) });
   }
+  const votes = coverageVotes ?? [...managers.values()].flatMap(manager =>
+    [...manager.stores.values()].map(cdMunic => ({ cdMunic, chaveSupervisao: manager.chaveSupervisao,
+      codAg: manager.agencies.values().next().value, activeCount: 1 })));
+  const coverage = territoryCoverage(available ? votes : [], mesh, managers, normalizeMunicipalityCode);
+  const coverageSummary = { active: 0, history: 0, boundary: 0, island: 0 };
+  const byManager = new Map();
+  for (const [code, decision] of coverage) {
+    coverageSummary[decision.method]++;
+    coverageMethods?.set(code, { key: decision.key, method: decision.method });
+    if (!byManager.has(decision.key)) byManager.set(decision.key, []);
+    byManager.get(decision.key).push(code);
+    if (simulationMesh) simulationMesh.set(code, {
+      source: decision.source, method: decision.method,
+      ...(code === decision.source ? { votes: decision.votes } : {}),
+    });
+  }
   const features = [];
   const items = [...managers.values()].sort((a, b) => a.chaveSupervisao - b.chaveSupervisao).map((manager) => {
     const municipalityCodes = [...manager.municipalities].sort();
-    const geometry = municipalityArea(municipalityCodes, mesh);
-    if (geometry) {
-      features.push({
-        type: 'Feature', id: manager.chaveSupervisao,
-        properties: { chave_supervisao: manager.chaveSupervisao, nome_supervisao: manager.nome,
-          compare_color: manager.color, qtd_municipios: municipalityCodes.length,
-          municipios: municipalityCodes },
-        geometry,
-      });
-    }
+    const codes = (byManager.get(manager.chaveSupervisao) ?? []).sort();
+    const feature = territoryFeature(manager, codes, mesh);
+    if (feature) features.push(feature);
     return {
       chaveSupervisao: manager.chaveSupervisao, nome: manager.nome,
       chaveCoordenacao: manager.chaveCoordenacao, chaveGerenciaArea: manager.chaveGerenciaArea,
@@ -195,10 +211,11 @@ export function buildTerritoryData({ period, available, structure, stores, store
     };
   });
   // Keep one feature per shared municipality, so a click can identify every owner.
-  const sharedFeatures = [...municipalityManagers.entries()].flatMap(([code, keys]) => {
-    if (keys.size < 2 || !mesh.has(code)) return [];
+  const sharedFeatures = [...municipalityManagers.entries()].flatMap(([code, owners]) => {
+    if (owners.size < 2 || !coverage.has(code)) return [];
     return [{ ...mesh.get(code), id: code, properties: {
-      municipalityCode: code, managerKeys: [...keys].sort((a, b) => a - b),
+      municipalityCode: code, leaderKey: coverage.get(code).key, managerKeys: [...owners.keys()].sort((a, b) => a - b),
+      activeStores: Object.fromEntries([...owners].map(([key, ids]) => [key, ids.size])),
     } }];
   });
   const gerencias = new Map();
@@ -214,14 +231,32 @@ export function buildTerritoryData({ period, available, structure, stores, store
   }
   const byName = (a, b) => String(a.descricao).localeCompare(String(b.descricao), 'pt-BR');
   return {
-    period, available, generatedAt: new Date().toISOString(),
+    period, available, coverageSummary, generatedAt: new Date().toISOString(),
     ...(preview2027 ? { preview2027: true, previewSeats: [...previewSeats.values()] } : {}),
     summary: { managerCount: items.length, municipalityCount: allMunicipalities.size,
       storeCount: allStores.size, agencyCount: agencies.size, unmappedStoreCount: unmappedStores.size },
     missingGeometryCodes: [...missingGeometryCodes].sort(),
     options: { gerencias: [...gerencias.values()].sort(byName), coordenacoes: [...coordenacoes.values()].sort(byName) },
-    items, areas: featureCollection(features), sharedMunicipalities: featureCollection(sharedFeatures),
+    items, municipalityLabels, areas: featureCollection(features), sharedMunicipalities: featureCollection(sharedFeatures),
     storePoints: mappedStores,
     agencyPoints: pointFeatures(agencyPoints, managers, 'agency'),
   };
+}
+
+// Split the authorized winners after the election. Filtering the votes would
+// incorrectly transfer shared municipalities to a runner-up.
+export function territoryCoverageLayers(coverageMethods, keys, mesh) {
+  const selected = new Set(keys);
+  const groups = { active: [], history: [], neighbor: [] };
+  let islands = 0;
+  for (const [code, { key, method }] of coverageMethods) {
+    if (!selected.has(key)) continue;
+    if (method === 'island') islands++;
+    groups[method === 'island' || method === 'boundary' ? 'neighbor' : method].push(code);
+  }
+  return featureCollection(Object.entries(groups).flatMap(([method, codes]) => {
+    if (!codes.length) return [];
+    return [{ type: 'Feature', geometry: municipalityArea(codes, mesh),
+      properties: { method, count: codes.length, islands: method === 'neighbor' ? islands : 0 } }];
+  }));
 }

@@ -104,7 +104,7 @@ export function padePortfolioPoints(portfolio: PadePortfolio | undefined, detail
     });
     for (const store of agency.stores) {
       if (!store.coordinates) continue;
-      stores.push({ ...shared, id: `sql-loja-${store.id}`, ...detailByKey.get(`loja:${key(store.id)}`),
+      stores.push({ ...shared, id: `sql-loja-${store.id}`, tipoPosto: 'Varejo', ...detailByKey.get(`loja:${key(store.id)}`),
         kind: 'loja', nome: store.name, chaveLoja: store.id, codAg: agency.id, lngLat: store.coordinates,
         municipio: store.municipality, uf: store.uf });
     }

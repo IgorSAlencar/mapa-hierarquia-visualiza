@@ -1,0 +1,40 @@
+-- Somente para testes locais. As duas datas são fictícias.
+SET NOCOUNT ON;
+SET XACT_ABORT ON;
+
+BEGIN TRANSACTION;
+
+IF OBJECT_ID(N'MESU.dbo.FUNCIONARIOS', N'U') IS NULL
+BEGIN
+    CREATE TABLE MESU.dbo.FUNCIONARIOS (
+        COD_FUNC INT NOT NULL PRIMARY KEY,
+        Dt_Inicio_Func_Depto DATE NULL,
+        Dt_Admissao DATE NULL,
+        CHECK (Dt_Admissao <= Dt_Inicio_Func_Depto)
+    );
+END;
+
+DECLARE @hoje DATE = CONVERT(date, GETDATE());
+
+;WITH codigos AS (
+    SELECT COD_FUNC FROM TESTE.dbo.TB_COORD_SUP
+    UNION SELECT COD_FUNC FROM TESTE.dbo.TB_COORD_COORDENADOR
+    UNION SELECT COD_FUNC FROM TESTE.dbo.TB_COORD_GA
+    UNION SELECT COD_FUNC FROM TESTE.dbo.TB_EQUIPE_FUNCIONARIO
+    UNION SELECT TRY_CONVERT(int, COD_FUNC) FROM TESTE.dbo.users_map
+), datas AS (
+    SELECT COD_FUNC,
+           DATEADD(day, -((CAST(COD_FUNC AS bigint) * 137) % 3650), @hoje) AS inicio
+    FROM codigos
+    WHERE COD_FUNC > 0
+)
+INSERT INTO MESU.dbo.FUNCIONARIOS (COD_FUNC, Dt_Inicio_Func_Depto, Dt_Admissao)
+SELECT d.COD_FUNC, d.inicio, DATEADD(day, -(d.COD_FUNC % 5475), d.inicio)
+FROM datas d
+WHERE NOT EXISTS (
+    SELECT 1 FROM MESU.dbo.FUNCIONARIOS f WITH (UPDLOCK, HOLDLOCK)
+    WHERE f.COD_FUNC = d.COD_FUNC
+);
+
+SELECT @@ROWCOUNT AS inseridos;
+COMMIT TRANSACTION;
